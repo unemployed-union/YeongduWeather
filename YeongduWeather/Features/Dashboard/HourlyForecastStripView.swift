@@ -1,0 +1,121 @@
+import SwiftUI
+
+/// 가로 스크롤 시간별 예보 카드 (`HourlyForecastStrip`)
+public struct HourlyForecastStripView: View {
+    public let forecasts: [HourlyForecast]
+    public let outlookSummary: String?
+    public let referenceDate: Date
+
+    public init(
+        forecasts: [HourlyForecast],
+        outlookSummary: String? = nil,
+        referenceDate: Date
+    ) {
+        self.forecasts = forecasts
+        self.outlookSummary = outlookSummary
+        self.referenceDate = referenceDate
+    }
+
+    private var displayedSlots: [HourlyForecast] {
+        Array(forecasts.prefix(28))
+    }
+
+    public var body: some View {
+        WeatherCardContainer(
+            systemImage: "clock",
+            title: "시간별 일기예보",
+            trailingBadge: displayedSlots.isEmpty ? nil : "\(displayedSlots.count)개 시각"
+        ) {
+            if let outlookSummary, !outlookSummary.isEmpty {
+                Text(outlookSummary)
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(2)
+                    .padding(.bottom, 4)
+            }
+
+            if displayedSlots.isEmpty {
+                Text("표시할 유효 시간별 예보가 없습니다.")
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.vertical, 8)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: 18) {
+                        ForEach(displayedSlots) { slot in
+                            HourlySlotColumnView(slot: slot, referenceDate: referenceDate)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+}
+
+private struct HourlySlotColumnView: View {
+    let slot: HourlyForecast
+    let referenceDate: Date
+
+    private var isDaytime: Bool {
+        WeatherSceneTheme.isDaytimeKST(at: slot.validAt)
+    }
+
+    private var hourLabel: String {
+        WeatherPresentationFormatter.hourSlotLabelKST(for: slot.validAt, now: referenceDate)
+    }
+
+    private var shouldShowPop: Bool {
+        guard let pop = slot.precipitationProbabilityPercent else { return false }
+        return pop >= 10
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(hourLabel)
+                .font(.footnote.weight(hourLabel == "지금" ? .bold : .medium))
+                .foregroundStyle(.white.opacity(0.92))
+                .lineLimit(1)
+
+            VStack(spacing: 3) {
+                WeatherConditionIconView(
+                    condition: slot.condition,
+                    isDaytime: isDaytime,
+                    font: .title3
+                )
+                .frame(height: 26)
+
+                if shouldShowPop, let pop = slot.precipitationProbabilityPercent {
+                    Text("\(pop)%")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color(red: 0.48, green: 0.84, blue: 1.0))
+                } else {
+                    Text(" ")
+                        .font(.caption2)
+                        .accessibilityHidden(true)
+                }
+            }
+
+            Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius))
+                .font(.callout.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+        }
+        .frame(minWidth: 52)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabelText)
+    }
+
+    private var accessibilityLabelText: String {
+        var components = [
+            hourLabel,
+            WeatherPresentationFormatter.conditionText(for: slot.condition),
+        ]
+        if let pop = slot.precipitationProbabilityPercent, pop > 0 {
+            components.append("강수확률 \(pop)퍼센트")
+        }
+        components.append(WeatherPresentationFormatter.accessibilityDegreeText(slot.temperatureCelsius))
+        return components.joined(separator: ", ")
+    }
+}

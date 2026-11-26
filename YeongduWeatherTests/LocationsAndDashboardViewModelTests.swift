@@ -1,0 +1,195 @@
+import Foundation
+import SwiftUI
+import Testing
+
+@Suite("지역 관리·위치 권한·화면 모델 및 포맷터 테스트")
+struct LocationsAndDashboardViewModelTests {
+    private func makeTempDirectory() throws -> URL {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("YeongduWeatherUITests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("국내 지역 카탈로그 검색: 시·구·읍·단축명 검색 및 우선순위 정렬 검증")
+    func domesticCatalogSearchRanking() {
+        let gangnam = DomesticLocationCatalog.search(query: "강남")
+        #expect(gangnam.first?.id == "kr.seoul.gangnam")
+
+        let haeundae = DomesticLocationCatalog.search(query: "해운대")
+        #expect(haeundae.first?.id == "kr.busan.haeundae")
+
+        let bundang = DomesticLocationCatalog.search(query: "분당")
+        #expect(bundang.contains(where: { $0.id == "kr.gyeonggi.bundang" }))
+
+        let seogwipo = DomesticLocationCatalog.search(query: "서귀포")
+        #expect(seogwipo.contains(where: { $0.id == "kr.jeju.seogwipo" }))
+
+        let emptyResults = DomesticLocationCatalog.search(query: "존재하지않는해외도시XYZ")
+        #expect(emptyResults.isEmpty)
+    }
+
+    @Test("최초 실행 시 위치 권한 자동 요청이 발생하지 않으며, 사용자 요청 시에만 권한·위치 조회가 수행된다")
+    @MainActor
+    func firstLaunchDoesNotPromptLocationUntilUserRequests() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 14, minute: 20))
+        let clock = FixedWeatherClock(now: now)
+        let repo = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures,
+            accessMode: .readWrite,
+            rootDirectoryURL: tempDir,
+            appGroupIdentifier: nil,
+            clock: clock
+        )
+        let store = SavedLocationsStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let busan = try #require(MidTermRegionCatalog.location(for: "kr.busan"))
+        let mockLoc = MockCurrentLocationProvider(
+            permissionState: .notDetermined,
+            nextOutcome: .success(CurrentLocationWeatherContext(
+                location: busan,
+                isReducedAccuracy: true,
+                resolvedAt: now
+            ))
+        )
+
+        let vm = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: store,
+            locationProvider: mockLoc,
+            clock: clock
+        )
+
+        await vm.performInitialLoadIfNeeded()
+        // 최초 자동 진입에서는 위치 요청이 절대 호출되지 않는다
+        #expect(mockLoc.requestCallCount == 0)
+        #expect(vm.selectedPage == .saved("kr.seoul"))
+        #expect(vm.phase(for: .saved("kr.seoul")).weatherResult != nil)
+
+        // 사용자가 명시적으로 '나의 위치'를 선택하면 권한·위치 획득 후 해당 페이지로 전환한다
+        mockLoc.permissionAfterPrompt = .authorized
+        await vm.activateAndSelectCurrentLocation()
+        #expect(mockLoc.requestCallCount == 1)
+        #expect(vm.selectedPage == .currentLocation)
+        #expect(vm.currentLocationContext?.isReducedAccuracy == true)
+        #expect(vm.phase(for: .currentLocation).weatherResult != nil)
+    }
+
+    @Test("위치 권한 거부 및 국외 좌표에서도 수동 즐겨찾기 추가·삭제·재정렬과 마지막 선택 복원이 정상 동작한다")
+    @MainActor
+    func permissionDeniedFavoritesManagementAndLastSelectionRestore() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 15, minute: 0))
+        let clock = FixedWeatherClock(now: now)
+        let repo = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures,
+            accessMode: .readWrite,
+            rootDirectoryURL: tempDir,
+            appGroupIdentifier: nil,
+            clock: clock
+        )
+        let store = SavedLocationsStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let deniedProvider = MockCurrentLocationProvider(
+            permissionState: .denied,
+            nextOutcome: .failure(.permissionDenied)
+        )
+
+        let vm = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: store,
+            locationProvider: deniedProvider,
+            clock: clock
+        )
+
+        await vm.performInitialLoadIfNeeded()
+        await vm.activateAndSelectCurrentLocation()
+        #expect(vm.phase(for: .currentLocation) == .locationError(.permissionDenied, fallback: nil))
+
+        // 수동으로 부산·제주 즐겨찾기 추가
+        let busan = try #require(MidTermRegionCatalog.location(for: "kr.busan"))
+        let jeju = try #require(MidTermRegionCatalog.location(for: "kr.jeju"))
+        vm.addFavorite(busan, selectImmediately: false)
+        vm.addFavorite(jeju, selectImmediately: true)
+
+        #expect(vm.favorites.map(\.id) == ["kr.seoul", "kr.busan", "kr.jeju"])
+        #expect(vm.selectedPage == .saved("kr.jeju"))
+
+        // 목록 재정렬: 제주(index 2)를 맨 앞(index 0)으로 이동
+        vm.moveFavorites(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        #expect(vm.favorites.map(\.id) == ["kr.jeju", "kr.seoul", "kr.busan"])
+
+        // 부산(index 2) 삭제
+        vm.removeFavorites(atOffsets: IndexSet(integer: 2))
+        #expect(vm.favorites.map(\.id) == ["kr.jeju", "kr.seoul"])
+
+        // 앱 재실행 시뮬레이션: 새 ViewModel 인스턴스에서 재정렬된 목록과 마지막 선택 지역(제주)이 그대로 복원된다
+        let relaunchedVM = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: store,
+            locationProvider: deniedProvider,
+            clock: clock
+        )
+        #expect(relaunchedVM.favorites.map(\.id) == ["kr.jeju", "kr.seoul"])
+        #expect(relaunchedVM.selectedPage == .saved("kr.jeju"))
+    }
+
+    @Test("포맷터 및 장면 테마: 결측을 0이나 맑음으로 오표시하지 않고 낮·밤 테마와 체감온도 출처를 구분한다")
+    func formatterAndSceneThemeIntegrity() throws {
+        // 결측 표시 검증
+        #expect(WeatherPresentationFormatter.degreeText(nil) == "--")
+        #expect(WeatherPresentationFormatter.conditionText(for: nil) == "상태 정보 없음")
+        #expect(WeatherPresentationFormatter.precipitationText(.unavailable) == "데이터 없음")
+        #expect(WeatherPresentationFormatter.windSpeedText(.unavailable) == "데이터 없음")
+
+        // 체감온도 출처 구분
+        let calc = ApparentTemperatureValue.calculated(celsius: -6.4, formula: .kmaWinterWindChillJAGTI)
+        let official = ApparentTemperatureValue.officialProvided(celsius: -6.4)
+        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(calc)?.contains("산출식 추정") == true)
+        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(official) == "체감 -6°")
+        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(.outsideFormulaDomain) == nil)
+        #expect(WeatherPresentationFormatter.apparentTemperatureDetail(.outsideFormulaDomain)?.headline == "산출 기준 외")
+
+        // KST 낮(13:00) vs 밤(22:00) 배경 테마 구분
+        let dayDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 13, minute: 0))
+        let nightDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 22, minute: 0))
+        let clearCond = WeatherCondition(sky: .clear, precipitation: PrecipitationType.none)
+
+        let dayTheme = WeatherSceneTheme.resolve(condition: clearCond, at: dayDate, colorScheme: .light)
+        let nightTheme = WeatherSceneTheme.resolve(condition: clearCond, at: nightDate, colorScheme: .dark)
+        #expect(dayTheme.kind == .clearDay)
+        #expect(nightTheme.kind == .clearNight)
+    }
+}
+
+@MainActor
+private final class MockCurrentLocationProvider: CurrentLocationProviding {
+    var permissionState: LocationPermissionState
+    var permissionAfterPrompt: LocationPermissionState?
+    var isReducedAccuracy: Bool = false
+    var nextOutcome: Result<CurrentLocationWeatherContext, CurrentLocationError>
+    private(set) var requestCallCount: Int = 0
+
+    init(
+        permissionState: LocationPermissionState,
+        nextOutcome: Result<CurrentLocationWeatherContext, CurrentLocationError>
+    ) {
+        self.permissionState = permissionState
+        self.nextOutcome = nextOutcome
+    }
+
+    func refreshPermissionState() {}
+
+    func requestCurrentLocation() async throws -> CurrentLocationWeatherContext {
+        requestCallCount += 1
+        if let permissionAfterPrompt {
+            permissionState = permissionAfterPrompt
+        }
+        let ctx = try nextOutcome.get()
+        isReducedAccuracy = ctx.isReducedAccuracy
+        return ctx
+    }
+}

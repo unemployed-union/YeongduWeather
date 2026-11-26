@@ -1,0 +1,372 @@
+import SwiftUI
+
+/// 상세 날씨 정보 적응형 카드 그리드 및 출처·시각 안내 푸터.
+/// 큰 글자(접근성 Dynamic Type)에서는 1열로 접고, 기상청이 제공하지 않는 정밀 수치는 임의 생성하지 않는다.
+public struct WeatherMetricsGridView: View {
+    public let result: WeatherLoadResult
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    public init(result: WeatherLoadResult) {
+        self.result = result
+    }
+
+    private var columns: [GridItem] {
+        if dynamicTypeSize.isAccessibilitySize {
+            return [GridItem(.flexible())]
+        }
+        return [
+            GridItem(.flexible(), spacing: WeatherLayoutTokens.cardSpacing),
+            GridItem(.flexible(), spacing: WeatherLayoutTokens.cardSpacing),
+        ]
+    }
+
+    private var visibleCurrent: CurrentConditions? {
+        result.freshness.visibleCurrentConditions
+    }
+
+    private var nextHourly: HourlyForecast? {
+        result.freshness.upcomingHourlyForecasts.first
+    }
+
+    private var todayDaily: DailyForecast? {
+        let todayStart = KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt)
+        return result.snapshot.daily.first(where: { $0.startOfDayKST == todayStart })
+            ?? result.freshness.upcomingDailyForecasts.first
+    }
+
+    public var body: some View {
+        VStack(spacing: WeatherLayoutTokens.cardSpacing) {
+            LazyVGrid(columns: columns, spacing: WeatherLayoutTokens.cardSpacing) {
+                precipitationProbabilityTile
+                precipitationAmountTile
+                windTile
+                humidityTile
+                if let apparentTileData {
+                    apparentTemperatureTile(apparentTileData)
+                }
+                sunriseSunsetPlaceholderTile
+                if let snowTileData {
+                    snowfallTile(snowTileData)
+                }
+                if let lightningTileData {
+                    lightningTile(lightningTileData)
+                }
+                if let waveTileData {
+                    waveHeightTile(waveTileData)
+                }
+            }
+
+            if let outlook = result.snapshot.midTermOutlook {
+                WeatherCardContainer(
+                    systemImage: "doc.text",
+                    title: "중기 기상전망",
+                    trailingBadge: "\(WeatherPresentationFormatter.shortMonthDayKST(for: outlook.provenance.issuedAt)) 발표"
+                ) {
+                    Text(outlook.summaryText)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.92))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            WeatherAttributionFooterView(result: result)
+        }
+    }
+
+    // MARK: - 개별 상세 카드
+
+    private var precipitationProbabilityTile: some View {
+        let nearestPop = nextHourly?.precipitationProbabilityPercent
+        let todayMaxPop = todayDaily?.maxPrecipitationProbabilityPercent
+        let headline = nearestPop.map { "\($0)%" } ?? todayMaxPop.map { "\($0)%" } ?? "데이터 없음"
+
+        let detail: String = {
+            if let todayMaxPop {
+                return "오늘 최대 강수확률 \(todayMaxPop)%"
+            }
+            if nextHourly != nil {
+                return "초단기 구간 강수확률 미제공"
+            }
+            return "강수확률 예보 정보 없음"
+        }()
+
+        return MetricTileView(
+            systemImage: "umbrella.fill",
+            title: "강수확률",
+            primaryValue: headline,
+            subtitle: nil,
+            footnote: detail
+        )
+    }
+
+    private var precipitationAmountTile: some View {
+        let observed = visibleCurrent?.hourlyPrecipitation ?? .unavailable
+        let upcoming = nextHourly?.hourlyPrecipitation ?? .unavailable
+
+        let headline: String
+        let subtitle: String?
+        if observed.isAvailable {
+            headline = WeatherPresentationFormatter.precipitationText(observed)
+            subtitle = "최근 1시간 관측"
+        } else if upcoming.isAvailable {
+            headline = WeatherPresentationFormatter.precipitationText(upcoming)
+            subtitle = "다음 시간 예보"
+        } else {
+            headline = "데이터 없음"
+            subtitle = nil
+        }
+
+        let nextRainSlot = result.freshness.upcomingHourlyForecasts.prefix(12).first {
+            switch $0.hourlyPrecipitation {
+            case .none, .unavailable: return false
+            default: return true
+            }
+        }
+        let footnote: String = {
+            if let slot = nextRainSlot {
+                let timeLabel = WeatherPresentationFormatter.hourSlotLabelKST(
+                    for: slot.validAt,
+                    now: result.freshness.evaluatedAt
+                )
+                return "\(timeLabel) \(WeatherPresentationFormatter.precipitationText(slot.hourlyPrecipitation)) 예보"
+            }
+            return "향후 12시간 내 유의미한 강수량 예보 없음"
+        }()
+
+        return MetricTileView(
+            systemImage: "drop.fill",
+            title: "강수량",
+            primaryValue: headline,
+            subtitle: subtitle,
+            footnote: footnote
+        )
+    }
+
+    private var windTile: some View {
+        let activeWind = visibleCurrent?.wind ?? nextHourly?.wind
+        let speedText = activeWind.map { WeatherPresentationFormatter.windSpeedText($0.speed) } ?? "데이터 없음"
+        let dirText = activeWind.map { WeatherPresentationFormatter.windDirectionSummary($0) }
+        let vectorText = activeWind.flatMap { WeatherPresentationFormatter.windVectorComponentSummary($0) }
+            ?? (visibleCurrent != nil ? "초단기실황 관측 기준" : "단기·초단기예보 기준")
+
+        return MetricTileView(
+            systemImage: "wind",
+            title: "바람",
+            primaryValue: speedText,
+            subtitle: dirText,
+            footnote: vectorText,
+            directionDegrees: activeWind?.directionDegrees
+        )
+    }
+
+    private var humidityTile: some View {
+        let currentReh = visibleCurrent?.humidityPercent
+        let forecastReh = nextHourly?.humidityPercent
+        let value = currentReh ?? forecastReh
+        let headline = value.map { "\($0)%" } ?? "데이터 없음"
+        let footnote: String = {
+            if currentReh != nil, let obs = visibleCurrent?.observedAt {
+                return "\(WeatherPresentationFormatter.clockHMStringKST(for: obs)) 실황 관측 기준"
+            }
+            if forecastReh != nil, let valid = nextHourly?.validAt {
+                return "\(WeatherPresentationFormatter.clockHMStringKST(for: valid)) 예보 기준"
+            }
+            return "상대습도 관측·예보 정보 없음"
+        }()
+
+        return MetricTileView(
+            systemImage: "humidity.fill",
+            title: "습도",
+            primaryValue: headline,
+            subtitle: nil,
+            footnote: footnote
+        )
+    }
+
+    private var apparentTileData: (headline: String, caption: String)? {
+        if let current = visibleCurrent,
+           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(current.apparentTemperature) {
+            return detail
+        }
+        if let hourly = nextHourly,
+           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(hourly.apparentTemperature) {
+            return detail
+        }
+        return nil
+    }
+
+    private func apparentTemperatureTile(_ data: (headline: String, caption: String)) -> some View {
+        MetricTileView(
+            systemImage: "thermometer.medium",
+            title: "체감온도",
+            primaryValue: data.headline,
+            subtitle: nil,
+            footnote: data.caption
+        )
+    }
+
+    private var sunriseSunsetPlaceholderTile: some View {
+        let isDay = WeatherSceneTheme.isDaytimeKST(at: result.freshness.evaluatedAt)
+        return MetricTileView(
+            systemImage: isDay ? "sunset.fill" : "sunrise.fill",
+            title: "일출 · 일몰",
+            primaryValue: "데이터 없음",
+            subtitle: "천문 자료 미연동",
+            footnote: "기상청 예보 API는 출몰 시각을 제공하지 않으며 추후 천문 자료 연동 예정입니다."
+        )
+    }
+
+    private var snowTileData: (headline: String, footnote: String)? {
+        let nextSnow = result.freshness.upcomingHourlyForecasts.prefix(24).first {
+            switch $0.hourlySnowfall {
+            case .none, .unavailable: return false
+            default: return true
+            }
+        }
+        if let nextSnow {
+            let time = WeatherPresentationFormatter.hourSlotLabelKST(for: nextSnow.validAt, now: result.freshness.evaluatedAt)
+            return (
+                WeatherPresentationFormatter.snowfallText(nextSnow.hourlySnowfall),
+                "\(time) 1시간 신적설 예보"
+            )
+        }
+        return nil
+    }
+
+    private func snowfallTile(_ data: (headline: String, footnote: String)) -> some View {
+        MetricTileView(
+            systemImage: "snowflake",
+            title: "1시간 신적설",
+            primaryValue: data.headline,
+            subtitle: nil,
+            footnote: data.footnote
+        )
+    }
+
+    private var lightningTileData: (headline: String, footnote: String)? {
+        let ultraSlots = result.freshness.upcomingHourlyForecasts.prefix(6)
+        if let strikeSlot = ultraSlots.first(where: { $0.condition.lightning?.isPresent == true }),
+           case .strikes(let ka) = strikeSlot.condition.lightning {
+            let time = WeatherPresentationFormatter.hourSlotLabelKST(for: strikeSlot.validAt, now: result.freshness.evaluatedAt)
+            return (String(format: "%.1f kA/km²", ka), "\(time) 초단기 낙뢰 예보")
+        }
+        if ultraSlots.contains(where: { $0.condition.lightning == LightningStatus.none }) {
+            return ("낙뢰 없음", "향후 6시간 초단기예보 기준")
+        }
+        return nil
+    }
+
+    private func lightningTile(_ data: (headline: String, footnote: String)) -> some View {
+        MetricTileView(
+            systemImage: "bolt.fill",
+            title: "낙뢰",
+            primaryValue: data.headline,
+            subtitle: nil,
+            footnote: data.footnote
+        )
+    }
+
+    private var waveTileData: (headline: String, footnote: String)? {
+        if let slot = result.freshness.upcomingHourlyForecasts.first(where: { $0.waveHeightMeters != nil }),
+           let wav = slot.waveHeightMeters {
+            return (String(format: "%.1fm", wav), "해안·해상 격자 유의파고 예보")
+        }
+        return nil
+    }
+
+    private func waveHeightTile(_ data: (headline: String, footnote: String)) -> some View {
+        MetricTileView(
+            systemImage: "water.waves",
+            title: "유의파고",
+            primaryValue: data.headline,
+            subtitle: nil,
+            footnote: data.footnote
+        )
+    }
+}
+
+private struct MetricTileView: View {
+    let systemImage: String
+    let title: String
+    let primaryValue: String
+    let subtitle: String?
+    let footnote: String
+    var directionDegrees: Double? = nil
+
+    var body: some View {
+        WeatherCardContainer(systemImage: systemImage, title: title) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(primaryValue)
+                        .font(.title2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .minimumScaleFactor(0.75)
+                        .lineLimit(1)
+
+                    if let directionDegrees {
+                        Image(systemName: "location.north.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.88))
+                            .rotationEffect(.degrees(directionDegrees + 180))
+                            .accessibilityHidden(true)
+                    }
+                }
+
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+
+                Spacer(minLength: 4)
+
+                Text(footnote)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 기상청 데이터 출처 및 관측·발표·갱신 시각 안내 영역 (`PROJECT_SPEC.md`)
+public struct WeatherAttributionFooterView: View {
+    public let result: WeatherLoadResult
+
+    public init(result: WeatherLoadResult) {
+        self.result = result
+    }
+
+    public var body: some View {
+        VStack(spacing: 4) {
+            Text("데이터 출처: 대한민국 기상청 (공공데이터포털 동네예보·중기예보)")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.82))
+
+            HStack(spacing: 8) {
+                if let obs = result.snapshot.current?.observedAt {
+                    Text("실황 \(WeatherPresentationFormatter.clockHMStringKST(for: obs))")
+                }
+                Text("갱신 \(WeatherPresentationFormatter.clockHMStringKST(for: result.snapshot.generatedAt)) KST")
+                Text("격자 (\(result.snapshot.grid.nx), \(result.snapshot.grid.ny))")
+            }
+            .font(.caption2)
+            .monospacedDigit()
+            .foregroundStyle(.white.opacity(0.68))
+
+            if result.snapshot.containsMockData {
+                Text("현재 API 키 미설정 상태로 결정적 Mock 픽스처 데이터를 표시하고 있습니다.")
+                    .font(.caption2)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+    }
+}
