@@ -1,0 +1,124 @@
+import Foundation
+import Testing
+
+@Suite("기상청 격자 좌표 변환 및 중기 지역 매핑 테스트")
+struct GridAndCatalogTests {
+    @Test("기준점 (38°N, 126°E)이 정확히 (43, 136)으로 변환된다")
+    func originProjectionExactMatch() throws {
+        let grid = try KMAGridConverter.grid(latitude: 38.0, longitude: 126.0)
+        #expect(grid == GridCoordinate(nx: 43, ny: 136))
+
+        let inverse = try KMAGridConverter.coordinate(for: grid)
+        #expect(abs(inverse.latitude - 38.0) < 1e-4)
+        #expect(abs(inverse.longitude - 126.0) < 1e-4)
+    }
+
+    @Test("국내 주요 도시·도서·동서남북 경계 지점이 공식 격자표와 일치한다")
+    func representativeDomesticLocationsMatchOfficialGrid() throws {
+        let cases: [(name: String, lat: Double, lon: Double, nx: Int, ny: Int)] = [
+            ("서울특별시", 37.5665, 126.9780, 60, 127),
+            ("인천광역시", 37.4563, 126.7052, 55, 124),
+            ("부산광역시", 35.1796, 129.0756, 98, 76),
+            ("대구광역시", 35.868542, 128.603553, 89, 90),
+            ("대전광역시", 36.3504, 127.3845, 67, 100),
+            ("광주광역시", 35.1595, 126.8526, 58, 74),
+            ("강릉시", 37.749136, 128.878497, 92, 131),
+            ("제주시", 33.4996, 126.5312, 53, 38),
+            ("서귀포시", 33.252350, 126.512556, 52, 33),
+            ("울릉군", 37.4844, 130.9057, 127, 127),
+            ("독도", 37.2420, 131.8643, 144, 123),
+            ("백령면", 37.9606, 124.7203, 21, 135),
+        ]
+
+        for item in cases {
+            let converted = try KMAGridConverter.grid(latitude: item.lat, longitude: item.lon)
+            #expect(
+                converted == GridCoordinate(nx: item.nx, ny: item.ny),
+                "Mismatch for \(item.name): got \(converted)"
+            )
+        }
+    }
+
+    @Test("모든 모서리·대표 격자의 중심점 역변환 후 재변환 시 원래 격자로 복원된다")
+    func roundTripGridCentersAndCorners() throws {
+        let sampleGrids: [GridCoordinate] = [
+            try GridCoordinate.validated(nx: 1, ny: 1),
+            try GridCoordinate.validated(nx: 1, ny: 253),
+            try GridCoordinate.validated(nx: 149, ny: 1),
+            try GridCoordinate.validated(nx: 149, ny: 253),
+            try GridCoordinate.validated(nx: 60, ny: 127),
+            try GridCoordinate.validated(nx: 53, ny: 38),
+            try GridCoordinate.validated(nx: 144, ny: 123),
+        ]
+
+        for grid in sampleGrids {
+            let centerCoord = try KMAGridConverter.coordinate(for: grid)
+            let roundTripped = try KMAGridConverter.grid(for: centerCoord)
+            #expect(roundTripped == grid)
+        }
+    }
+
+    @Test("격자 반올림 경계 전후에서 인접 셀로 단조롭게 이동한다")
+    func gridRoundingBoundaryTransition() throws {
+        let center60 = try KMAGridConverter.coordinate(for: GridCoordinate.validated(nx: 60, ny: 127))
+        let center61 = try KMAGridConverter.coordinate(for: GridCoordinate.validated(nx: 61, ny: 127))
+        let midLon = (center60.longitude + center61.longitude) * 0.5
+        let midLat = (center60.latitude + center61.latitude) * 0.5
+
+        let westSide = try KMAGridConverter.grid(latitude: midLat, longitude: midLon - 0.002)
+        let eastSide = try KMAGridConverter.grid(latitude: midLat, longitude: midLon + 0.002)
+        #expect(westSide.nx == 60)
+        #expect(eastSide.nx == 61)
+    }
+
+    @Test("비유한 좌표, 위경도 범위 초과, 기상청 격자 영역 밖 좌표를 정확히 거부한다")
+    func invalidAndOutOfDomainCoordinatesRejected() {
+        #expect(throws: KMAGridConversionError.nonFiniteCoordinate) {
+            _ = try KMAGridConverter.grid(latitude: .nan, longitude: 127.0)
+        }
+        #expect(throws: KMAGridConversionError.nonFiniteCoordinate) {
+            _ = try KMAGridConverter.grid(latitude: 37.5, longitude: .infinity)
+        }
+        #expect(throws: KMAGridConversionError.outOfCoordinateBounds(latitude: 95.0, longitude: 127.0)) {
+            _ = try KMAGridConverter.grid(latitude: 95.0, longitude: 127.0)
+        }
+
+        // 국외 좌표(도쿄 35.6762°N, 139.6503°E)는 nx > 149 영역 밖
+        #expect {
+            _ = try KMAGridConverter.grid(latitude: 35.6762, longitude: 139.6503)
+        } throws: { error in
+            if case KMAGridConversionError.outsideKMAGridDomain = error {
+                return true
+            }
+            return false
+        }
+
+        #expect(GridCoordinate(nx: 0, ny: 100) == nil)
+        #expect(GridCoordinate(nx: 150, ny: 100) == nil)
+        #expect(GridCoordinate(nx: 60, ny: 254) == nil)
+    }
+
+    @Test("중기예보 카탈로그 매핑 및 비관측 해상 격자 비매핑을 검증한다")
+    func midTermRegionCatalogMapping() throws {
+        let seoul = MidTermRegionCatalog.regionCode(for: "kr.seoul")
+        #expect(seoul?.landRegId == "11B00000")
+        #expect(seoul?.temperatureRegId == "11B10101")
+        #expect(seoul?.outlookStationId == "109")
+
+        // 강원 영서(춘천) vs 영동(강릉) 분리 확인
+        let chuncheon = MidTermRegionCatalog.regionCode(for: "kr.gangwon.chuncheon")
+        let gangneung = MidTermRegionCatalog.regionCode(for: "kr.gangwon.gangneung")
+        #expect(chuncheon?.landRegId == "11D10000")
+        #expect(gangneung?.landRegId == "11D20000")
+
+        // 같은 격자(60, 127)를 공유하는 두 지역은 표시 이름을 각각 보존한다
+        let locSeoul = try #require(MidTermRegionCatalog.location(for: "kr.seoul"))
+        let locJongno = try #require(MidTermRegionCatalog.location(for: "kr.seoul.jongno"))
+        #expect(locSeoul.grid == locJongno.grid)
+        #expect(locSeoul.displayName != locJongno.displayName)
+
+        // 비관측 남서해상 모서리 격자 (1, 1)는 임의로 인접 도시에 매핑하지 않는다
+        let oceanGrid = try GridCoordinate.validated(nx: 1, ny: 1)
+        #expect(MidTermRegionCatalog.regionCode(forExactGrid: oceanGrid) == nil)
+    }
+}

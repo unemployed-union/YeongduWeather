@@ -1,0 +1,333 @@
+import Foundation
+
+/// 반환된 날씨 데이터의 공급 경로
+public enum WeatherDataSource: Equatable, Sendable {
+    case network
+    case memoryCache
+    case diskCache
+    case cachedFallbackAfterFailure(WeatherServiceError)
+}
+
+/// 앱 화면 모델과 위젯 타임라인 공급자가 공통 소비하는 조회 결과
+public struct WeatherLoadResult: Equatable, Sendable {
+    public let snapshot: WeatherSnapshot
+    public let freshness: SnapshotFreshnessEvaluation
+    public let source: WeatherDataSource
+    public let nextSuggestedRefreshAt: Date
+
+    public init(
+        snapshot: WeatherSnapshot,
+        freshness: SnapshotFreshnessEvaluation,
+        source: WeatherDataSource,
+        nextSuggestedRefreshAt: Date
+    ) {
+        self.snapshot = snapshot
+        self.freshness = freshness
+        self.source = source
+        self.nextSuggestedRefreshAt = nextSuggestedRefreshAt
+    }
+}
+
+/// 앱과 위젯이 공통 사용하는 날씨 저장소 (`actor`).
+/// - 메모리 캐시 → 공유 디스크 캐시(`WeatherSnapshotStore`) → 조건부 게이트웨이 네트워크 순으로 동작한다.
+/// - 동일 격자(`GridCoordinate`)에 대한 동시 요청을 단일 진행 중 작업으로 합친다.
+/// - 호출량 제한(`429` / `Retry-After`) 시 쿨다운 동안 추가 호출을 차단하고 마지막 정상 스냅샷을 반환한다.
+/// - 오프라인·일시 장애 시 기존 정상 데이터를 덮어쓰지 않고 유지하며 최신성(`showsSavedDataIndicator`)을 표시한다.
+public actor WeatherRepository {
+    private let client: any WeatherGatewayFetching
+    private let store: WeatherSnapshotStore
+    private let cachePolicy: WeatherCachePolicy
+    private let baseTimeCalculator: KMABaseTimeCalculator
+    private let clock: any WeatherClock
+    private let defaultRateLimitCooldownSeconds: TimeInterval
+
+    private var memoryCache: [GridCoordinate: StoredWeatherEnvelope] = [:]
+    private var inFlightTasks: [GridCoordinate: Task<StoredWeatherEnvelope, Error>] = [:]
+    private var rateLimitCooldownUntil: Date?
+    private var lastRateLimitRetryAfterSeconds: Int?
+
+    public init(
+        client: any WeatherGatewayFetching,
+        store: WeatherSnapshotStore,
+        cachePolicy: WeatherCachePolicy = .standard,
+        baseTimeCalculator: KMABaseTimeCalculator = KMABaseTimeCalculator(),
+        clock: any WeatherClock = SystemWeatherClock(),
+        defaultRateLimitCooldownSeconds: TimeInterval = 60
+    ) {
+        self.client = client
+        self.store = store
+        self.cachePolicy = cachePolicy
+        self.baseTimeCalculator = baseTimeCalculator
+        self.clock = clock
+        self.defaultRateLimitCooldownSeconds = defaultRateLimitCooldownSeconds
+    }
+
+    /// `WeatherLocation` 기준 조회. 같은 `grid`의 지역들은 동일한 캐시·요청을 공유하며 표시 이름은 `WeatherLocation`이 개별 유지한다.
+    public func weather(
+        for location: WeatherLocation,
+        forceRefresh: Bool = false
+    ) async throws -> WeatherLoadResult {
+        let region = location.midTermRegion ?? MidTermRegionCatalog.regionCode(for: location.id)
+        return try await weather(
+            for: location.grid,
+            midTermRegion: region,
+            forceRefresh: forceRefresh
+        )
+    }
+
+    /// 격자 기준 조회
+    public func weather(
+        for grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode? = nil,
+        forceRefresh: Bool = false
+    ) async throws -> WeatherLoadResult {
+        let now = clock.now
+        let cached = loadCachedEnvelope(for: grid)
+
+        if let cached,
+           !cachePolicy.shouldRefresh(
+               envelope: cached.envelope,
+               at: now,
+               forceRefresh: forceRefresh,
+               baseTimeCalculator: baseTimeCalculator
+           ) {
+            return makeResult(
+                envelope: cached.envelope,
+                source: cached.source,
+                lastRefreshSucceeded: true,
+                at: now
+            )
+        }
+
+        // 호출량 제한 쿨다운 중이면 네트워크 요청을 생략하고 마지막 정상 데이터 반환
+        if let cooldownUntil = rateLimitCooldownUntil, cooldownUntil > now {
+            let remaining = max(1, Int(ceil(cooldownUntil.timeIntervalSince(now))))
+            let limitError = WeatherServiceError.rateLimited(retryAfterSeconds: remaining)
+            if let cached {
+                return makeResult(
+                    envelope: cached.envelope,
+                    source: .cachedFallbackAfterFailure(limitError),
+                    lastRefreshSucceeded: false,
+                    at: now
+                )
+            }
+            throw limitError
+        }
+
+        do {
+            let updatedEnvelope = try await coalescedNetworkFetch(
+                grid: grid,
+                midTermRegion: midTermRegion ?? cached?.envelope.snapshot.midTermRegion,
+                existingEnvelope: cached?.envelope
+            )
+            return makeResult(
+                envelope: updatedEnvelope,
+                source: .network,
+                lastRefreshSucceeded: true,
+                at: clock.now
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as WeatherServiceError {
+            if case .rateLimited(let retryAfter) = error {
+                let waitSeconds = TimeInterval(retryAfter ?? Int(defaultRateLimitCooldownSeconds))
+                rateLimitCooldownUntil = clock.now.addingTimeInterval(max(1, waitSeconds))
+                lastRateLimitRetryAfterSeconds = retryAfter
+            }
+
+            if let fallback = loadCachedEnvelope(for: grid) {
+                return makeResult(
+                    envelope: fallback.envelope,
+                    source: .cachedFallbackAfterFailure(error),
+                    lastRefreshSucceeded: false,
+                    at: clock.now
+                )
+            }
+            throw error
+        }
+    }
+
+    /// 네트워크 호출 없이 즉시 메모리·공유 디스크의 마지막 정상 스냅샷만 조회한다 (앱 첫 렌더링 및 위젯 즉시 조회용).
+    public func cachedWeather(for grid: GridCoordinate) -> WeatherLoadResult? {
+        guard let cached = loadCachedEnvelope(for: grid) else {
+            return nil
+        }
+        return makeResult(
+            envelope: cached.envelope,
+            source: cached.source,
+            lastRefreshSucceeded: true,
+            at: clock.now
+        )
+    }
+
+    /// 특정 격자의 메모리 및 공유 디스크 스냅샷 삭제 (지역·개인정보 정리 시 사용)
+    public func removeCachedWeather(for grid: GridCoordinate) {
+        memoryCache[grid] = nil
+        store.remove(for: grid)
+    }
+
+    public func pruneDiskSnapshots() {
+        store.prune(referenceDate: clock.now)
+    }
+
+    // MARK: - 내부 캐시 및 진행 중 요청 통합
+
+    private func loadCachedEnvelope(for grid: GridCoordinate) -> (envelope: StoredWeatherEnvelope, source: WeatherDataSource)? {
+        if let inMemory = memoryCache[grid] {
+            return (inMemory, .memoryCache)
+        }
+        if let onDisk = store.load(for: grid) {
+            memoryCache[grid] = onDisk
+            return (onDisk, .diskCache)
+        }
+        return nil
+    }
+
+    private func coalescedNetworkFetch(
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode?,
+        existingEnvelope: StoredWeatherEnvelope?
+    ) async throws -> StoredWeatherEnvelope {
+        if let activeTask = inFlightTasks[grid] {
+            return try await activeTask.value
+        }
+
+        let clientRef = client
+        let storeRef = store
+        let clockRef = clock
+        let etag = existingEnvelope?.etag
+
+        // 지역 이동 등으로 호출자가 취소되더라도 완료된 격자 요청은 오직 자신의 `grid` 캐시에만 저장한다.
+        let task = Task<StoredWeatherEnvelope, Error> {
+            let outcome = try await clientRef.fetchWeather(
+                grid: grid,
+                midTermRegion: midTermRegion,
+                ifNoneMatch: etag
+            )
+            let fetchedAt = clockRef.now
+
+            switch outcome {
+            case .notModified:
+                guard let existingEnvelope else {
+                    throw WeatherServiceError.invalidResponse("Received 304 without local cache")
+                }
+                let refreshed = StoredWeatherEnvelope(
+                    schemaVersion: existingEnvelope.schemaVersion,
+                    savedAt: fetchedAt,
+                    etag: existingEnvelope.etag,
+                    snapshot: existingEnvelope.snapshot
+                )
+                return (try? storeRef.save(refreshed)) ?? refreshed
+
+            case .updated(let gatewayResponse):
+                let incoming = StoredWeatherEnvelope(
+                    schemaVersion: gatewayResponse.schemaVersion,
+                    savedAt: fetchedAt,
+                    etag: gatewayResponse.etag,
+                    snapshot: gatewayResponse.snapshot
+                )
+                return (try? storeRef.save(incoming)) ?? incoming
+            }
+        }
+
+        inFlightTasks[grid] = task
+        do {
+            let result = try await task.value
+            inFlightTasks[grid] = nil
+            memoryCache[grid] = result
+            return result
+        } catch {
+            inFlightTasks[grid] = nil
+            throw error
+        }
+    }
+
+    private func makeResult(
+        envelope: StoredWeatherEnvelope,
+        source: WeatherDataSource,
+        lastRefreshSucceeded: Bool,
+        at referenceDate: Date
+    ) -> WeatherLoadResult {
+        let expectedIssued: [WeatherProduct: Date] = [
+            .ultraShortNowcast: baseTimeCalculator.latestAvailableSlot(for: .ultraShortNowcast, at: referenceDate).issuedAt,
+            .ultraShortForecast: baseTimeCalculator.latestAvailableSlot(for: .ultraShortForecast, at: referenceDate).issuedAt,
+            .shortTermForecast: baseTimeCalculator.latestAvailableSlot(for: .shortTermForecast, at: referenceDate).issuedAt,
+        ]
+
+        let freshness = WeatherFreshnessPolicy.evaluate(
+            snapshot: envelope.snapshot,
+            at: referenceDate,
+            lastRefreshSucceeded: lastRefreshSucceeded,
+            expectedLatestIssuedAtByProduct: expectedIssued
+        )
+
+        let nextRefresh = cachePolicy.nextSuggestedRefreshDate(
+            after: referenceDate,
+            baseTimeCalculator: baseTimeCalculator
+        )
+
+        return WeatherLoadResult(
+            snapshot: envelope.snapshot,
+            freshness: freshness,
+            source: source,
+            nextSuggestedRefreshAt: nextRefresh
+        )
+    }
+}
+
+/// 앱과 위젯 타깃에서 공통으로 `WeatherRepository`를 생성하는 팩토리.
+/// - 공개 게이트웨이 URL이 지정되면 `GatewayHTTPWeatherClient`를 사용한다 (인증키 불포함).
+/// - 미지정 시 API 키 없이 동작하는 `KMAMockUpstreamTransport` 기반 게이트웨이 엔진을 사용한다 (`containsMockData == true`).
+public enum WeatherServiceConfiguration: Sendable, Equatable {
+    case publicGateway(baseURL: URL)
+    case mockFixtures
+}
+
+public enum WeatherServiceFactory {
+    public static func makeRepository(
+        configuration: WeatherServiceConfiguration = defaultConfiguration(),
+        accessMode: WeatherSnapshotStore.AccessMode,
+        rootDirectoryURL: URL? = nil,
+        appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
+        clock: any WeatherClock = SystemWeatherClock()
+    ) -> WeatherRepository {
+        let store = WeatherSnapshotStore(
+            rootDirectoryURL: rootDirectoryURL,
+            appGroupIdentifier: appGroupIdentifier,
+            accessMode: accessMode
+        )
+
+        let client: any WeatherGatewayFetching
+        switch configuration {
+        case .publicGateway(let baseURL):
+            client = GatewayHTTPWeatherClient(gatewayBaseURL: baseURL)
+        case .mockFixtures:
+            let upstream = KMAUpstreamClient(
+                credentialProvider: MockKMACredentialProvider(),
+                transport: KMAMockUpstreamTransport()
+            )
+            let engine = KMAWeatherGatewayEngine(
+                upstreamClient: upstream,
+                clock: clock
+            )
+            client = EmbeddedGatewayWeatherClient(engine: engine)
+        }
+
+        return WeatherRepository(
+            client: client,
+            store: store,
+            clock: clock
+        )
+    }
+
+    public static func defaultConfiguration(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> WeatherServiceConfiguration {
+        if let urlString = environment["YEONGDU_WEATHER_GATEWAY_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !urlString.isEmpty,
+           let url = URL(string: urlString) {
+            return .publicGateway(baseURL: url)
+        }
+        return .mockFixtures
+    }
+}

@@ -1,0 +1,220 @@
+import Foundation
+import Testing
+
+@Suite("실황·초단기·단기·중기 데이터 병합 및 공식 체감온도 검증 테스트")
+struct WeatherNormalizationAndMergeTests {
+    @Test("실황 하늘상태 예보 보완 출처 보존, 초단기+단기 동일 시각 결측 보완, 단기+중기 KST 날짜별 병합 검증")
+    func mergeAllProductsPreservingProvenanceAndResolution() throws {
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let region = try #require(MidTermRegionCatalog.regionCode(for: "kr.seoul"))
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 8, minute: 20))
+
+        let nowcastSlot = KMABaseSlot(
+            product: .ultraShortNowcast,
+            baseDate: "20261126",
+            baseTime: "0800",
+            issuedAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0800")!,
+            availableAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0810")!
+        )
+        let ultraSlot = KMABaseSlot(
+            product: .ultraShortForecast,
+            baseDate: "20261126",
+            baseTime: "0730",
+            issuedAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0730")!,
+            availableAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0745")!
+        )
+        let shortSlot = KMABaseSlot(
+            product: .shortTermForecast,
+            baseDate: "20261126",
+            baseTime: "0500",
+            issuedAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0500")!,
+            availableAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0510")!
+        )
+        let midSlot = KMABaseSlot(
+            product: .midTermLandForecast,
+            baseDate: "20261126",
+            baseTime: "0600",
+            issuedAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0600")!,
+            availableAt: KMACalendar.parseKST(dateString: "20261126", timeString: "0610")!
+        )
+
+        // 실황: SKY 없음, 기온 3.0°C, 풍속 3.0m/s, 습도 60%
+        let nowcastItems: [KMANowcastRawItem] = [
+            .init(baseDate: "20261126", baseTime: "0800", category: "T1H", nx: 60, ny: 127, obsrValue: "3.0"),
+            .init(baseDate: "20261126", baseTime: "0800", category: "REH", nx: 60, ny: 127, obsrValue: "60"),
+            .init(baseDate: "20261126", baseTime: "0800", category: "PTY", nx: 60, ny: 127, obsrValue: "0"),
+            .init(baseDate: "20261126", baseTime: "0800", category: "RN1", nx: 60, ny: 127, obsrValue: "0"),
+            .init(baseDate: "20261126", baseTime: "0800", category: "WSD", nx: 60, ny: 127, obsrValue: "3.0"),
+            .init(baseDate: "20261126", baseTime: "0800", category: "VEC", nx: 60, ny: 127, obsrValue: "315"),
+        ]
+
+        // 초단기예보: 08:00 및 09:00 슬롯 제공 (POP/SNO는 미제공)
+        let ultraItems: [KMAForecastRawItem] = [
+            .init(baseDate: "20261126", baseTime: "0730", category: "T1H", fcstDate: "20261126", fcstTime: "0800", fcstValue: "3.2", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0730", category: "SKY", fcstDate: "20261126", fcstTime: "0800", fcstValue: "3", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0730", category: "PTY", fcstDate: "20261126", fcstTime: "0800", fcstValue: "0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0730", category: "T1H", fcstDate: "20261126", fcstTime: "0900", fcstValue: "4.5", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0730", category: "SKY", fcstDate: "20261126", fcstTime: "0900", fcstValue: "1", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0730", category: "PTY", fcstDate: "20261126", fcstTime: "0900", fcstValue: "0", nx: 60, ny: 127),
+        ]
+
+        // 단기예보:
+        // - 2026-11-26 (오늘): 06:00 TMN(-1.0), 09:00 TMP(4.0, POP 20, SNO 적설없음), 15:00 TMX(9.0)
+        // - 2026-11-29 (3일 후 경계일): 오전 슬롯과 TMN(0.0)만 있고 오후/TMX는 없음 -> 중기 3일 후 오후/taMax3으로 보완되는지 확인
+        let shortItems: [KMAForecastRawItem] = [
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMP", fcstDate: "20261126", fcstTime: "0600", fcstValue: "-1", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMN", fcstDate: "20261126", fcstTime: "0600", fcstValue: "-1.0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "SKY", fcstDate: "20261126", fcstTime: "0600", fcstValue: "1", nx: 60, ny: 127),
+
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMP", fcstDate: "20261126", fcstTime: "0900", fcstValue: "4.0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "SKY", fcstDate: "20261126", fcstTime: "0900", fcstValue: "4", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "POP", fcstDate: "20261126", fcstTime: "0900", fcstValue: "20", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "SNO", fcstDate: "20261126", fcstTime: "0900", fcstValue: "적설없음", nx: 60, ny: 127),
+
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMP", fcstDate: "20261126", fcstTime: "1500", fcstValue: "9.0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMX", fcstDate: "20261126", fcstTime: "1500", fcstValue: "9.5", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "SKY", fcstDate: "20261126", fcstTime: "1500", fcstValue: "3", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "POP", fcstDate: "20261126", fcstTime: "1500", fcstValue: "30", nx: 60, ny: 127),
+
+            // 3일 후(2026-11-29) 오전까지만 단기 제공
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMP", fcstDate: "20261129", fcstTime: "0600", fcstValue: "0.0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "TMN", fcstDate: "20261129", fcstTime: "0600", fcstValue: "0.0", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "SKY", fcstDate: "20261129", fcstTime: "0600", fcstValue: "1", nx: 60, ny: 127),
+            .init(baseDate: "20261126", baseTime: "0500", category: "POP", fcstDate: "20261129", fcstTime: "0600", fcstValue: "10", nx: 60, ny: 127),
+        ]
+
+        // 중기육상: 3일 후(11-29) 및 4일 후(11-30, 오전 맑음 10% / 오후 흐리고 비 70% 서로 다름!)
+        let midLand = KMAMidLandRawItem(
+            regId: region.landRegId,
+            dayEntries: [
+                3: .init(dayOffset: 3, morningWeather: "맑음", afternoonWeather: "구름많음", allDayWeather: nil, morningRainProb: 10, afternoonRainProb: 30, allDayRainProb: nil),
+                4: .init(dayOffset: 4, morningWeather: "맑음", afternoonWeather: "흐리고 비", allDayWeather: nil, morningRainProb: 10, afternoonRainProb: 70, allDayRainProb: nil),
+                8: .init(dayOffset: 8, morningWeather: nil, afternoonWeather: nil, allDayWeather: "구름많음", morningRainProb: nil, afternoonRainProb: nil, allDayRainProb: 20),
+            ]
+        )
+
+        let midTemp = KMAMidTemperatureRawItem(
+            regId: region.temperatureRegId,
+            dayTemperatures: [
+                3: .init(dayOffset: 3, minCelsius: -1, minLowMargin: 1, minHighMargin: 1, maxCelsius: 8, maxLowMargin: 1, maxHighMargin: 2),
+                4: .init(dayOffset: 4, minCelsius: 2, minLowMargin: 1, minHighMargin: 1, maxCelsius: 11, maxLowMargin: 1, maxHighMargin: 1),
+                8: .init(dayOffset: 8, minCelsius: -3, minLowMargin: 2, minHighMargin: 2, maxCelsius: 5, maxLowMargin: 2, maxHighMargin: 2),
+            ]
+        )
+
+        let collected = KMACollectedPayloads(
+            grid: grid,
+            midTermRegion: region,
+            generatedAt: now,
+            nowcast: .success(.init(slot: nowcastSlot, fetchedAt: now, isMockData: false, value: nowcastItems)),
+            ultraShortForecast: .success(.init(slot: ultraSlot, fetchedAt: now, isMockData: false, value: ultraItems)),
+            shortTermForecast: .success(.init(slot: shortSlot, fetchedAt: now, isMockData: false, value: shortItems)),
+            midLandForecast: .success(.init(slot: midSlot, fetchedAt: now, isMockData: false, value: midLand)),
+            midTemperatureForecast: .success(.init(slot: midSlot, fetchedAt: now, isMockData: false, value: midTemp)),
+            midOutlook: .success(.init(slot: midSlot, fetchedAt: now, isMockData: false, value: .init(wfSv: "중기 전망 요약")))
+        )
+
+        let snapshot = KMAWeatherNormalizer.normalize(collected)
+        #expect(snapshot.containsMockData == false)
+
+        // 1. 현재 날씨 검증: 기온은 실황(3.0°C), 하늘상태는 초단기예보(구름많음)에서 보완되고 출처가 분리 보존됨
+        let current = try #require(snapshot.current)
+        #expect(current.temperatureCelsius == 3.0)
+        #expect(current.provenance.product == .ultraShortNowcast)
+        #expect(current.condition.sky == .partlyCloudy)
+        #expect(current.condition.skyProvenance?.product == .ultraShortForecast)
+        #expect(current.wind.cardinalDirection == .NW)
+
+        // 2. 시간별 09:00 슬롯 검증: 초단기(4.5°C, 맑음)가 단기(4.0°C, 흐림)보다 우선하되, 초단기에 빠진 POP(20%)/SNO는 단기에서 보완됨
+        let slot0900Date = try #require(KMACalendar.parseKST(dateString: "20261126", timeString: "0900"))
+        let slot0900 = try #require(snapshot.hourly.first(where: { $0.validAt == slot0900Date }))
+        #expect(slot0900.primaryProvenance.product == .ultraShortForecast)
+        #expect(slot0900.temperatureCelsius == 4.5)
+        #expect(slot0900.condition.sky == .clear)
+        #expect(slot0900.precipitationProbabilityPercent == 20)
+        #expect(slot0900.hourlySnowfall == SnowfallAmount.none)
+        #expect(slot0900.supplementedFields.contains(where: { $0.field == .precipitationProbability && $0.provenance.product == .shortTermForecast }))
+
+        // 3. 일별 오늘(11-26): 공식 TMN(-1.0) / TMX(9.5) 및 5km 격자 해상도 유지
+        let day0 = try #require(snapshot.daily.first(where: { $0.dateKST == "2026-11-26" }))
+        #expect(day0.resolution == .grid5km(grid))
+        #expect(day0.minTemperature?.valueCelsius == -1.0)
+        #expect(day0.minTemperature?.source == .shortTermDailyExtrema)
+        #expect(day0.maxTemperature?.valueCelsius == 9.5)
+        #expect(day0.maxTemperature?.source == .shortTermDailyExtrema)
+
+        // 4. 경계일(11-29): 단기 TMN(0.0)과 오전 상태는 격자 우선, 누락된 오후 상태와 최고기온(8°C)은 중기에서 보완되어 merged 해상도 표기
+        let day3 = try #require(snapshot.daily.first(where: { $0.dateKST == "2026-11-29" }))
+        #expect(day3.resolution == .mergedGridAndRegional(grid: grid, landRegId: region.landRegId, temperatureRegId: region.temperatureRegId))
+        #expect(day3.minTemperature?.valueCelsius == 0.0)
+        #expect(day3.minTemperature?.source == .shortTermDailyExtrema)
+        #expect(day3.maxTemperature?.valueCelsius == 8.0)
+        #expect(day3.maxTemperature?.source == .midTermRegional(temperatureRegId: region.temperatureRegId))
+
+        // 5. 중기 전용일(11-30): 오전(맑음 10%)과 오후(흐리고 비 70%)가 독립 보존됨
+        let day4 = try #require(snapshot.daily.first(where: { $0.dateKST == "2026-11-30" }))
+        #expect(day4.resolution == .regionalMidTerm(landRegId: region.landRegId, temperatureRegId: region.temperatureRegId))
+        #expect(day4.morning?.condition.sky == .clear)
+        #expect(day4.morning?.precipitationProbabilityPercent == 10)
+        #expect(day4.afternoon?.condition.sky == .overcast)
+        #expect(day4.afternoon?.condition.precipitation == .rain)
+        #expect(day4.afternoon?.precipitationProbabilityPercent == 70)
+        #expect(day4.maxPrecipitationProbabilityPercent == 70)
+    }
+
+    @Test("기상청 여름철·겨울철 체감온도 공식 계산값과 공식 제공값, 정의 구간 밖 상태 구분 검증")
+    func apparentTemperatureSeasonalFormulasAndDistinction() throws {
+        // 여름철 (7월 KST): Ta = 33.0°C, RH = 70%
+        let julyDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 7, day: 20, hour: 14, minute: 0))
+        let summerVal = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 33.0,
+            humidityPercent: 70,
+            windSpeed: .metersPerSecond(2.0),
+            at: julyDate
+        )
+        #expect(summerVal.isCalculatedEstimate == true)
+        if case .calculated(let celsius, let formula) = summerVal {
+            #expect(formula == .kmaSummerWetBulbStull)
+            #expect(celsius > 33.0 && celsius < 37.0)
+        } else {
+            Issue.record("Expected summer calculated apparent temperature")
+        }
+
+        // 겨울철 (1월 KST): Ta = -5.0°C, V = 5.0 m/s (18 km/h) -> JAG/TI 공식 정밀값 -11.2°C
+        let janDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 1, day: 15, hour: 7, minute: 0))
+        let winterVal = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: -5.0,
+            humidityPercent: 45,
+            windSpeed: .metersPerSecond(5.0),
+            at: janDate
+        )
+        if case .calculated(let celsius, let formula) = winterVal {
+            #expect(formula == .kmaWinterWindChillJAGTI)
+            #expect(celsius == -11.2)
+        } else {
+            Issue.record("Expected winter wind chill calculated value")
+        }
+
+        // 겨울철 정의 구간 밖 (기온 > 10°C 또는 풍속 < 1.3 m/s): 임의 추정값을 생성하지 않는다
+        let calmWinter = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 4.0,
+            humidityPercent: 50,
+            windSpeed: .metersPerSecond(0.8),
+            at: janDate
+        )
+        #expect(calmWinter == .outsideFormulaDomain)
+
+        let mildNovember = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 14.0,
+            humidityPercent: 50,
+            windSpeed: .metersPerSecond(4.0),
+            at: KMACalendar.makeDateKST(year: 2026, month: 11, day: 10, hour: 14, minute: 0)!
+        )
+        #expect(mildNovember == .outsideFormulaDomain)
+
+        // 공식 제공값과의 타입 구분
+        let official = ApparentTemperatureValue.officialProvided(celsius: -8.0)
+        #expect(official.isCalculatedEstimate == false)
+        #expect(official != winterVal)
+    }
+}

@@ -1,0 +1,564 @@
+import CryptoKit
+import Foundation
+
+/// 기상청 원천 HTTP 전송 추상화
+public protocol KMAUpstreamTransport: Sendable {
+    var isMockTransport: Bool { get }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse)
+}
+
+public struct URLSessionKMATransport: KMAUpstreamTransport {
+    private let session: URLSession
+    public var isMockTransport: Bool { false }
+
+    public init(session: URLSession = .shared) {
+        self.session = session
+    }
+
+    public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw KMAUpstreamError.decodingFailed("Non-HTTP response")
+            }
+            return (data, http)
+        } catch let urlError as URLError {
+            switch urlError.code {
+            case .timedOut:
+                throw KMAUpstreamError.timeout
+            case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
+                throw KMAUpstreamError.networkUnavailable(SensitiveDataRedactor.redactMessage(urlError.localizedDescription))
+            default:
+                throw KMAUpstreamError.temporaryUpstreamFailure(
+                    code: "URL_\(urlError.errorCode)",
+                    message: SensitiveDataRedactor.redactMessage(urlError.localizedDescription)
+                )
+            }
+        }
+    }
+}
+
+/// 기상청 공식 공공데이터포털 엔드포인트 클라이언트 (게이트웨이 전용).
+/// 임의 URL 중계 없이 허용된 기상청 오퍼레이션만 호출한다.
+public struct KMAUpstreamClient: Sendable {
+    public static let defaultVillageForecastBaseURL = URL(string: "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0")!
+    public static let defaultMidForecastBaseURL = URL(string: "https://apis.data.go.kr/1360000/MidFcstInfoService")!
+
+    public let villageBaseURL: URL
+    public let midBaseURL: URL
+    public let credentialProvider: any KMACredentialProviding
+    public let transport: any KMAUpstreamTransport
+    public let pageSize: Int
+    public let maxPages: Int
+
+    public init(
+        villageBaseURL: URL = KMAUpstreamClient.defaultVillageForecastBaseURL,
+        midBaseURL: URL = KMAUpstreamClient.defaultMidForecastBaseURL,
+        credentialProvider: any KMACredentialProviding,
+        transport: any KMAUpstreamTransport,
+        pageSize: Int = 1000,
+        maxPages: Int = 6
+    ) {
+        self.villageBaseURL = villageBaseURL
+        self.midBaseURL = midBaseURL
+        self.credentialProvider = credentialProvider
+        self.transport = transport
+        self.pageSize = max(1, pageSize)
+        self.maxPages = max(1, maxPages)
+    }
+
+    public func fetchNowcast(grid: GridCoordinate, slot: KMABaseSlot) async throws -> [KMANowcastRawItem] {
+        let items: [KMANowcastRawItem] = try await fetchAllPages(
+            baseURL: villageBaseURL,
+            operation: "getUltraSrtNcst",
+            extraQuery: [
+                ("base_date", slot.baseDate),
+                ("base_time", slot.baseTime),
+                ("nx", String(grid.nx)),
+                ("ny", String(grid.ny)),
+            ]
+        )
+        return try KMAResponseParser.validateAndDeduplicateNowcastItems(items, expectedGrid: grid, expectedSlot: slot)
+    }
+
+    public func fetchUltraShortForecast(grid: GridCoordinate, slot: KMABaseSlot) async throws -> [KMAForecastRawItem] {
+        let items: [KMAForecastRawItem] = try await fetchAllPages(
+            baseURL: villageBaseURL,
+            operation: "getUltraSrtFcst",
+            extraQuery: [
+                ("base_date", slot.baseDate),
+                ("base_time", slot.baseTime),
+                ("nx", String(grid.nx)),
+                ("ny", String(grid.ny)),
+            ]
+        )
+        return try KMAResponseParser.validateAndDeduplicateForecastItems(items, expectedGrid: grid, expectedSlot: slot)
+    }
+
+    public func fetchShortTermForecast(grid: GridCoordinate, slot: KMABaseSlot) async throws -> [KMAForecastRawItem] {
+        let items: [KMAForecastRawItem] = try await fetchAllPages(
+            baseURL: villageBaseURL,
+            operation: "getVilageFcst",
+            extraQuery: [
+                ("base_date", slot.baseDate),
+                ("base_time", slot.baseTime),
+                ("nx", String(grid.nx)),
+                ("ny", String(grid.ny)),
+            ]
+        )
+        return try KMAResponseParser.validateAndDeduplicateForecastItems(items, expectedGrid: grid, expectedSlot: slot)
+    }
+
+    public func fetchForecastVersion(fileType: String, baseDateTime: String, fetchedAt: Date) async throws -> KMAForecastVersion {
+        let items: [KMAForecastVersionRawItem] = try await fetchAllPages(
+            baseURL: villageBaseURL,
+            operation: "getFcstVersion",
+            extraQuery: [
+                ("ftype", fileType),
+                ("basedatetime", baseDateTime),
+            ]
+        )
+        guard let first = items.first else {
+            throw KMAUpstreamError.noData
+        }
+        return KMAForecastVersion(fileType: first.filetype, version: first.version, fetchedAt: fetchedAt)
+    }
+
+    public func fetchMidLandForecast(regId: String, slot: KMABaseSlot) async throws -> KMAMidLandRawItem {
+        let items: [KMAMidLandRawItem] = try await fetchAllPages(
+            baseURL: midBaseURL,
+            operation: "getMidLandFcst",
+            extraQuery: [
+                ("regId", regId),
+                ("tmFc", slot.tmFcString),
+            ]
+        )
+        guard let first = items.first else {
+            throw KMAUpstreamError.noData
+        }
+        if !first.regId.isEmpty && first.regId != regId {
+            throw KMAUpstreamError.metadataMismatch("MidLand regId mismatch")
+        }
+        return first
+    }
+
+    public func fetchMidTemperatureForecast(regId: String, slot: KMABaseSlot) async throws -> KMAMidTemperatureRawItem {
+        let items: [KMAMidTemperatureRawItem] = try await fetchAllPages(
+            baseURL: midBaseURL,
+            operation: "getMidTa",
+            extraQuery: [
+                ("regId", regId),
+                ("tmFc", slot.tmFcString),
+            ]
+        )
+        guard let first = items.first else {
+            throw KMAUpstreamError.noData
+        }
+        if !first.regId.isEmpty && first.regId != regId {
+            throw KMAUpstreamError.metadataMismatch("MidTa regId mismatch")
+        }
+        return first
+    }
+
+    public func fetchMidOutlook(stnId: String, slot: KMABaseSlot) async throws -> KMAMidOutlookRawItem {
+        let items: [KMAMidOutlookRawItem] = try await fetchAllPages(
+            baseURL: midBaseURL,
+            operation: "getMidFcst",
+            extraQuery: [
+                ("stnId", stnId),
+                ("tmFc", slot.tmFcString),
+            ]
+        )
+        guard let first = items.first else {
+            throw KMAUpstreamError.noData
+        }
+        return first
+    }
+
+    // MARK: - 페이지 순회 및 상태 검사
+
+    private func fetchAllPages<Item: Decodable & Sendable>(
+        baseURL: URL,
+        operation: String,
+        extraQuery: [(String, String)]
+    ) async throws -> [Item] {
+        let rawKey: String
+        do {
+            rawKey = try credentialProvider.serviceKey()
+        } catch {
+            throw KMAUpstreamError.authOrConfigurationFailure(code: "MISSING_KEY", message: "Service key unavailable")
+        }
+        let encodedKey = KMAKeyPercentEncoder.encodeOnce(rawKey)
+
+        var accumulated: [Item] = []
+        var currentPage = 1
+        var expectedTotalCount: Int?
+
+        while currentPage <= maxPages {
+            let url = try buildURL(
+                baseURL: baseURL,
+                operation: operation,
+                encodedServiceKey: encodedKey,
+                pageNo: currentPage,
+                numOfRows: pageSize,
+                extraQuery: extraQuery
+            )
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.timeoutInterval = 15
+
+            let (data, http) = try await transport.send(request)
+            try validateHTTPStatus(http: http, data: data)
+
+            let page: KMAPageResponse<Item> = try KMAResponseParser.parsePage(from: data)
+            if expectedTotalCount == nil {
+                expectedTotalCount = page.totalCount
+            } else if expectedTotalCount != page.totalCount {
+                throw KMAUpstreamError.metadataMismatch("Inconsistent totalCount across pages")
+            }
+
+            accumulated.append(contentsOf: page.items)
+
+            let total = expectedTotalCount ?? accumulated.count
+            if accumulated.count >= total {
+                break
+            }
+            if page.items.isEmpty {
+                throw KMAUpstreamError.truncatedPagination(
+                    expectedTotal: total,
+                    actualCount: accumulated.count
+                )
+            }
+            currentPage += 1
+        }
+
+        if let total = expectedTotalCount, accumulated.count < total {
+            throw KMAUpstreamError.truncatedPagination(expectedTotal: total, actualCount: accumulated.count)
+        }
+
+        return accumulated
+    }
+
+    private func validateHTTPStatus(http: HTTPURLResponse, data: Data) throws {
+        switch http.statusCode {
+        case 200...299:
+            return
+        case 429:
+            let retryAfter = Self.parseRetryAfterSeconds(from: http)
+            throw KMAUpstreamError.rateLimited(retryAfterSeconds: retryAfter)
+        case 401, 403:
+            throw KMAUpstreamError.authOrConfigurationFailure(code: "HTTP_\(http.statusCode)", message: "Unauthorized")
+        case 400, 404:
+            throw KMAUpstreamError.unsupportedOrInvalidParameter(code: "HTTP_\(http.statusCode)", message: "Bad request")
+        case 500...599:
+            throw KMAUpstreamError.temporaryUpstreamFailure(code: "HTTP_\(http.statusCode)", message: "Upstream server error")
+        default:
+            throw KMAUpstreamError.temporaryUpstreamFailure(code: "HTTP_\(http.statusCode)", message: "Unexpected HTTP status")
+        }
+    }
+
+    public static func parseRetryAfterSeconds(from response: HTTPURLResponse, now: Date = Date()) -> Int? {
+        let headerValue = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let headerValue, !headerValue.isEmpty else { return nil }
+        if let seconds = Int(headerValue), seconds >= 0 {
+            return seconds
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = KMACalendar.utcTimeZone
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        if let retryDate = formatter.date(from: headerValue) {
+            return max(0, Int(ceil(retryDate.timeIntervalSince(now))))
+        }
+        return nil
+    }
+
+    private func buildURL(
+        baseURL: URL,
+        operation: String,
+        encodedServiceKey: String,
+        pageNo: Int,
+        numOfRows: Int,
+        extraQuery: [(String, String)]
+    ) throws -> URL {
+        let endpoint = baseURL.appendingPathComponent(operation)
+        guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else {
+            throw KMAUpstreamError.unsupportedOrInvalidParameter(code: "INVALID_URL", message: "Invalid endpoint URL")
+        }
+
+        var parts = [
+            "serviceKey=\(encodedServiceKey)",
+            "pageNo=\(pageNo)",
+            "numOfRows=\(numOfRows)",
+            "dataType=JSON",
+        ]
+
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        for (name, value) in extraQuery {
+            let safeName = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
+            let safeVal = value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+            parts.append("\(safeName)=\(safeVal)")
+        }
+
+        components.percentEncodedQuery = parts.joined(separator: "&")
+        guard let finalURL = components.url else {
+            throw KMAUpstreamError.unsupportedOrInvalidParameter(code: "INVALID_URL", message: "Failed to build query URL")
+        }
+        return finalURL
+    }
+}
+
+/// 게이트웨이 엔진: `(상품, 격자/지역코드, 발표회차)` 기준 캐시·진행 중 요청 병합·미등록 1회 직전 회차 되감기·정규화 수행
+public actor KMAWeatherGatewayEngine {
+    private struct SlotCacheKey: Hashable {
+        let product: WeatherProduct
+        let targetKey: String
+        let baseDate: String
+        let baseTime: String
+    }
+
+    private struct CachedSlotEntry {
+        let expiresAt: Date
+        let valueBox: any Sendable
+    }
+
+    private let upstreamClient: KMAUpstreamClient
+    private let baseTimeCalculator: KMABaseTimeCalculator
+    private let clock: any WeatherClock
+    private let negativeNoDataCacheTTL: TimeInterval
+
+    private var slotCache: [SlotCacheKey: CachedSlotEntry] = [:]
+    private var negativeNoDataUntil: [SlotCacheKey: Date] = [:]
+    private var inFlightTasks: [SlotCacheKey: Any] = [:]
+
+    public init(
+        upstreamClient: KMAUpstreamClient,
+        baseTimeCalculator: KMABaseTimeCalculator = KMABaseTimeCalculator(),
+        clock: any WeatherClock = SystemWeatherClock(),
+        negativeNoDataCacheTTL: TimeInterval = 45
+    ) {
+        self.upstreamClient = upstreamClient
+        self.baseTimeCalculator = baseTimeCalculator
+        self.clock = clock
+        self.negativeNoDataCacheTTL = negativeNoDataCacheTTL
+    }
+
+    public func fetchNormalizedWeather(
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode? = nil
+    ) async -> WeatherGatewayResponse {
+        let now = clock.now
+        let validatedRegion: MidTermRegionCode? = {
+            if let midTermRegion, MidTermRegionCatalog.isApproved(regionCode: midTermRegion) {
+                return midTermRegion
+            }
+            return MidTermRegionCatalog.regionCode(forExactGrid: grid)
+        }()
+
+        let gridKey = "\(grid.nx),\(grid.ny)"
+
+        async let nowcastOutcome = fetchWithSingleRewind(
+            product: .ultraShortNowcast,
+            targetKey: gridKey,
+            at: now,
+            ttlSeconds: 15 * 60
+        ) { [upstreamClient] slot in
+            try await upstreamClient.fetchNowcast(grid: grid, slot: slot)
+        }
+
+        async let ultraOutcome = fetchWithSingleRewind(
+            product: .ultraShortForecast,
+            targetKey: gridKey,
+            at: now,
+            ttlSeconds: 30 * 60
+        ) { [upstreamClient] slot in
+            try await upstreamClient.fetchUltraShortForecast(grid: grid, slot: slot)
+        }
+
+        async let shortOutcome = fetchWithSingleRewind(
+            product: .shortTermForecast,
+            targetKey: gridKey,
+            at: now,
+            ttlSeconds: 2 * 3600
+        ) { [upstreamClient] slot in
+            try await upstreamClient.fetchShortTermForecast(grid: grid, slot: slot)
+        }
+
+        let midLandOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidLandRawItem>, KMAUpstreamError>?
+        let midTempOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>?
+        let midOutlookOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidOutlookRawItem>, KMAUpstreamError>?
+
+        if let region = validatedRegion {
+            async let landTask = fetchWithSingleRewind(
+                product: .midTermLandForecast,
+                targetKey: region.landRegId,
+                at: now,
+                ttlSeconds: 6 * 3600
+            ) { [upstreamClient] slot in
+                try await upstreamClient.fetchMidLandForecast(regId: region.landRegId, slot: slot)
+            }
+
+            async let tempTask = fetchWithSingleRewind(
+                product: .midTermTemperatureForecast,
+                targetKey: region.temperatureRegId,
+                at: now,
+                ttlSeconds: 6 * 3600
+            ) { [upstreamClient] slot in
+                try await upstreamClient.fetchMidTemperatureForecast(regId: region.temperatureRegId, slot: slot)
+            }
+
+            async let outlookTask = fetchWithSingleRewind(
+                product: .midTermOutlook,
+                targetKey: region.outlookStationId,
+                at: now,
+                ttlSeconds: 6 * 3600
+            ) { [upstreamClient] slot in
+                try await upstreamClient.fetchMidOutlook(stnId: region.outlookStationId, slot: slot)
+            }
+
+            midLandOutcome = await landTask
+            midTempOutcome = await tempTask
+            midOutlookOutcome = await outlookTask
+        } else {
+            midLandOutcome = nil
+            midTempOutcome = nil
+            midOutlookOutcome = nil
+        }
+
+        let collected = await KMACollectedPayloads(
+            grid: grid,
+            midTermRegion: validatedRegion,
+            generatedAt: now,
+            nowcast: nowcastOutcome,
+            ultraShortForecast: ultraOutcome,
+            shortTermForecast: shortOutcome,
+            midLandForecast: midLandOutcome,
+            midTemperatureForecast: midTempOutcome,
+            midOutlook: midOutlookOutcome
+        )
+
+        let snapshot = KMAWeatherNormalizer.normalize(collected)
+        let etag = Self.computeETag(for: snapshot)
+        return WeatherGatewayResponse(
+            schemaVersion: WeatherSnapshot.currentSchemaVersion,
+            snapshot: snapshot,
+            etag: etag
+        )
+    }
+
+    // MARK: - 회차 선택, 1회 되감기, 슬롯 캐시 및 중복 요청 합치기
+
+    private func fetchWithSingleRewind<Value: Sendable>(
+        product: WeatherProduct,
+        targetKey: String,
+        at referenceDate: Date,
+        ttlSeconds: TimeInterval,
+        operation: @escaping @Sendable (KMABaseSlot) async throws -> Value
+    ) async -> Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError> {
+        let primarySlot = baseTimeCalculator.latestAvailableSlot(for: product, at: referenceDate)
+        let primaryAttempt = await fetchSlotCached(
+            slot: primarySlot,
+            targetKey: targetKey,
+            at: referenceDate,
+            ttlSeconds: ttlSeconds,
+            operation: operation
+        )
+
+        switch primaryAttempt {
+        case .success(let payload):
+            return .success(payload)
+        case .failure(let error):
+            // 최신 회차 미등록(`NO_DATA`)인 경우에만 직전 회차를 정확히 1회 조회한다.
+            // 인증·설정 장애나 호출량 제한(`rateLimited`)에서는 회차를 되감지 않는다.
+            guard error.allowsSlotRewind else {
+                return .failure(error)
+            }
+            let fallbackSlot = baseTimeCalculator.previousSlot(before: primarySlot)
+            return await fetchSlotCached(
+                slot: fallbackSlot,
+                targetKey: targetKey,
+                at: referenceDate,
+                ttlSeconds: ttlSeconds,
+                operation: operation
+            )
+        }
+    }
+
+    private func fetchSlotCached<Value: Sendable>(
+        slot: KMABaseSlot,
+        targetKey: String,
+        at referenceDate: Date,
+        ttlSeconds: TimeInterval,
+        operation: @escaping @Sendable (KMABaseSlot) async throws -> Value
+    ) async -> Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError> {
+        let key = SlotCacheKey(
+            product: slot.product,
+            targetKey: targetKey,
+            baseDate: slot.baseDate,
+            baseTime: slot.baseTime
+        )
+
+        if let cached = slotCache[key],
+           cached.expiresAt > referenceDate,
+           let typed = cached.valueBox as? KMACollectedPayloads.TimedPayload<Value> {
+            return .success(typed)
+        }
+
+        if let noDataExpiry = negativeNoDataUntil[key], noDataExpiry > referenceDate {
+            return .failure(.noData)
+        }
+
+        if let existingTask = inFlightTasks[key] as? Task<Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError>, Never> {
+            return await existingTask.value
+        }
+
+        let isMock = upstreamClient.transport.isMockTransport
+        let clockRef = clock
+        let task = Task<Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError>, Never> {
+            do {
+                let value = try await operation(slot)
+                let fetchedAt = clockRef.now
+                return .success(KMACollectedPayloads.TimedPayload(
+                    slot: slot,
+                    fetchedAt: fetchedAt,
+                    isMockData: isMock,
+                    value: value
+                ))
+            } catch let kmaError as KMAUpstreamError {
+                return .failure(kmaError)
+            } catch {
+                return .failure(.temporaryUpstreamFailure(code: "UNKNOWN", message: "Unexpected error"))
+            }
+        }
+
+        inFlightTasks[key] = task
+        let outcome = await task.value
+        inFlightTasks[key] = nil
+
+        switch outcome {
+        case .success(let payload):
+            negativeNoDataUntil[key] = nil
+            slotCache[key] = CachedSlotEntry(
+                expiresAt: clock.now.addingTimeInterval(ttlSeconds),
+                valueBox: payload
+            )
+        case .failure(let error):
+            // 최신 회차 미등록(`noData`)만 짧게 캐시하고, 인증 실패 등은 정상 자료처럼 캐시하지 않는다.
+            if case .noData = error {
+                negativeNoDataUntil[key] = clock.now.addingTimeInterval(negativeNoDataCacheTTL)
+            }
+        }
+
+        return outcome
+    }
+
+    private static func computeETag(for snapshot: WeatherSnapshot) -> String? {
+        guard let encoded = try? KMAJSONCoding.makeEncoder().encode(snapshot) else {
+            return nil
+        }
+        let digest = SHA256.hash(data: encoded)
+        let prefixHex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+        return "\"v\(snapshot.schemaVersion)-\(prefixHex)\""
+    }
+}
