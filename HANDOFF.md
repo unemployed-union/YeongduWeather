@@ -59,3 +59,7 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 - `WeatherCardAndBackdrop.swift`는 메인 날씨 콘텐츠의 조건에 따라 맑음은 파란색, 흐림·눈은 회청색, 강수 등은 짙은 청회색으로 틴트를 적용한다. 시간별·일별 강수확률은 청록색을 더 선명하게 조정했다.
 - iPhone 18 Pro Debug 통합 빌드 성공. 실기기에서의 색상과 반투명 합성은 미검증이다.
 - 임시 스크롤 UI 테스트 1건이 통과했다. 시뮬레이터 캡처에서 현재·체감 기온과 파란 카드 틴트를 확인했다. 캡처에서 발견한 겹침은 헤더 영역 전체를 가린 뒤 18pt에 걸쳐 예보를 드러내도록 수정했다. 최종 보정은 통합 빌드로 확인했다. 다음 검증 범위는 위와 같다.
+
+### 6.7 최고기온 정렬
+
+- `DailyForecastCardView.swift`에서 최고기온을 34pt 열의 오른쪽에 정렬했다. 막대 폭은 유지했다. 시뮬레이터 Debug 통합 빌드 성공. 변경 후 화면은 미확인이다.
