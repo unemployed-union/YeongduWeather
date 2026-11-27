@@ -3,16 +3,13 @@ import SwiftUI
 /// 가로 스크롤 시간별 예보 카드 (`HourlyForecastStrip`)
 public struct HourlyForecastStripView: View {
     public let forecasts: [HourlyForecast]
-    public let outlookSummary: String?
     public let referenceDate: Date
 
     public init(
         forecasts: [HourlyForecast],
-        outlookSummary: String? = nil,
         referenceDate: Date
     ) {
         self.forecasts = forecasts
-        self.outlookSummary = outlookSummary
         self.referenceDate = referenceDate
     }
 
@@ -22,14 +19,6 @@ public struct HourlyForecastStripView: View {
 
     public var body: some View {
         WeatherCardContainer(systemImage: "clock", title: "시간별 예보") {
-            if let outlookSummary, !outlookSummary.isEmpty {
-                Text(outlookSummary)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.88))
-                    .lineLimit(2)
-                    .padding(.bottom, 4)
-            }
-
             if displayedSlots.isEmpty {
                 Text("표시할 유효 시간별 예보가 없습니다.")
                     .font(.subheadline)

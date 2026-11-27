@@ -75,8 +75,8 @@ public struct WeatherSceneTheme: Sendable, Equatable {
             return WeatherSceneTheme(
                 kind: kind,
                 gradientStops: isDarkUI
-                    ? [Color(red: 0.10, green: 0.34, blue: 0.66), Color(red: 0.16, green: 0.48, blue: 0.78), Color(red: 0.24, green: 0.60, blue: 0.86)]
-                    : [Color(red: 0.15, green: 0.46, blue: 0.84), Color(red: 0.25, green: 0.60, blue: 0.91), Color(red: 0.40, green: 0.73, blue: 0.96)],
+                    ? [Color(red: 0.10, green: 0.23, blue: 0.47), Color(red: 0.16, green: 0.37, blue: 0.64), Color(red: 0.31, green: 0.53, blue: 0.75)]
+                    : [Color(red: 0.13, green: 0.30, blue: 0.56), Color(red: 0.21, green: 0.43, blue: 0.70), Color(red: 0.39, green: 0.59, blue: 0.82)],
                 ambientAccent: Color(red: 0.98, green: 0.84, blue: 0.42),
                 prefersDarkForegroundOnSky: false
             )
@@ -119,9 +119,9 @@ public struct WeatherSceneTheme: Sendable, Equatable {
             return WeatherSceneTheme(
                 kind: kind,
                 gradientStops: [
-                    Color(red: 0.26, green: 0.34, blue: 0.45),
-                    Color(red: 0.34, green: 0.43, blue: 0.54),
-                    Color(red: 0.42, green: 0.51, blue: 0.61),
+                    Color(red: 0.29, green: 0.34, blue: 0.43),
+                    Color(red: 0.34, green: 0.40, blue: 0.49),
+                    Color(red: 0.42, green: 0.48, blue: 0.57),
                 ],
                 ambientAccent: Color.white.opacity(0.45),
                 prefersDarkForegroundOnSky: false

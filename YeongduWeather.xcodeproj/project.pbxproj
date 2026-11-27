@@ -32,6 +32,7 @@
 		C30000000000000000000004 /* WeatherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* WeatherTheme.swift */; };
 		C30000000000000000000005 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
 		C30000000000000000000006 /* WeatherCardAndBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* WeatherCardAndBackdrop.swift */; };
+		C30000000000000000000101 /* WeatherBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000101 /* WeatherBackdrop.swift */; };
 		C30000000000000000000007 /* WeatherAppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000007 /* WeatherAppViewModel.swift */; };
 		C30000000000000000000008 /* WeatherHeroHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000008 /* WeatherHeroHeaderView.swift */; };
 		C30000000000000000000009 /* HourlyForecastStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000009 /* HourlyForecastStripView.swift */; };
@@ -171,6 +172,7 @@
 		C10000000000000000000004 /* WeatherTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherTheme.swift; sourceTree = "<group>"; };
 		C10000000000000000000005 /* WeatherPresentationFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherPresentationFormatter.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* WeatherCardAndBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherCardAndBackdrop.swift; sourceTree = "<group>"; };
+		C10000000000000000000101 /* WeatherBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherBackdrop.swift; sourceTree = "<group>"; };
 		C10000000000000000000007 /* WeatherAppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherAppViewModel.swift; sourceTree = "<group>"; };
 		C10000000000000000000008 /* WeatherHeroHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherHeroHeaderView.swift; sourceTree = "<group>"; };
 		C10000000000000000000009 /* HourlyForecastStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HourlyForecastStripView.swift; sourceTree = "<group>"; };
@@ -388,6 +390,7 @@
 				C10000000000000000000004 /* WeatherTheme.swift */,
 				C10000000000000000000005 /* WeatherPresentationFormatter.swift */,
 				C10000000000000000000006 /* WeatherCardAndBackdrop.swift */,
+				C10000000000000000000101 /* WeatherBackdrop.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -557,6 +560,7 @@
 				C30000000000000000000004 /* WeatherTheme.swift in Sources */,
 				C30000000000000000000005 /* WeatherPresentationFormatter.swift in Sources */,
 				C30000000000000000000006 /* WeatherCardAndBackdrop.swift in Sources */,
+				C30000000000000000000101 /* WeatherBackdrop.swift in Sources */,
 				C30000000000000000000007 /* WeatherAppViewModel.swift in Sources */,
 				C30000000000000000000008 /* WeatherHeroHeaderView.swift in Sources */,
 				C30000000000000000000009 /* HourlyForecastStripView.swift in Sources */,

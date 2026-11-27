@@ -22,12 +22,28 @@
 - `LockScreenWeatherWidgetViews.swift`는 Inline 길이에 맞춰 내용을 줄이고, Circular 게이지·Rectangular 요약의 기온 계층과 접근성 라벨을 개선했다. 타임라인, 지역 설정, 공유 저장소 및 딥 링크 계약은 기존 경로를 사용한다.
 - iPhone 18 Pro용 Debug 앱·위젯 통합 빌드 성공. 홈·잠금 화면의 실표출과 시스템 틴트는 미검증이다. 다음 작업은 자체 날씨 배경 및 모션이다.
 
-## 검증 환경과 기존 제약
+### 6.4 날씨 장면
+
+- `DesignSystem/WeatherBackdrop.swift`의 `WeatherBackdrop`은 현재 KST를 1분 단위로 평가한다. `WeatherTwilight`는 06:00과 18:30 전후의 조명과 색을 보간한다. 정확한 출몰 시각과 안개 상태는 제공하지 않는다. 흐림·강수 장면의 낮은 안개층은 자체 배경 장식이다.
+- `WeatherAtmosphereView`는 맑은 날의 광원, 야간의 별, 구름층, 비·눈을 공개 Canvas로 그린다. 구름은 최대 초당 12회, 강수 장식은 최대 초당 24회 갱신한다. 시드 배열을 재사용한다. 비활성화, 화면 가림, 저전력 모드, 동작 줄이기에서는 정적 장면으로 전환한다. 투명도 줄이기는 가독성 중심의 그라디언트를 표시한다.
+- 최종 화면 확인에서 `WeatherDashboardView`의 축약 헤더 아래에 페이드를 추가했다. 중기전망 전문은 상세 영역의 기존 카드에 표시한다. `WeatherTheme.swift`의 공통 팔레트는 앱과 위젯이 함께 사용하며, 위젯은 정적으로 렌더링한다.
+
+## 최종 검증
+
+- Xcode 27.2에서 iPhone 18 Pro (iOS 27.0) Debug 앱·위젯 통합 빌드와 서명 없는 iOS Release 앱·위젯 빌드가 성공했다.
+- 기존 Swift Testing 7개 스위트, 34개 통과. 기상청 파싱·결측·회차 경계·정규화, 캐시, 환경 설정, 위치, 타임라인 구성, 위젯 리로드 호출, 딥 링크를 포함한다.
+- 시뮬레이터 GUI 대신 임시 XCTest 2건을 실행했다. 시간별 가로 스크롤, 축약 헤더, 상세 카드, 지역 시트 열기·닫기를 캡처에서 확인했다. 첫 UI 시도는 세 번 스크롤한 뒤 화면 밖의 습도 텍스트를 검사해 실패했다. 두 번 스크롤한 뒤 상세 영역을 캡처하는 방식으로 바꿨다.
+- 앱과 위젯 픽스처 캡처를 첨부 참조와 비교했다. 확대된 얇은 현재 기온, 전망문이 빠진 시간별 카드, 스크롤 중 헤더와 정렬된 기온 범위가 화면에서 확인됐다. 위젯은 앱에 임시로 호스팅한 6종의 정적 레이아웃에서 확인했다. Small 기온, Medium의 6개 시간 열, Large의 5일 막대가 같은 캡처에 들어갔다.
+- 로컬 결과는 `/tmp/yeongdu-weather-design-regression.xcresult`와 `/tmp/yeongdu-weather-ui-final.xcresult`에 있다. 임시 UI 검증 타깃은 저장소에 추가하지 않았다.
+
+## 남은 검증과 다음 범위
 
 - 시뮬레이터 빌드 및 테스트는 아래 명령을 사용한다. 실제 API 응답에는 승인된 HTTPS 게이트웨이 구성이 필요하다. 기본 앱은 Mock 픽스처를 사용한다.
-- App Group 공유, WidgetKit 홈·잠금 화면 갱신 및 배경 갱신 스케줄은 서명된 실기기에서 별도 확인한다. 일출·일몰, 기상특보 및 안개 관측은 현재 데이터 계약에 없다.
+- 다음 단계는 서명된 실기기에서 홈·잠금 화면 위젯 6종, App Group, 위젯 리로드·배경 갱신, 틴트·투명 모드, VoiceOver와 큰 글자 및 iOS 17의 소재 대체를 확인하는 범위다.
+- 구름·비·눈·KST 전환의 움직임, 저전력·동작 줄이기에서의 전환, 프레임 시간·에너지 사용량은 실기기 미검증이다. 실제 일출·일몰, 기상특보 및 안개 관측은 현재 데이터 계약에 없다.
 
 ```sh
 xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' CODE_SIGNING_ALLOWED=NO build
-xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' CODE_SIGNING_ALLOWED=NO test
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```

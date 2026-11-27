@@ -4,8 +4,6 @@ import SwiftUI
 public struct WeatherDashboardView: View {
     @Bindable public var viewModel: WeatherAppViewModel
 
-    @Environment(\.colorScheme) private var colorScheme
-
     public init(viewModel: WeatherAppViewModel) {
         self.viewModel = viewModel
     }
@@ -14,17 +12,18 @@ public struct WeatherDashboardView: View {
         viewModel.phase(for: viewModel.selectedPage).weatherResult
     }
 
-    private var activeTheme: WeatherSceneTheme {
-        let condition = activeResult?.freshness.visibleCurrentConditions?.condition
+    private var activeCondition: WeatherCondition? {
+        activeResult?.freshness.visibleCurrentConditions?.condition
             ?? activeResult?.freshness.upcomingHourlyForecasts.first?.condition
-        let refDate = activeResult?.freshness.evaluatedAt ?? viewModel.clock.now
-        return WeatherSceneTheme.resolve(condition: condition, at: refDate, colorScheme: colorScheme)
     }
 
     public var body: some View {
         ZStack {
-            WeatherBackdrop(theme: activeTheme)
-                .animation(.easeInOut(duration: 0.35), value: activeTheme.kind)
+            WeatherBackdrop(
+                condition: activeCondition,
+                clock: viewModel.clock,
+                isVisible: !viewModel.isLocationsSheetPresented
+            )
 
             TabView(selection: $viewModel.selectedPage) {
                 ForEach(viewModel.orderedPages, id: \.self) { page in
@@ -128,6 +127,21 @@ public struct LocationWeatherPageView: View {
             .frame(maxWidth: .infinity)
         }
         .coordinateSpace(name: WeatherPageScrollSpace.viewport)
+        .mask {
+            if showsCompactHeader, phase.weatherResult != nil {
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        stops: [.init(color: .clear, location: 0.28), .init(color: .black, location: 1)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 66)
+                    Rectangle()
+                }
+            } else {
+                Rectangle()
+            }
+        }
         .overlay(alignment: .top) {
             if showsCompactHeader, let result = phase.weatherResult {
                 CompactWeatherHeader(locationName: displayName, result: result)
@@ -334,7 +348,6 @@ public struct WeatherWeatherContentStack: View {
 
             HourlyForecastStripView(
                 forecasts: result.freshness.upcomingHourlyForecasts,
-                outlookSummary: result.snapshot.midTermOutlook?.summaryText,
                 referenceDate: result.freshness.evaluatedAt
             )
 

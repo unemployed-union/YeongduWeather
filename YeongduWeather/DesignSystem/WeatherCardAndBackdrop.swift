@@ -1,56 +1,5 @@
 import SwiftUI
 
-/// 날씨 상태 및 낮·밤 시간대에 따라 변화하는 정적 대기 배경.
-/// 정교한 입자/구름 루프 애니메이션은 Phase 6 범위이므로, 이번 단계에서는 가볍고 대비가 높은 대기 그라디언트와 부드러운 광원만 표현한다.
-public struct WeatherBackdrop: View {
-    public let theme: WeatherSceneTheme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    public init(theme: WeatherSceneTheme) {
-        self.theme = theme
-    }
-
-    public var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: theme.gradientStops,
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            if !reduceTransparency {
-                GeometryReader { proxy in
-                    ZStack {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [theme.ambientAccent.opacity(0.26), .clear],
-                                    center: .center,
-                                    startRadius: 8,
-                                    endRadius: min(proxy.size.width, 420) * 0.62
-                                )
-                            )
-                            .frame(width: min(proxy.size.width, 420), height: min(proxy.size.width, 420))
-                            .offset(x: proxy.size.width * 0.22, y: -proxy.size.height * 0.14)
-
-                        if theme.kind != .clearDay && theme.kind != .clearNight {
-                            Ellipse()
-                                .fill(Color.white.opacity(0.08))
-                                .frame(width: proxy.size.width * 0.95, height: 150)
-                                .blur(radius: 26)
-                                .offset(x: -proxy.size.width * 0.12, y: -proxy.size.height * 0.05)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                }
-                .allowsHitTesting(false)
-            }
-        }
-        .ignoresSafeArea()
-        .accessibilityHidden(true)
-    }
-}
-
 /// 날씨 배경 위에서 대비를 유지하는 반투명 카드.
 public struct WeatherCardContainer<Content: View>: View {
     public let systemImage: String

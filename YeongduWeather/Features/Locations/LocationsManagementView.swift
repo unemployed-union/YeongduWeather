@@ -355,23 +355,19 @@ private struct LocationSearchPreviewSheet: View {
     let onAddAndOpen: () -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.weatherPreferences) private var preferences
 
     @State private var loadedResult: WeatherLoadResult?
     @State private var failedError: WeatherServiceError?
 
-    private var theme: WeatherSceneTheme {
-        let condition = loadedResult?.freshness.visibleCurrentConditions?.condition
+    private var condition: WeatherCondition? {
+        loadedResult?.freshness.visibleCurrentConditions?.condition
             ?? loadedResult?.freshness.upcomingHourlyForecasts.first?.condition
-        let ref = loadedResult?.freshness.evaluatedAt ?? viewModel.clock.now
-        return WeatherSceneTheme.resolve(condition: condition, at: ref, colorScheme: colorScheme)
     }
 
     var body: some View {
         NavigationStack {
             ZStack {
-                WeatherBackdrop(theme: theme)
+                WeatherBackdrop(condition: condition, clock: viewModel.clock)
 
                 ScrollView(.vertical, showsIndicators: false) {
                     if let loadedResult {
