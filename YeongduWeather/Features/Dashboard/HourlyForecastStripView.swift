@@ -21,11 +21,7 @@ public struct HourlyForecastStripView: View {
     }
 
     public var body: some View {
-        WeatherCardContainer(
-            systemImage: "clock",
-            title: "시간별 일기예보",
-            trailingBadge: displayedSlots.isEmpty ? nil : "\(displayedSlots.count)개 시각"
-        ) {
+        WeatherCardContainer(systemImage: "clock", title: "시간별 예보") {
             if let outlookSummary, !outlookSummary.isEmpty {
                 Text(outlookSummary)
                     .font(.footnote)
@@ -40,14 +36,15 @@ public struct HourlyForecastStripView: View {
                     .foregroundStyle(.white.opacity(0.75))
                     .padding(.vertical, 8)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 18) {
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(displayedSlots) { slot in
                             HourlySlotColumnView(slot: slot, referenceDate: referenceDate)
                         }
                     }
-                    .padding(.vertical, 4)
+                    .padding(.vertical, 6)
                 }
+                .scrollIndicators(.hidden)
             }
         }
     }
@@ -58,6 +55,8 @@ private struct HourlySlotColumnView: View {
     let referenceDate: Date
 
     @Environment(\.weatherPreferences) private var preferences
+    @ScaledMetric(relativeTo: .subheadline) private var columnWidth: CGFloat = 58
+    @ScaledMetric(relativeTo: .title3) private var iconHeight: CGFloat = 27
 
     private var isDaytime: Bool {
         WeatherSceneTheme.isDaytimeKST(at: slot.validAt)
@@ -73,19 +72,20 @@ private struct HourlySlotColumnView: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             Text(hourLabel)
-                .font(.footnote.weight(hourLabel == "지금" ? .bold : .medium))
-                .foregroundStyle(.white.opacity(0.92))
+                .font(.subheadline.weight(hourLabel == "지금" ? .semibold : .medium))
+                .foregroundStyle(hourLabel == "지금" ? Color.white : WeatherLayoutTokens.secondaryText)
                 .lineLimit(1)
+                .fixedSize()
 
-            VStack(spacing: 3) {
+            VStack(spacing: 1) {
                 WeatherConditionIconView(
                     condition: slot.condition,
                     isDaytime: isDaytime,
                     font: .title3
                 )
-                .frame(height: 26)
+                .frame(height: iconHeight)
 
                 if shouldShowPop, let pop = slot.precipitationProbabilityPercent {
                     Text("\(pop)%")
@@ -100,11 +100,11 @@ private struct HourlySlotColumnView: View {
             }
 
             Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: preferences.temperatureUnit))
-                .font(.callout.weight(.semibold))
+                .font(.body.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white)
         }
-        .frame(minWidth: 52)
+        .frame(minWidth: columnWidth)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabelText)
     }

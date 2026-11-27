@@ -259,6 +259,7 @@ private struct SavedLocationCardRow: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.weatherPreferences) private var preferences
+    @ScaledMetric(relativeTo: .largeTitle) private var temperatureSize: CGFloat = 42
 
     private var visibleCurrent: CurrentConditions? {
         result?.freshness.visibleCurrentConditions
@@ -285,7 +286,7 @@ private struct SavedLocationCardRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(.headline)
+                        .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
 
@@ -314,8 +315,10 @@ private struct SavedLocationCardRow: View {
 
             VStack(alignment: .trailing, spacing: 6) {
                 Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
-                    .font(.system(size: 38, weight: .light))
-                    .monospacedDigit()
+                    .font(.system(size: temperatureSize, weight: .thin))
+                    .tracking(-1.4)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .foregroundStyle(.white)
 
                 Spacer(minLength: 4)
@@ -329,9 +332,9 @@ private struct SavedLocationCardRow: View {
             }
         }
         .padding(16)
-        .frame(minHeight: 102)
+        .frame(minHeight: 104)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: rowTheme.gradientStops,

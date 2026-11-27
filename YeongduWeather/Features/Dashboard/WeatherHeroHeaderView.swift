@@ -8,7 +8,9 @@ public struct WeatherHeroHeaderView: View {
     public let result: WeatherLoadResult
 
     @Environment(\.weatherPreferences) private var preferences
-    @ScaledMetric(relativeTo: .largeTitle) private var temperatureFontSize: CGFloat = 82
+    @ScaledMetric(relativeTo: .largeTitle) private var temperatureFontSize = WeatherLayoutTokens.heroTemperatureSize
+    @ScaledMetric(relativeTo: .largeTitle) private var locationFontSize: CGFloat = 34
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(
         locationName: String,
@@ -37,7 +39,7 @@ public struct WeatherHeroHeaderView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 4) {
             if isCurrentLocation {
                 HStack(spacing: 4) {
                     Image(systemName: "location.fill")
@@ -50,13 +52,14 @@ public struct WeatherHeroHeaderView: View {
             }
 
             Text(locationName)
-                .font(.title.weight(.medium))
+                .font(.system(size: locationFontSize, weight: .regular))
+                .tracking(-0.7)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
 
             Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
-                .font(.system(size: min(temperatureFontSize, 108), weight: .thin, design: .default))
-                .monospacedDigit()
+                .font(.system(size: temperatureFontSize, weight: .ultraLight))
+                .tracking(-temperatureFontSize * 0.035)
                 .foregroundStyle(.white)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -65,21 +68,25 @@ public struct WeatherHeroHeaderView: View {
                 .font(.title3.weight(.medium))
                 .foregroundStyle(.white.opacity(0.95))
 
-            if visibleCurrent?.condition.skyProvenance != nil {
-                Text("하늘 상태는 최신 유효 예보 기준")
-                    .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.75))
-            }
-
             if let today = todayForecast,
                today.maxTemperature != nil || today.minTemperature != nil {
-                HStack(spacing: 12) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(spacing: 2))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     Text("최고: \(WeatherPresentationFormatter.degreeText(today.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                     Text("최저: \(WeatherPresentationFormatter.degreeText(today.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                 }
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.95))
+            }
+
+            if visibleCurrent?.condition.skyProvenance != nil {
+                Text("하늘 상태는 최신 유효 예보 기준")
+                    .font(.caption2)
+                    .foregroundStyle(WeatherLayoutTokens.secondaryText)
+                    .padding(.top, 5)
             }
 
             if let current = visibleCurrent,
@@ -92,7 +99,8 @@ public struct WeatherHeroHeaderView: View {
             statusBadgesRow
                 .padding(.top, 4)
         }
-        .padding(.vertical, 16)
+        .padding(.top, 44)
+        .padding(.bottom, 29)
         .frame(maxWidth: .infinity)
         .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
         .accessibilityElement(children: .combine)
@@ -101,7 +109,10 @@ public struct WeatherHeroHeaderView: View {
 
     @ViewBuilder
     private var statusBadgesRow: some View {
-        HStack(spacing: 6) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 6))
+        layout {
             switch result.freshness.currentFreshness {
             case .stale:
                 if let observedAt = result.snapshot.current?.observedAt {
@@ -151,6 +162,9 @@ public struct WeatherHeroHeaderView: View {
         }
         parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))")
         parts.append(WeatherPresentationFormatter.conditionText(for: primaryCondition))
+        if visibleCurrent?.condition.skyProvenance != nil {
+            parts.append("하늘 상태는 최신 유효 예보 기준")
+        }
         if let today = todayForecast {
             if let hi = today.maxTemperature?.valueCelsius {
                 parts.append("최고 \(WeatherPresentationFormatter.accessibilityDegreeText(hi, unit: preferences.temperatureUnit))")
@@ -165,6 +179,13 @@ public struct WeatherHeroHeaderView: View {
         }
         if result.freshness.showsSavedDataIndicator {
             parts.append("오프라인 또는 갱신 지연으로 저장된 자료 표시 중")
+        }
+        if result.snapshot.containsMockData {
+            parts.append("예시 데이터")
+        }
+        if case .stale = result.freshness.currentFreshness,
+           let observedAt = result.snapshot.current?.observedAt {
+            parts.append("오래된 관측 \(WeatherPresentationFormatter.clockHMStringKST(for: observedAt))")
         }
         return parts.joined(separator: ", ")
     }

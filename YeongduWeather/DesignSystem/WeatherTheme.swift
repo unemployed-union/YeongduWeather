@@ -3,11 +3,14 @@ import SwiftUI
 /// 화면 전반에서 일관되게 사용하는 여백·모서리·폭 토큰
 public enum WeatherLayoutTokens {
     public static let horizontalMargin: CGFloat = 20
-    public static let cardSpacing: CGFloat = 14
-    public static let cardCornerRadius: CGFloat = 18
+    public static let cardSpacing: CGFloat = 12
+    public static let cardCornerRadius: CGFloat = 22
     public static let cardPadding: CGFloat = 16
     public static let maxReadableColumnWidth: CGFloat = 680
-    public static let metricTileMinHeight: CGFloat = 148
+    public static let metricTileMinHeight: CGFloat = 154
+    public static let heroTemperatureSize: CGFloat = 96
+    public static let controlsSize: CGFloat = 44
+    public static let secondaryText = Color.white.opacity(0.78)
 }
 
 /// 날씨 상태 및 KST 낮·밤 시간대에 따른 장면 분류

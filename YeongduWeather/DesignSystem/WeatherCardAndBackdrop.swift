@@ -51,12 +51,12 @@ public struct WeatherBackdrop: View {
     }
 }
 
-/// Apple 날씨 앱 스타일의 반투명 소재 카드 컨테이너.
-/// 투명도 줄이기(`accessibilityReduceTransparency`) 및 대비 증가 설정에 맞춰 자동으로 불투명도와 윤곽선을 보강한다.
+/// 날씨 배경 위에서 대비를 유지하는 반투명 카드.
 public struct WeatherCardContainer<Content: View>: View {
     public let systemImage: String
     public let title: String
     public let trailingBadge: String?
+    public let showsDivider: Bool
     @ViewBuilder public let content: () -> Content
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -66,21 +66,23 @@ public struct WeatherCardContainer<Content: View>: View {
         systemImage: String,
         title: String,
         trailingBadge: String? = nil,
+        showsDivider: Bool = true,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.systemImage = systemImage
         self.title = title
         self.trailingBadge = trailingBadge
+        self.showsDivider = showsDivider
         self.content = content
     }
 
     public var body: some View {
         let shape = RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius, style: .continuous)
 
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .accessibilityHidden(true)
                 Text(title)
                     .font(.caption.weight(.semibold))
@@ -93,10 +95,14 @@ public struct WeatherCardContainer<Content: View>: View {
                         .background(Capsule().fill(Color.white.opacity(0.16)))
                 }
             }
-            .foregroundStyle(.white.opacity(contrast == .increased ? 0.95 : 0.78))
+            .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.86))
 
-            Divider()
-                .overlay(Color.white.opacity(contrast == .increased ? 0.36 : 0.18))
+            if showsDivider {
+                Rectangle()
+                    .fill(.white.opacity(contrast == .increased ? 0.36 : 0.16))
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
 
             content()
         }
@@ -106,15 +112,18 @@ public struct WeatherCardContainer<Content: View>: View {
             if reduceTransparency {
                 shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
             } else {
-                shape
-                    .fill(.ultraThinMaterial)
+                shape.fill(.ultraThinMaterial)
                     .environment(\.colorScheme, .dark)
+                    .overlay {
+                        shape.fill(Color(red: 0.09, green: 0.17, blue: 0.30)
+                            .opacity(contrast == .increased ? 0.54 : 0.34))
+                    }
             }
         }
         .overlay {
             shape.strokeBorder(
-                Color.white.opacity(contrast == .increased ? 0.42 : 0.18),
-                lineWidth: contrast == .increased ? 1.2 : 0.7
+                Color.white.opacity(contrast == .increased ? 0.42 : 0.12),
+                lineWidth: contrast == .increased ? 1 : 0.5
             )
         }
     }
@@ -142,6 +151,7 @@ public extension View {
             self.buttonStyle(.glass)
         } else {
             self.buttonStyle(.plain)
+                .background(.ultraThinMaterial, in: Circle())
         }
         #else
         self.buttonStyle(.plain)
