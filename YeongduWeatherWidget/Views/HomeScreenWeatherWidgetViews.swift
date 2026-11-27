@@ -78,7 +78,7 @@ struct SmallWeatherWidgetView: View {
                 font: .subheadline.weight(.semibold)
             )
 
-            Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius))
+            Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
                 .font(.system(size: 42, weight: .light))
                 .monospacedDigit()
                 .contentTransition(.numericText())
@@ -111,8 +111,8 @@ struct SmallWeatherWidgetView: View {
     }
 
     private func highLowString(_ weather: ProjectedWidgetWeather) -> String {
-        let hi = WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius)
-        let lo = WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius)
+        let hi = WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)
+        let lo = WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit)
         return "최고:\(hi) 최저:\(lo)"
     }
 }
@@ -133,7 +133,8 @@ struct MediumWeatherWidgetView: View {
 
                 WidgetHourlyStripRow(
                     slots: Array(weather.hourlySlots.prefix(6)),
-                    referenceDate: entry.date
+                    referenceDate: entry.date,
+                    temperatureUnit: entry.temperatureUnit
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -175,7 +176,8 @@ struct LargeWeatherWidgetView: View {
 
                 WidgetHourlyStripRow(
                     slots: Array(weather.hourlySlots.prefix(6)),
-                    referenceDate: entry.date
+                    referenceDate: entry.date,
+                    temperatureUnit: entry.temperatureUnit
                 )
 
                 Divider()
@@ -184,7 +186,8 @@ struct LargeWeatherWidgetView: View {
                 WidgetDailyForecastRows(
                     days: Array(weather.dailyForecasts.prefix(5)),
                     currentTemperature: weather.temperatureCelsius,
-                    referenceDate: entry.date
+                    referenceDate: entry.date,
+                    temperatureUnit: entry.temperatureUnit
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -265,7 +268,7 @@ private struct WidgetWideSummaryHeader: View {
                     font: .subheadline.weight(.semibold)
                 )
 
-                Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius))
+                Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
                     .font(.system(size: 38, weight: .light))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -288,7 +291,7 @@ private struct WidgetWideSummaryHeader: View {
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
 
-                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius)) 최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius))")
+                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))")
                     .font(.caption2.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.86))
@@ -302,6 +305,7 @@ private struct WidgetWideSummaryHeader: View {
 private struct WidgetHourlyStripRow: View {
     let slots: [HourlyForecast]
     let referenceDate: Date
+    let temperatureUnit: TemperatureUnit
 
     var body: some View {
         if slots.isEmpty {
@@ -335,7 +339,7 @@ private struct WidgetHourlyStripRow: View {
                         }
                         .frame(height: 28)
 
-                        Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius))
+                        Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: temperatureUnit))
                             .font(.caption.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -365,6 +369,7 @@ private struct WidgetDailyForecastRows: View {
     let days: [DailyForecast]
     let currentTemperature: Double?
     let referenceDate: Date
+    let temperatureUnit: TemperatureUnit
 
     private var overallSpan: (min: Double, max: Double)? {
         var lows = days.compactMap { $0.minTemperature?.valueCelsius }
@@ -404,7 +409,7 @@ private struct WidgetDailyForecastRows: View {
                     }
                     .frame(width: 44, alignment: .leading)
 
-                    Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius))
+                    Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.72))
@@ -418,7 +423,7 @@ private struct WidgetDailyForecastRows: View {
                     )
                     .frame(height: 5)
 
-                    Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius))
+                    Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)

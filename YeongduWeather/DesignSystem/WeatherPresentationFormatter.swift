@@ -169,47 +169,57 @@ public enum WeatherPresentationFormatter {
 
     // MARK: - 기온·체감온도 포맷
 
-    public static func degreeText(_ celsius: Double?) -> String {
+    public static func degreeText(_ celsius: Double?, unit: TemperatureUnit = .celsius) -> String {
         guard let celsius, celsius.isFinite else { return "--" }
-        let rounded = Int(celsius.rounded())
+        let converted = unit.convert(fromCelsius: celsius)
+        let rounded = Int(converted.rounded())
         return "\(rounded)°"
     }
 
-    public static func preciseDegreeText(_ celsius: Double?) -> String {
+    public static func preciseDegreeText(_ celsius: Double?, unit: TemperatureUnit = .celsius) -> String {
         guard let celsius, celsius.isFinite else { return "데이터 없음" }
-        return String(format: "%.1f°C", celsius)
+        let converted = unit.convert(fromCelsius: celsius)
+        return String(format: "%.1f%@", converted, unit.symbol)
     }
 
-    public static func accessibilityDegreeText(_ celsius: Double?) -> String {
+    public static func accessibilityDegreeText(_ celsius: Double?, unit: TemperatureUnit = .celsius) -> String {
         guard let celsius, celsius.isFinite else { return "기온 정보 없음" }
-        let rounded = Int(celsius.rounded())
+        let converted = unit.convert(fromCelsius: celsius)
+        let rounded = Int(converted.rounded())
+        let unitSpoken = unit == .celsius ? "섭씨" : "화씨"
         if rounded < 0 {
-            return "섭씨 영하 \(abs(rounded))도"
+            return "\(unitSpoken) 영하 \(abs(rounded))도"
         }
-        return "섭씨 \(rounded)도"
+        return "\(unitSpoken) \(rounded)도"
     }
 
-    public static func apparentTemperatureHeroText(_ apparent: ApparentTemperatureValue) -> String? {
+    public static func apparentTemperatureHeroText(
+        _ apparent: ApparentTemperatureValue,
+        unit: TemperatureUnit = .celsius
+    ) -> String? {
         switch apparent {
         case .officialProvided(let celsius):
-            return "체감 \(degreeText(celsius))"
+            return "체감 \(degreeText(celsius, unit: unit))"
         case .calculated(let celsius, _):
-            return "체감 \(degreeText(celsius)) (산출식 추정)"
+            return "체감 \(degreeText(celsius, unit: unit)) (산출식 추정)"
         case .outsideFormulaDomain, .unavailable:
             return nil
         }
     }
 
-    public static func apparentTemperatureDetail(_ apparent: ApparentTemperatureValue) -> (headline: String, caption: String)? {
+    public static func apparentTemperatureDetail(
+        _ apparent: ApparentTemperatureValue,
+        unit: TemperatureUnit = .celsius
+    ) -> (headline: String, caption: String)? {
         switch apparent {
         case .officialProvided(let celsius):
-            return (degreeText(celsius), "기상청 공식 제공 체감온도")
+            return (degreeText(celsius, unit: unit), "기상청 공식 제공 체감온도")
         case .calculated(let celsius, let formula):
             switch formula {
             case .kmaSummerWetBulbStull:
-                return (degreeText(celsius), "기상청 여름철(5~9월) 습구온도 산출식 계산값")
+                return (degreeText(celsius, unit: unit), "기상청 여름철(5~9월) 습구온도 산출식 계산값")
             case .kmaWinterWindChillJAGTI:
-                return (degreeText(celsius), "기상청 겨울철(10~4월) 풍속냉각 산출식 계산값")
+                return (degreeText(celsius, unit: unit), "기상청 겨울철(10~4월) 풍속냉각 산출식 계산값")
             }
         case .outsideFormulaDomain:
             return ("산출 기준 외", "겨울철(10~4월) 체감온도는 기온 10°C 이하·풍속 1.3m/s 이상일 때만 산출합니다.")
@@ -262,14 +272,18 @@ public enum WeatherPresentationFormatter {
         }
     }
 
-    public static func windSpeedText(_ speed: WindSpeedValue) -> String {
+    public static func windSpeedText(_ speed: WindSpeedValue, unit: WindSpeedUnit = .metersPerSecond) -> String {
         switch speed {
         case .metersPerSecond(let ms):
-            return String(format: "%.1fm/s", ms)
+            let converted = unit.convert(fromMetersPerSecond: ms)
+            return String(format: "%.1f%@", converted, unit.symbol)
         case .rangeMetersPerSecond(let minVal, let maxVal):
-            return "\(cleanNumber(minVal))~\(cleanNumber(maxVal))m/s"
+            let cMin = unit.convert(fromMetersPerSecond: minVal)
+            let cMax = unit.convert(fromMetersPerSecond: maxVal)
+            return "\(cleanNumber(cMin))~\(cleanNumber(cMax))\(unit.symbol)"
         case .atLeastMetersPerSecond(let ms):
-            return "\(cleanNumber(ms))m/s 이상"
+            let converted = unit.convert(fromMetersPerSecond: ms)
+            return "\(cleanNumber(converted))\(unit.symbol) 이상"
         case .qualitative(let label):
             return label
         case .unavailable:
@@ -284,13 +298,15 @@ public enum WeatherPresentationFormatter {
         return "\(cardinal.koreanLabel)풍 (\(Int(deg.rounded()))°)"
     }
 
-    public static func windVectorComponentSummary(_ wind: WindVector) -> String? {
+    public static func windVectorComponentSummary(_ wind: WindVector, unit: WindSpeedUnit = .metersPerSecond) -> String? {
         guard let uuu = wind.eastWestComponent, let vvv = wind.northSouthComponent else {
             return nil
         }
-        let ew = uuu >= 0 ? String(format: "동 +%.1f", uuu) : String(format: "서 %.1f", uuu)
-        let ns = vvv >= 0 ? String(format: "북 +%.1f", vvv) : String(format: "남 %.1f", vvv)
-        return "성분 \(ew) · \(ns) m/s"
+        let uConv = unit.convert(fromMetersPerSecond: uuu)
+        let vConv = unit.convert(fromMetersPerSecond: vvv)
+        let ew = uConv >= 0 ? String(format: "동 +%.1f", uConv) : String(format: "서 %.1f", uConv)
+        let ns = vConv >= 0 ? String(format: "북 +%.1f", vConv) : String(format: "남 %.1f", vConv)
+        return "성분 \(ew) · \(ns) \(unit.symbol)"
     }
 
     // MARK: - KST 시각·요일 포맷

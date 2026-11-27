@@ -57,6 +57,8 @@ private struct HourlySlotColumnView: View {
     let slot: HourlyForecast
     let referenceDate: Date
 
+    @Environment(\.weatherPreferences) private var preferences
+
     private var isDaytime: Bool {
         WeatherSceneTheme.isDaytimeKST(at: slot.validAt)
     }
@@ -97,7 +99,7 @@ private struct HourlySlotColumnView: View {
                 }
             }
 
-            Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius))
+            Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: preferences.temperatureUnit))
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
@@ -115,7 +117,7 @@ private struct HourlySlotColumnView: View {
         if let pop = slot.precipitationProbabilityPercent, pop > 0 {
             components.append("강수확률 \(pop)퍼센트")
         }
-        components.append(WeatherPresentationFormatter.accessibilityDegreeText(slot.temperatureCelsius))
+        components.append(WeatherPresentationFormatter.accessibilityDegreeText(slot.temperatureCelsius, unit: preferences.temperatureUnit))
         return components.joined(separator: ", ")
     }
 }

@@ -61,6 +61,7 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
     public let isCurrentLocation: Bool
     public let isReducedAccuracy: Bool
     public let deepLinkURL: URL
+    public let temperatureUnit: TemperatureUnit
     public let contentState: ContentState
 
     public init(
@@ -69,6 +70,7 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         isCurrentLocation: Bool,
         isReducedAccuracy: Bool = false,
         deepLinkURL: URL,
+        temperatureUnit: TemperatureUnit = .celsius,
         contentState: ContentState
     ) {
         self.date = date
@@ -76,6 +78,7 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         self.isCurrentLocation = isCurrentLocation
         self.isReducedAccuracy = isReducedAccuracy
         self.deepLinkURL = deepLinkURL
+        self.temperatureUnit = temperatureUnit
         self.contentState = contentState
     }
 

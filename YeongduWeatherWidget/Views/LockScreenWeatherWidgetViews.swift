@@ -10,7 +10,7 @@ struct InlineAccessoryWeatherView: View {
         switch entry.contentState {
         case .loaded(let weather):
             let symbol = WeatherPresentationFormatter.symbol(for: weather.condition, isDaytime: entry.isDaytimeKST)
-            let temp = WeatherPresentationFormatter.degreeText(weather.temperatureCelsius)
+            let temp = WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit)
             let detail = weather.precipitationHeadline
                 ?? WeatherPresentationFormatter.conditionText(for: weather.condition)
 
@@ -57,16 +57,16 @@ struct CircularAccessoryWeatherView: View {
                 Gauge(value: clamped, in: low...upper) {
                     Image(systemName: symbol.systemName)
                 } currentValueLabel: {
-                    Text(WeatherPresentationFormatter.degreeText(current))
+                    Text(WeatherPresentationFormatter.degreeText(current, unit: entry.temperatureUnit))
                         .font(.system(.body, design: .rounded).weight(.semibold))
                         .monospacedDigit()
                         .widgetAccentable()
                 } minimumValueLabel: {
-                    Text("\(Int(low.rounded()))")
+                    Text("\(Int(entry.temperatureUnit.convert(fromCelsius: low).rounded()))")
                         .font(.system(size: 9, weight: .medium))
                         .monospacedDigit()
                 } maximumValueLabel: {
-                    Text("\(Int(high.rounded()))")
+                    Text("\(Int(entry.temperatureUnit.convert(fromCelsius: high).rounded()))")
                         .font(.system(size: 9, weight: .medium))
                         .monospacedDigit()
                 }
@@ -78,7 +78,7 @@ struct CircularAccessoryWeatherView: View {
                         Image(systemName: symbol.systemName)
                             .font(.callout)
                             .widgetAccentable()
-                        Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius))
+                        Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
                             .font(.headline)
                             .monospacedDigit()
                     }
@@ -131,7 +131,7 @@ struct RectangularAccessoryWeatherView: View {
                         .font(.headline)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius))
+                    Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
                         .font(.headline)
                         .monospacedDigit()
                         .widgetAccentable()
@@ -146,7 +146,7 @@ struct RectangularAccessoryWeatherView: View {
                         .lineLimit(1)
                 }
 
-                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius))  최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
+                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit))  최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)

@@ -2,49 +2,54 @@
 
 ## 현재 단계
 
-2026-11-27 (KST) · **4단계 WidgetKit 홈·잠금 화면 날씨 위젯 및 App Intents 연동 완료**.
+2026-11-27 (KST) · **5단계 기능·안정성 점검 및 설정·단위·백그라운드 보완 완료**.
 Xcode 27.2 / iOS SDK 27.2, Swift 6 언어 모드, 최소 배포 iOS 17.0.
-기존 데이터 계층(`Shared`, `Gateway`, `YeongduWeather/Data`)과 디자인 포맷터(`WeatherTheme`, `WeatherPresentationFormatter`), 지역 카탈로그(`DomesticLocationCatalog`, `SavedLocationsStore`)를 앱과 위젯 확장에 공통 연결하여 코드 중복 없이 홈 화면(Small·Medium·Large) 및 잠금 화면(Inline·Circular·Rectangular) 6종 구성형 위젯, App Groups 공유 읽기, 다중 시간대 타임라인 투영, `WidgetCenter` 리로드 알림 및 지역 검증형 딥 링크 이동을 완성했다. 픽셀 단위 시각 미세 조정은 Phase 6 범위로 남겨두었다.
+기존 데이터·UI·위젯 구조를 재작성하지 않고 실제 누락·개선 포인트를 보완했다: 온도(`°C`/`°F`)·풍속(`m/s`/`km/h`/`mph`/`kt`) 단위 변환 및 App Group 공유 저장소(`WeatherPreferencesStore`), 설정 화면(`WeatherSettingsView`), `BGAppRefreshTask` 백그라운드 갱신(`WeatherBackgroundRefreshManager`), 포그라운드 복귀 시 위치 권한 변경(`authorized ↔ denied/restricted`) 자동 대응, 오프라인 역지오코딩 2.5초 타임아웃 안전장치, 동일 격자 즐겨찾기 초기 로드 중복 제거 및 단위 테스트 34건 검증.
 
-## 주요 설계 결정 및 WidgetKit 정책 반영
+## Phase 6 (Codex 디자인·애니메이션 개선) 인계 맵
 
-- **App Intents 지역 설정 및 검색** — `SelectWeatherLocationIntent`와 `WidgetLocationOptionEntity` / `WidgetLocationEntityQuery`(`EntityStringQuery`)를 앱·위젯 양쪽 타깃에 공유 등록했다. 기본값은 `'나의 위치'`이며, 저장된 즐겨찾기 목록을 우선 노출하고 위젯 편집 화면 내에서 전국 시·군·구 문자열 검색을 지원한다.
-- **App Groups 읽기·쓰기 분리 및 자체 네트워크 정책** — 두 타깃에 동일한 App Group(`group.xyz.yeongdu.yeongduweather`) 엔타이틀먼트를 구성했다. 앱은 원자적 쓰기(`.readWrite`) 후 `SystemWidgetReloadNotifier`로 디바운스된 `WidgetCenter.shared.reloadTimelines(ofKind: "YeongduWeather")`를 호출하고, 위젯은 읽기 전용(`.readOnly`)으로 공유 캐시를 최우선 소비한다. 앱 미실행으로 캐시가 비어 있거나 만료된 경우에만 보수적 주기(최소 30분~최대 60분)와 8초 제한 시간으로 게이트웨이를 조회해 API 호출량을 보호한다.
-- **WidgetKit 갱신·위치·애니메이션 제약 준수** — iOS는 정시 리로드를 보장하지 않고 일일 타임라인 예산을 조정하므로, 한 번의 스냅샷에서 현재 시각과 향후 5개 정시(`+1h…+5h`) 엔트리를 미리 투영해 `.after(30~60분)` 재조회 지연 시에도 매 정시 시간별 예보가 자동 전환되게 했다. 위치는 `NSWidgetWantsLocation` 및 `CLLocationManager.isAuthorizedForWidgetUpdates` 허용 범위의 최근 유효 고정값과 앱이 저장한 `lastKnownCurrentLocation` 중 최신값을 사용하며(권한 팝업·상시 추적 불가 시 안내 상태 표출), 연속 애니메이션 대신 정적 대기 배경과 `.contentTransition(.numericText())`만 사용한다.
-- **오프라인·오래된 자료 처리 및 딥 링크 검증** — 오프라인·호출량 제한 시 마지막 정상 스냅샷을 유지하고 `저장됨` 표시를 붙인다. 실황 관측 후 6시간이 지난 경우에는 낡은 관측 기온을 숨기고 해당 시각의 유효 예보 기온으로 전환(`isForecastDerivedTemperature = true`)한다. 모든 위젯은 `.widgetURL`로 `yeongduweather://weather?...`를 연결하며, 앱의 `WeatherAppViewModel.handleDeepLink`가 `DomesticLocationCatalog` 대조 후 검증된 지역으로만 이동한다.
-- **렌더링 모드 및 패밀리별 밀도** — 홈 위젯은 `.fullColor`에서 날씨·낮/밤 그라디언트 배경을, `.accented`/`.vibrant`(틴트 홈 화면·스탠바이)에서 투명 배경과 `.widgetAccentable()` 계층을 적용한다. 잠금 화면은 시스템 스타일(`Gauge(.accessoryCircular)`, `AccessoryWidgetBackground`, `ViewThatFits`)을 사용한다.
+### 현재 화면별 구현 파일
+- **앱 진입·생명주기·백그라운드**: [YeongduWeatherApp.swift](YeongduWeather/App/YeongduWeatherApp.swift)
+- **메인 대시보드·페이지 전환·오류/권한 카드**: [WeatherDashboardView.swift](YeongduWeather/Features/Dashboard/WeatherDashboardView.swift), [WeatherAppViewModel.swift](YeongduWeather/Features/Dashboard/WeatherAppViewModel.swift)
+- **지역 검색·즐겨찾기·검색 미리보기 시트**: [LocationsManagementView.swift](YeongduWeather/Features/Locations/LocationsManagementView.swift)
+- **설정 화면(단위·위치·캐시 초기화)**: [WeatherSettingsView.swift](YeongduWeather/Features/Settings/WeatherSettingsView.swift)
+- **프리뷰 픽스처**: [WeatherPreviewFixtures.swift](YeongduWeather/Features/PreviewSupport/WeatherPreviewFixtures.swift)
 
-## 변경·추가된 파일과 핵심 코드 위치
+### 공통 UI 컴포넌트
+- **상단 요약 헤더**: [WeatherHeroHeaderView.swift](YeongduWeather/Features/Dashboard/WeatherHeroHeaderView.swift)
+- **시간별 예보 가로 스크롤**: [HourlyForecastStripView.swift](YeongduWeather/Features/Dashboard/HourlyForecastStripView.swift)
+- **일별 예보(10일) 및 기온 범위 막대**: [DailyForecastCardView.swift](YeongduWeather/Features/Dashboard/DailyForecastCardView.swift) (`TemperatureRangeBarView`)
+- **상세 날씨 지표 그리드·중기전망·출처 푸터**: [WeatherMetricsGridView.swift](YeongduWeather/Features/Dashboard/WeatherMetricsGridView.swift) (`MetricTileView`, `WeatherAttributionFooterView`)
+- **반투명 카드 컨테이너·Liquid Glass 보조**: [WeatherCardAndBackdrop.swift](YeongduWeather/DesignSystem/WeatherCardAndBackdrop.swift) (`WeatherCardContainer`, `adaptiveNavigationGlassCapsule`, `adaptiveGlassControlButtonStyle`)
+- **아이콘·단위·한국어/VoiceOver 포맷터**: [WeatherPresentationFormatter.swift](YeongduWeather/DesignSystem/WeatherPresentationFormatter.swift) (`WeatherConditionIconView`)
 
-| 구분 | 위치 | 역할 |
-| --- | --- | --- |
-| App Intents·딥 링크 | [WeatherWidgetConfigurationIntent.swift](Shared/Intents/WeatherWidgetConfigurationIntent.swift), [WeatherDeepLink.swift](Shared/DeepLink/WeatherDeepLink.swift) | 위젯 위치 선택 Intent·검색형 `AppEntity`, `yeongduweather://` URL 생성·검증. |
-| 위젯 타임라인·리로드 | [WeatherWidgetEntry.swift](Shared/WidgetSupport/WeatherWidgetEntry.swift), [WeatherWidgetTimelineAssembler.swift](Shared/WidgetSupport/WeatherWidgetTimelineAssembler.swift), [WidgetReloadNotifying.swift](Shared/WidgetSupport/WidgetReloadNotifying.swift), [WeatherWidgetTimelineProvider.swift](YeongduWeatherWidget/WeatherWidgetTimelineProvider.swift) | 시간대별 투영 모델, 공유 캐시·제한 시간 네트워크·오프라인 폴백 조립기, `WidgetCenter` 디바운스 리로드, `AppIntentTimelineProvider`. |
-| 홈·잠금 화면 위젯 뷰 | [YeongduWeatherWidget.swift](YeongduWeatherWidget/YeongduWeatherWidget.swift), [HomeScreenWeatherWidgetViews.swift](YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift), [LockScreenWeatherWidgetViews.swift](YeongduWeatherWidget/Views/LockScreenWeatherWidgetViews.swift) | Small·Medium·Large 및 Inline·Circular·Rectangular 6종 위젯 레이아웃, 렌더링 모드 대응 배경·심볼, 6종 전체 `#Preview`. |
-| 앱 연동·엔타이틀먼트 | [YeongduWeatherApp.swift](YeongduWeather/App/YeongduWeatherApp.swift), [WeatherAppViewModel.swift](YeongduWeather/Features/Dashboard/WeatherAppViewModel.swift), [SavedLocationsStore.swift](YeongduWeather/Location/SavedLocationsStore.swift), [YeongduWeather.entitlements](YeongduWeather/YeongduWeather.entitlements), [YeongduWeatherWidget.entitlements](YeongduWeatherWidget/YeongduWeatherWidget.entitlements), [YeongduWeather/Info.plist](YeongduWeather/Info.plist), [YeongduWeatherWidget/Info.plist](YeongduWeatherWidget/Info.plist) | `.onOpenURL` 딥 링크 이동, 갱신·즐겨찾기 변경 시 위젯 리로드 요청, 읽기 전용 스토어 모드, App Groups 및 `NSWidgetWantsLocation` 설정. |
-| 테스트 | [WeatherWidgetTests.swift](YeongduWeatherTests/WeatherWidgetTests.swift) | 딥 링크, `EntityStringQuery` 검색, 공유 캐시 무네트워크 적중·6개 정시 투영, 오프라인 폴백·6시간 경과 전환, 위젯 위치 권한 분기, 리로드·카탈로그 대조 검증(총 7개 스위트 32개 테스트). |
+### 디자인 토큰 및 색상 관리 위치
+- **레이아웃·여백·모서리·폭 토큰**: [WeatherTheme.swift](YeongduWeather/DesignSystem/WeatherTheme.swift) (`WeatherLayoutTokens`: `horizontalMargin=20`, `cardSpacing=14`, `cardCornerRadius=18`, `cardPadding=16`, `maxReadableColumnWidth=680`)
+- **장면 팔레트·기온 범위 막대 색상**: [WeatherTheme.swift](YeongduWeather/DesignSystem/WeatherTheme.swift) (`WeatherSceneTheme`, `WeatherSceneKind`, `temperatureBarColors`)
+- **단위 설정 모델·환경 키**: [WeatherPreferences.swift](Shared/Models/WeatherPreferences.swift) (`TemperatureUnit`, `WindSpeedUnit`, `WeatherPreferencesStore`, `EnvironmentValues.weatherPreferences`)
 
-## 빌드 및 테스트 명령과 검증 결과
+### 날씨 배경 구현 위치
+- **앱 대시보드 배경**: [WeatherCardAndBackdrop.swift](YeongduWeather/DesignSystem/WeatherCardAndBackdrop.swift)의 `WeatherBackdrop` (현재 Phase 6 전 정적 그라디언트 + 상단 광원/구름 블러 레이어 상태. `TimelineView(.animation)` 및 `Canvas` 강수·구름 입자 모션, 동작 줄이기/저전력 모드 대응은 Phase 6 구현 대상)
+- **홈 화면 위젯 배경**: [HomeScreenWeatherWidgetViews.swift](YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift)의 `WidgetAtmosphericBackground` (`.fullColor` 그라디언트 / 틴트 모드 `Color.clear`)
 
-```sh
-plutil -lint YeongduWeather.xcodeproj/project.pbxproj YeongduWeather/Info.plist YeongduWeatherWidget/Info.plist YeongduWeather/YeongduWeather.entitlements YeongduWeatherWidget/YeongduWeatherWidget.entitlements
-xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -derivedDataPath /tmp/yeongduweather-phase4-test-dd CODE_SIGNING_ALLOWED=NO test
-xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' -derivedDataPath /tmp/yeongduweather-phase4-device-dd CODE_SIGNING_ALLOWED=NO build
-```
+### 위젯별 구현 파일
+- **위젯 진입점·구성·6종 Preview**: [YeongduWeatherWidget.swift](YeongduWeatherWidget/YeongduWeatherWidget.swift) (`YeongduWeatherWidgetEntryView`)
+- **홈 화면 Small / Medium / Large**: [HomeScreenWeatherWidgetViews.swift](YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift) (`SmallWeatherWidgetView`, `MediumWeatherWidgetView`, `LargeWeatherWidgetView`, `WidgetCompactTemperatureBar`)
+- **잠금 화면 Inline / Circular / Rectangular**: [LockScreenWeatherWidgetViews.swift](YeongduWeatherWidget/Views/LockScreenWeatherWidgetViews.swift) (`InlineAccessoryWeatherView`, `CircularAccessoryWeatherView`, `RectangularAccessoryWeatherView`)
+- **타임라인·App Intents·딥 링크**: [WeatherWidgetTimelineProvider.swift](YeongduWeatherWidget/WeatherWidgetTimelineProvider.swift), [WeatherWidgetTimelineAssembler.swift](Shared/WidgetSupport/WeatherWidgetTimelineAssembler.swift), [WeatherWidgetEntry.swift](Shared/WidgetSupport/WeatherWidgetEntry.swift), [WeatherWidgetConfigurationIntent.swift](Shared/Intents/WeatherWidgetConfigurationIntent.swift), [WeatherDeepLink.swift](Shared/DeepLink/WeatherDeepLink.swift), [WidgetReloadNotifying.swift](Shared/WidgetSupport/WidgetReloadNotifying.swift)
 
-- **자동 테스트 통과** — iPhone 18 Pro 시뮬레이터(iOS 27.0)에서 7개 스위트 **32개 테스트 전부 통과**.
-- **확장·프리뷰·통합 빌드 통과** — 6종 위젯 `#Preview` 및 `AppIntents` 메타데이터 추출을 포함한 Debug 시뮬레이터 빌드와 서명 없는 Release 기기용 빌드(`YeongduWeather.app` + `YeongduWeatherWidget.appex`, `APPLICATION_EXTENSION_API_ONLY = YES`) 모두 컴파일 경고 없이 성공. 시뮬레이터 설치 및 `yeongduweather://` URL 스킴 등록 확인 완료.
+### 알려진 시각적 문제
+- 앱과 위젯 배경이 정적 그라디언트와 단일 광원 원형만 배치된 초기 상태이며, 날씨 상태별(`비`, `눈`, `구름많음`, `흐림`, `뇌우`, `맑음 낮/밤`) 구분되는 입자·구름 모션이 아직 없다.
+- 스크롤 시 상단 `WeatherHeroHeaderView`가 Apple 날씨처럼 부드럽게 축소·고정(sticky compact header)되지 않고 일반 스크롤로 위로 밀려난다.
+- `HourlyForecastStripView`와 `DailyForecastCardView` 헤더 탭 시 확장 상세 화면(`ForecastDetail`) 연결은 후속 시각·화면 고도화 여지가 남아 있다.
+- 위젯 `LargeWeatherWidgetView`의 5일 행과 `CircularAccessoryWeatherView`의 게이지 여백/폰트 크기는 실기기 홈·잠금 화면에서의 픽셀 단위 다듬기가 필요하다.
 
-## 실기기에서 별도로 확인해야 하는 사항 (미검증 구분)
+### 빌드·테스트 및 실기기 검증 결과
+- **자동 테스트(시뮬레이터)**: `xcodebuild test` (iPhone 18 Pro, iOS 27.0) 7개 스위트 **34개 테스트 전부 통과** (격자 변환, KMA JSON/XML 파싱·결측, 회차·자정 경계, 병합·체감온도, 캐시·429·오프라인, 위치 권한·단위 변환·설정 저장·백그라운드 갱신·위젯 타임라인·딥 링크 포함).
+- **통합 빌드**: Debug 시뮬레이터 및 서명 없는 Release 기기용 빌드(`YeongduWeather.app` + `YeongduWeatherWidget.appex`) 경고 없이 성공.
+- **실기기 검증 결과**: **미검증** (Apple 개발자 팀 서명 및 실기기 미연결 상태). 실기기에서 서명된 App Groups 컨테이너 공유, 홈·잠금 화면 위젯 실표출·틴트 모드, `BGAppRefreshTask` 실제 OS 스케줄링, 실기기 GPS 이동 및 VoiceOver 탐색 확인이 필요하다.
 
-1. **서명 및 App Groups 공유 컨테이너** — Apple 개발자 계정 팀 설정 및 `group.xyz.yeongdu.yeongduweather` 프로비저닝 등록 후, 앱에서 갱신·편집한 스냅샷과 즐겨찾기 목록이 실기기 위젯 확장에서 즉시 읽히는지 확인.
-2. **홈 화면·잠금 화면·스탠바이 실표출** — 홈 화면(Small·Medium·Large, 라이트/다크/아이콘 틴트 모드) 및 잠금 화면(Inline·Circular·Rectangular) 갤러리 추가, '위젯 편집'을 통한 지역 검색·전환 동작 확인.
-3. **위젯 위치 권한(`authorizedForWidgetUpdates`)** — 실기기에서 '나의 위치' 위젯 사용 시 위치 권한 허용 전후 표시 전환, 대략적 위치 및 지역 이동 후 반영 여부 확인.
-4. **위젯 탭 딥 링크 및 다중 위젯 운영** — 서로 다른 지역으로 설정한 여러 위젯을 각각 탭했을 때 해당 지역 대시보드로 정확히 전환되는지 확인.
-5. **장기 타임라인 예산 및 오프라인 복구** — 여러 날에 걸친 iOS 시스템 타임라인 갱신 간격, 저전력·비행기 모드 진입 시 저장 자료 표기 및 6시간 경과 실황 전환 확인.
-6. **실제 기상청 API 연동** — 운영 게이트웨이에 `KMA_SERVICE_KEY` 주입 시 실데이터 응답 및 일일 호출량 추이 확인(현재 기본값은 무인증 Mock 픽스처 모드).
-
-## 다음 단계 작업 범위
-
-1. **추가 기상 데이터·상세 화면 확장(필요 시)** — 기상특보 어댑터(`WeatherAlertBanner`), 한국천문연구원 일출·일몰 데이터 연동, 운영 게이트웨이 실측 검증.
-2. **Phase 6 시각 완성도 및 날씨 모션 고도화** — 앱 대시보드의 날씨 상태별 `TimelineView(.animation)` / `Canvas` 모션과 앱·위젯 전반의 세밀한 타이포그래피·여백·시각적 완성도 개선.
+### 미해결 기능적 문제
+- **기상청 실데이터 연동 미검증**: `KMA_SERVICE_KEY` 및 운영 HTTPS 게이트웨이 URL(`YEONGDU_WEATHER_GATEWAY_URL`)이 제공되지 않아 기본 Mock 픽스처(`isMockData = true`)로 동작 중이다.
+- **일출·일몰 및 기상특보 미연동**: 기상청 동네·중기예보 API에 일출·일몰 및 특보가 없어 해당 카드는 `데이터 없음(천문 자료 미연동)`으로 표시하며 특보 배너(`WeatherAlertBanner`)는 추후 연동 대상이다.
+- **검색 카탈로그 범위**: [DomesticLocationCatalog.swift](YeongduWeather/Location/DomesticLocationCatalog.swift)는 주요 시·도 및 시·군·구 80여 생활권을 내장하며, 전국 모든 읍·면·동 단위가 필요할 경우 정적 카탈로그 또는 지오코딩 연동 확장이 필요하다.

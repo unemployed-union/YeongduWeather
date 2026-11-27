@@ -7,6 +7,7 @@ public struct WeatherHeroHeaderView: View {
     public let isReducedAccuracy: Bool
     public let result: WeatherLoadResult
 
+    @Environment(\.weatherPreferences) private var preferences
     @ScaledMetric(relativeTo: .largeTitle) private var temperatureFontSize: CGFloat = 82
 
     public init(
@@ -53,7 +54,7 @@ public struct WeatherHeroHeaderView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white)
 
-            Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius))
+            Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
                 .font(.system(size: min(temperatureFontSize, 108), weight: .thin, design: .default))
                 .monospacedDigit()
                 .foregroundStyle(.white)
@@ -73,8 +74,8 @@ public struct WeatherHeroHeaderView: View {
             if let today = todayForecast,
                today.maxTemperature != nil || today.minTemperature != nil {
                 HStack(spacing: 12) {
-                    Text("최고: \(WeatherPresentationFormatter.degreeText(today.maxTemperature?.valueCelsius))")
-                    Text("최저: \(WeatherPresentationFormatter.degreeText(today.minTemperature?.valueCelsius))")
+                    Text("최고: \(WeatherPresentationFormatter.degreeText(today.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
+                    Text("최저: \(WeatherPresentationFormatter.degreeText(today.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                 }
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
@@ -82,7 +83,7 @@ public struct WeatherHeroHeaderView: View {
             }
 
             if let current = visibleCurrent,
-               let apparentText = WeatherPresentationFormatter.apparentTemperatureHeroText(current.apparentTemperature) {
+               let apparentText = WeatherPresentationFormatter.apparentTemperatureHeroText(current.apparentTemperature, unit: preferences.temperatureUnit) {
                 Text(apparentText)
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.85))
@@ -148,18 +149,18 @@ public struct WeatherHeroHeaderView: View {
         } else {
             parts.append(locationName)
         }
-        parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(visibleCurrent?.temperatureCelsius))")
+        parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))")
         parts.append(WeatherPresentationFormatter.conditionText(for: primaryCondition))
         if let today = todayForecast {
             if let hi = today.maxTemperature?.valueCelsius {
-                parts.append("최고 \(WeatherPresentationFormatter.accessibilityDegreeText(hi))")
+                parts.append("최고 \(WeatherPresentationFormatter.accessibilityDegreeText(hi, unit: preferences.temperatureUnit))")
             }
             if let lo = today.minTemperature?.valueCelsius {
-                parts.append("최저 \(WeatherPresentationFormatter.accessibilityDegreeText(lo))")
+                parts.append("최저 \(WeatherPresentationFormatter.accessibilityDegreeText(lo, unit: preferences.temperatureUnit))")
             }
         }
         if let current = visibleCurrent,
-           let apparent = WeatherPresentationFormatter.apparentTemperatureHeroText(current.apparentTemperature) {
+           let apparent = WeatherPresentationFormatter.apparentTemperatureHeroText(current.apparentTemperature, unit: preferences.temperatureUnit) {
             parts.append(apparent)
         }
         if result.freshness.showsSavedDataIndicator {

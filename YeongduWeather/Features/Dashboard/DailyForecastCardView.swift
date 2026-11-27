@@ -95,6 +95,8 @@ private struct DailyForecastRowView: View {
     let referenceDate: Date
     let usesStackedAccessibilityLayout: Bool
 
+    @Environment(\.weatherPreferences) private var preferences
+
     private var dayTitle: String {
         WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate)
     }
@@ -138,7 +140,7 @@ private struct DailyForecastRowView: View {
             conditionIconsCluster
                 .frame(width: 58, alignment: .center)
 
-            Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius))
+            Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))
                 .font(.callout.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.68))
@@ -152,7 +154,7 @@ private struct DailyForecastRowView: View {
             )
             .frame(height: 6)
 
-            Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius))
+            Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
@@ -171,10 +173,10 @@ private struct DailyForecastRowView: View {
             }
 
             HStack(spacing: 10) {
-                Text("최저 \(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius))")
+                Text("최저 \(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                     .foregroundStyle(.white.opacity(0.78))
                 Spacer()
-                Text("최고 \(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius))")
+                Text("최고 \(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                     .foregroundStyle(.white)
             }
             .font(.subheadline.weight(.semibold))
@@ -224,10 +226,10 @@ private struct DailyForecastRowView: View {
         if let pop = day.maxPrecipitationProbabilityPercent, pop > 0 {
             parts.append("최대 강수확률 \(pop)퍼센트")
         }
-        parts.append("최저 \(WeatherPresentationFormatter.accessibilityDegreeText(day.minTemperature?.valueCelsius))")
-        parts.append("최고 \(WeatherPresentationFormatter.accessibilityDegreeText(day.maxTemperature?.valueCelsius))")
+        parts.append("최저 \(WeatherPresentationFormatter.accessibilityDegreeText(day.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
+        parts.append("최고 \(WeatherPresentationFormatter.accessibilityDegreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
         if isToday, let currentTemperatureCelsius {
-            parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(currentTemperatureCelsius))")
+            parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(currentTemperatureCelsius, unit: preferences.temperatureUnit))")
         }
         return parts.joined(separator: ", ")
     }

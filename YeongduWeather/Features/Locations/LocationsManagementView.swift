@@ -9,6 +9,7 @@ public struct LocationsManagementView: View {
 
     @State private var searchQuery: String = ""
     @State private var previewCandidate: WeatherLocation?
+    @State private var isSettingsPresented: Bool = false
 
     public init(viewModel: WeatherAppViewModel) {
         self.viewModel = viewModel
@@ -44,12 +45,22 @@ public struct LocationsManagementView: View {
                         EditButton()
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        isSettingsPresented = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("단위 및 앱 설정")
+
                     Button("완료") {
                         dismiss()
                     }
                     .fontWeight(.semibold)
                 }
+            }
+            .sheet(isPresented: $isSettingsPresented) {
+                WeatherSettingsView(viewModel: viewModel)
             }
             .sheet(item: $previewCandidate) { candidate in
                 LocationSearchPreviewSheet(
@@ -62,6 +73,7 @@ public struct LocationsManagementView: View {
                         dismiss()
                     }
                 )
+                .environment(\.weatherPreferences, viewModel.preferences)
             }
         }
     }
@@ -246,6 +258,7 @@ private struct SavedLocationCardRow: View {
     let result: WeatherLoadResult?
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.weatherPreferences) private var preferences
 
     private var visibleCurrent: CurrentConditions? {
         result?.freshness.visibleCurrentConditions
@@ -300,7 +313,7 @@ private struct SavedLocationCardRow: View {
             Spacer(minLength: 12)
 
             VStack(alignment: .trailing, spacing: 6) {
-                Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius))
+                Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
                     .font(.system(size: 38, weight: .light))
                     .monospacedDigit()
                     .foregroundStyle(.white)
@@ -308,7 +321,7 @@ private struct SavedLocationCardRow: View {
                 Spacer(minLength: 4)
 
                 if let today {
-                    Text("최고:\(WeatherPresentationFormatter.degreeText(today.maxTemperature?.valueCelsius)) 최저:\(WeatherPresentationFormatter.degreeText(today.minTemperature?.valueCelsius))")
+                    Text("최고:\(WeatherPresentationFormatter.degreeText(today.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(today.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))")
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.9))
@@ -340,6 +353,7 @@ private struct LocationSearchPreviewSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.weatherPreferences) private var preferences
 
     @State private var loadedResult: WeatherLoadResult?
     @State private var failedError: WeatherServiceError?

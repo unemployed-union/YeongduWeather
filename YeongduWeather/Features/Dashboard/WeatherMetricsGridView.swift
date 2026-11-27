@@ -6,6 +6,7 @@ public struct WeatherMetricsGridView: View {
     public let result: WeatherLoadResult
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.weatherPreferences) private var preferences
 
     public init(result: WeatherLoadResult) {
         self.result = result
@@ -145,9 +146,13 @@ public struct WeatherMetricsGridView: View {
 
     private var windTile: some View {
         let activeWind = visibleCurrent?.wind ?? nextHourly?.wind
-        let speedText = activeWind.map { WeatherPresentationFormatter.windSpeedText($0.speed) } ?? "데이터 없음"
+        let speedText = activeWind.map {
+            WeatherPresentationFormatter.windSpeedText($0.speed, unit: preferences.windSpeedUnit)
+        } ?? "데이터 없음"
         let dirText = activeWind.map { WeatherPresentationFormatter.windDirectionSummary($0) }
-        let vectorText = activeWind.flatMap { WeatherPresentationFormatter.windVectorComponentSummary($0) }
+        let vectorText = activeWind.flatMap {
+            WeatherPresentationFormatter.windVectorComponentSummary($0, unit: preferences.windSpeedUnit)
+        }
             ?? (visibleCurrent != nil ? "초단기실황 관측 기준" : "단기·초단기예보 기준")
 
         return MetricTileView(
@@ -186,11 +191,17 @@ public struct WeatherMetricsGridView: View {
 
     private var apparentTileData: (headline: String, caption: String)? {
         if let current = visibleCurrent,
-           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(current.apparentTemperature) {
+           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(
+               current.apparentTemperature,
+               unit: preferences.temperatureUnit
+           ) {
             return detail
         }
         if let hourly = nextHourly,
-           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(hourly.apparentTemperature) {
+           let detail = WeatherPresentationFormatter.apparentTemperatureDetail(
+               hourly.apparentTemperature,
+               unit: preferences.temperatureUnit
+           ) {
             return detail
         }
         return nil

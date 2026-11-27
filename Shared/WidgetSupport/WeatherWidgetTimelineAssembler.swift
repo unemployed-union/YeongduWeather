@@ -80,6 +80,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
 
     public let repository: WeatherRepository
     public let locationsStore: SavedLocationsStore
+    public let preferencesStore: WeatherPreferencesStore
     public let widgetLocationProvider: any WidgetLocationSnapshotProviding
     public let clock: any WeatherClock
     public let networkTimeoutSeconds: TimeInterval
@@ -88,6 +89,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
     public init(
         repository: WeatherRepository,
         locationsStore: SavedLocationsStore,
+        preferencesStore: WeatherPreferencesStore = WeatherPreferencesStore(accessMode: .readOnly),
         widgetLocationProvider: any WidgetLocationSnapshotProviding = SystemWidgetLocationSnapshotProvider(),
         clock: any WeatherClock = SystemWeatherClock(),
         networkTimeoutSeconds: TimeInterval = 8.0,
@@ -95,6 +97,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
     ) {
         self.repository = repository
         self.locationsStore = locationsStore
+        self.preferencesStore = preferencesStore
         self.widgetLocationProvider = widgetLocationProvider
         self.clock = clock
         self.networkTimeoutSeconds = networkTimeoutSeconds
@@ -112,6 +115,11 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             accessMode: .readOnly
         )
         let locationsStore = SavedLocationsStore(
+            rootDirectoryURL: rootDirectoryURL,
+            appGroupIdentifier: appGroupIdentifier,
+            accessMode: .readOnly
+        )
+        let preferencesStore = WeatherPreferencesStore(
             rootDirectoryURL: rootDirectoryURL,
             appGroupIdentifier: appGroupIdentifier,
             accessMode: .readOnly
@@ -145,6 +153,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         return WeatherWidgetTimelineAssembler(
             repository: repository,
             locationsStore: locationsStore,
+            preferencesStore: preferencesStore,
             clock: clock
         )
     }
@@ -182,13 +191,15 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             )
 
         case .resolved(let target):
+            let unit = preferencesStore.load().temperatureUnit
             if let cached = await repository.cachedWeather(for: target.location.grid) {
                 return Self.projectEntry(
                     from: cached.snapshot,
                     at: now,
                     initialEvaluatedAt: now,
                     lastRefreshSucceeded: true,
-                    target: target
+                    target: target,
+                    temperatureUnit: unit
                 )
             }
 
@@ -237,6 +248,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             )
 
         case .resolved(let target):
+            let unit = preferencesStore.load().temperatureUnit
             let loadOutcome = await loadWeatherBounded(for: target.location)
 
             switch loadOutcome {
@@ -251,7 +263,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                     now: now,
                     projectedHourCount: projectedHourCount,
                     lastRefreshSucceeded: refreshSucceeded,
-                    target: target
+                    target: target,
+                    temperatureUnit: unit
                 )
 
                 // API 호출량 및 OS 타임라인 예산을 고려하여 최소 30분~최대 60분 간격으로 다음 갱신 기회 요청
@@ -271,7 +284,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                         now: now,
                         projectedHourCount: projectedHourCount,
                         lastRefreshSucceeded: false,
-                        target: target
+                        target: target,
+                        temperatureUnit: unit
                     )
                     return WeatherWidgetTimelinePlan(
                         entries: entries,
@@ -285,6 +299,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                     isCurrentLocation: target.isCurrentLocation,
                     isReducedAccuracy: target.isReducedAccuracy,
                     deepLinkURL: target.deepLinkURL,
+                    temperatureUnit: unit,
                     contentState: .unavailable(message: "날씨 정보를 불러올 수 없습니다.")
                 )
                 return WeatherWidgetTimelinePlan(
@@ -414,7 +429,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         now: Date,
         projectedHourCount: Int,
         lastRefreshSucceeded: Bool,
-        target: ResolvedWidgetTarget
+        target: ResolvedWidgetTarget,
+        temperatureUnit: TemperatureUnit
     ) -> [WeatherWidgetEntry] {
         var entryDates: [Date] = [now]
 
@@ -439,7 +455,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                 at: entryDate,
                 initialEvaluatedAt: now,
                 lastRefreshSucceeded: lastRefreshSucceeded,
-                target: target
+                target: target,
+                temperatureUnit: temperatureUnit
             )
         }
     }
@@ -449,7 +466,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         at entryDate: Date,
         initialEvaluatedAt: Date,
         lastRefreshSucceeded: Bool,
-        target: ResolvedWidgetTarget
+        target: ResolvedWidgetTarget,
+        temperatureUnit: TemperatureUnit
     ) -> WeatherWidgetEntry {
         let freshness = WeatherFreshnessPolicy.evaluate(
             snapshot: snapshot,
@@ -520,6 +538,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             isCurrentLocation: target.isCurrentLocation,
             isReducedAccuracy: target.isReducedAccuracy,
             deepLinkURL: target.deepLinkURL,
+            temperatureUnit: temperatureUnit,
             contentState: .loaded(projected)
         )
     }

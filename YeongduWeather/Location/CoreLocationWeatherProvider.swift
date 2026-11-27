@@ -175,31 +175,42 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
     }
 
     private func reverseGeocodeName(for location: CLLocation) async -> String? {
-        let geocoder = CLGeocoder()
-        let koreanLocale = Locale(identifier: "ko_KR")
-        guard let placemarks = try? await geocoder.reverseGeocodeLocation(location, preferredLocale: koreanLocale),
-              let first = placemarks.first else {
-            return nil
-        }
+        await withTaskGroup(of: String?.self) { group in
+            group.addTask {
+                let geocoder = CLGeocoder()
+                let koreanLocale = Locale(identifier: "ko_KR")
+                guard let placemarks = try? await geocoder.reverseGeocodeLocation(location, preferredLocale: koreanLocale),
+                      let first = placemarks.first else {
+                    return nil
+                }
 
-        if let countryCode = first.isoCountryCode, countryCode.uppercased() != "KR" {
-            return nil
-        }
+                if let countryCode = first.isoCountryCode, countryCode.uppercased() != "KR" {
+                    return nil
+                }
 
-        let parts = [first.administrativeArea, first.locality, first.subLocality]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+                let parts = [first.administrativeArea, first.locality, first.subLocality]
+                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
 
-        // 중복 토큰 제거 (예: "서울특별시 서울특별시 종로구" -> "서울특별시 종로구")
-        var deduplicated: [String] = []
-        for part in parts where !deduplicated.contains(part) {
-            deduplicated.append(part)
-        }
+                // 중복 토큰 제거 (예: "서울특별시 서울특별시 종로구" -> "서울특별시 종로구")
+                var deduplicated: [String] = []
+                for part in parts where !deduplicated.contains(part) {
+                    deduplicated.append(part)
+                }
 
-        if deduplicated.count >= 2 {
-            return deduplicated.suffix(2).joined(separator: " ")
+                if deduplicated.count >= 2 {
+                    return deduplicated.suffix(2).joined(separator: " ")
+                }
+                return deduplicated.first
+            }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                return nil
+            }
+            let result = await group.next() ?? nil
+            group.cancelAll()
+            return result
         }
-        return deduplicated.first
     }
 
     // MARK: - CLLocationManagerDelegate

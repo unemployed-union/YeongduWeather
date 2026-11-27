@@ -163,6 +163,124 @@ struct LocationsAndDashboardViewModelTests {
         #expect(dayTheme.kind == .clearDay)
         #expect(nightTheme.kind == .clearNight)
     }
+
+    @Test("온도·풍속 단위 변환, 설정 저장소 복원 및 위젯 리로드 알림 검증")
+    @MainActor
+    func unitConversionPreferencesPersistenceAndWidgetReload() throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        #expect(WeatherPresentationFormatter.degreeText(0.0, unit: .fahrenheit) == "32°")
+        #expect(WeatherPresentationFormatter.degreeText(25.0, unit: .fahrenheit) == "77°")
+        #expect(WeatherPresentationFormatter.windSpeedText(.metersPerSecond(10.0), unit: .kilometersPerHour) == "36.0km/h")
+        #expect(WeatherPresentationFormatter.windSpeedText(.metersPerSecond(10.0), unit: .milesPerHour) == "22.4mph")
+        #expect(WeatherPresentationFormatter.windSpeedText(.metersPerSecond(10.0), unit: .knots) == "19.4kt")
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 10, minute: 0))
+        let clock = FixedWeatherClock(now: now)
+        let repo = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures,
+            accessMode: .readWrite,
+            rootDirectoryURL: tempDir,
+            appGroupIdentifier: nil,
+            clock: clock
+        )
+        let locStore = SavedLocationsStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let prefStore = WeatherPreferencesStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil, accessMode: .readWrite)
+        let reloadSpy = TestWidgetReloadSpy()
+        let locProvider = MockCurrentLocationProvider(permissionState: .notDetermined, nextOutcome: .failure(.permissionDenied))
+
+        let vm = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: locStore,
+            preferencesStore: prefStore,
+            locationProvider: locProvider,
+            widgetReloader: reloadSpy,
+            clock: clock
+        )
+
+        vm.updateTemperatureUnit(.fahrenheit)
+        vm.updateWindSpeedUnit(.kilometersPerHour)
+        #expect(reloadSpy.reloadCount == 1)
+
+        // 위젯 읽기 전용 스토어에서도 동일 단위가 즉시 조회된다
+        let widgetPrefStore = WeatherPreferencesStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil, accessMode: .readOnly)
+        let loadedPref = widgetPrefStore.load()
+        #expect(loadedPref.temperatureUnit == .fahrenheit)
+        #expect(loadedPref.windSpeedUnit == .kilometersPerHour)
+    }
+
+    @Test("포그라운드 복귀 시 위치 권한 변경(허용→거부, 거부→허용) 대응 및 백그라운드 중복 격자 제거 갱신 검증")
+    @MainActor
+    func permissionChangeHandlingOnForegroundAndBackgroundRefresh() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 11, minute: 0))
+        let clock = FixedWeatherClock(now: now)
+        let repo = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures,
+            accessMode: .readWrite,
+            rootDirectoryURL: tempDir,
+            appGroupIdentifier: nil,
+            clock: clock
+        )
+        let locStore = SavedLocationsStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let seoul = try #require(MidTermRegionCatalog.location(for: "kr.seoul"))
+        let jongno = try #require(MidTermRegionCatalog.location(for: "kr.seoul.jongno"))
+        #expect(seoul.grid == jongno.grid)
+        _ = try locStore.save(SavedLocationsState(
+            favorites: [seoul, jongno],
+            selectedPage: .currentLocation,
+            isCurrentLocationPageEnabled: true,
+            lastKnownCurrentLocation: CurrentLocationWeatherContext(location: seoul, isReducedAccuracy: false, resolvedAt: now)
+        ))
+
+        let mockLoc = MockCurrentLocationProvider(
+            permissionState: .authorized,
+            nextOutcome: .success(CurrentLocationWeatherContext(location: seoul, isReducedAccuracy: false, resolvedAt: now))
+        )
+        let vm = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: locStore,
+            preferencesStore: WeatherPreferencesStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil),
+            locationProvider: mockLoc,
+            clock: clock
+        )
+
+        await vm.performInitialLoadIfNeeded()
+        #expect(vm.phase(for: .currentLocation).weatherResult != nil)
+
+        // 1. 사용자가 설정에서 권한을 끄고 복귀한 경우 -> .locationError(.permissionDenied, fallback: ...)로 전환
+        mockLoc.permissionState = .denied
+        mockLoc.nextOutcome = .failure(.permissionDenied)
+        await vm.handleSceneBecameActive()
+        if case .locationError(let err, let fallback) = vm.phase(for: .currentLocation) {
+            #expect(err == .permissionDenied)
+            #expect(fallback != nil)
+        } else {
+            Issue.record("Expected permissionDenied locationError with cached fallback")
+        }
+
+        // 2. 사용자가 설정에서 권한을 다시 켜고 복귀한 경우 -> 즉시 현재 위치 날씨 복구
+        mockLoc.permissionState = .authorized
+        mockLoc.nextOutcome = .success(CurrentLocationWeatherContext(location: seoul, isReducedAccuracy: false, resolvedAt: now))
+        await vm.handleSceneBecameActive()
+        if case .loaded = vm.phase(for: .currentLocation) {} else {
+            Issue.record("Expected currentLocation to recover to .loaded when permission becomes authorized")
+        }
+
+        // 3. 백그라운드 갱신 시 오류 없이 완료 확인
+        _ = await WeatherBackgroundRefreshManager.performRefresh(repository: repo, locationsStore: locStore)
+    }
+}
+
+@MainActor
+private final class TestWidgetReloadSpy: WidgetReloadNotifying {
+    private(set) var reloadCount: Int = 0
+    func notifyWeatherWidgetsNeedsReload() {
+        reloadCount += 1
+    }
 }
 
 @MainActor

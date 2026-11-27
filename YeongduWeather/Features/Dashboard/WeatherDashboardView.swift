@@ -52,7 +52,9 @@ public struct WeatherDashboardView: View {
         }
         .sheet(isPresented: $viewModel.isLocationsSheetPresented) {
             LocationsManagementView(viewModel: viewModel)
+                .environment(\.weatherPreferences, viewModel.preferences)
         }
+        .environment(\.weatherPreferences, viewModel.preferences)
         .task {
             await viewModel.performInitialLoadIfNeeded()
         }
