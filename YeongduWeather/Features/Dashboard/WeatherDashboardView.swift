@@ -37,7 +37,7 @@ public struct WeatherDashboardView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             DashboardBottomNavigationBar(
                 pages: viewModel.orderedPages,
                 selectedPage: $viewModel.selectedPage,
@@ -67,6 +67,8 @@ public struct LocationWeatherPageView: View {
     @Bindable public var viewModel: WeatherAppViewModel
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsCompactHeader = false
 
     public init(page: WeatherPageSelection, viewModel: WeatherAppViewModel) {
         self.page = page
@@ -101,33 +103,18 @@ public struct LocationWeatherPageView: View {
 
                 case .loading(let existing):
                     if let existing {
-                        WeatherWeatherContentStack(
-                            locationName: displayName,
-                            isCurrentLocation: page == .currentLocation,
-                            isReducedAccuracy: isReducedAccuracy,
-                            result: existing
-                        )
+                        weatherContent(existing)
                     } else {
                         loadingPlaceholderView
                     }
 
                 case .loaded(let result):
-                    WeatherWeatherContentStack(
-                        locationName: displayName,
-                        isCurrentLocation: page == .currentLocation,
-                        isReducedAccuracy: isReducedAccuracy,
-                        result: result
-                    )
+                    weatherContent(result)
 
                 case .locationError(let locError, let fallback):
                     locationErrorBanner(locError)
                     if let fallback {
-                        WeatherWeatherContentStack(
-                            locationName: displayName,
-                            isCurrentLocation: true,
-                            isReducedAccuracy: isReducedAccuracy,
-                            result: fallback
-                        )
+                        weatherContent(fallback)
                     }
 
                 case .weatherError(let serviceError):
@@ -137,12 +124,35 @@ public struct LocationWeatherPageView: View {
             .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
             .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
             .padding(.top, 12)
-            .padding(.bottom, 24)
+            .padding(.bottom, 80)
             .frame(maxWidth: .infinity)
+        }
+        .coordinateSpace(name: WeatherPageScrollSpace.viewport)
+        .overlay(alignment: .top) {
+            if showsCompactHeader, let result = phase.weatherResult {
+                CompactWeatherHeader(locationName: displayName, result: result)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         .refreshable {
             await viewModel.refreshPage(page, forceRefresh: true)
         }
+    }
+
+    private func weatherContent(_ result: WeatherLoadResult) -> some View {
+        WeatherWeatherContentStack(
+            locationName: displayName,
+            isCurrentLocation: page == .currentLocation,
+            isReducedAccuracy: isReducedAccuracy,
+            result: result,
+            onHeroScroll: { collapsed in
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+                    showsCompactHeader = collapsed
+                }
+            }
+        )
     }
 
     private var loadingPlaceholderView: some View {
@@ -302,27 +312,25 @@ public struct WeatherWeatherContentStack: View {
     public let isCurrentLocation: Bool
     public let isReducedAccuracy: Bool
     public let result: WeatherLoadResult
+    public let onHeroScroll: ((Bool) -> Void)?
 
     public init(
         locationName: String,
         isCurrentLocation: Bool = false,
         isReducedAccuracy: Bool = false,
-        result: WeatherLoadResult
+        result: WeatherLoadResult,
+        onHeroScroll: ((Bool) -> Void)? = nil
     ) {
         self.locationName = locationName
         self.isCurrentLocation = isCurrentLocation
         self.isReducedAccuracy = isReducedAccuracy
         self.result = result
+        self.onHeroScroll = onHeroScroll
     }
 
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
-            WeatherHeroHeaderView(
-                locationName: locationName,
-                isCurrentLocation: isCurrentLocation,
-                isReducedAccuracy: isReducedAccuracy,
-                result: result
-            )
+            hero
 
             HourlyForecastStripView(
                 forecasts: result.freshness.upcomingHourlyForecasts,
@@ -339,6 +347,72 @@ public struct WeatherWeatherContentStack: View {
             WeatherMetricsGridView(result: result)
         }
     }
+
+    @ViewBuilder
+    private var hero: some View {
+        let header = WeatherHeroHeaderView(
+            locationName: locationName,
+            isCurrentLocation: isCurrentLocation,
+            isReducedAccuracy: isReducedAccuracy,
+            result: result
+        )
+        if let onHeroScroll {
+            header.onGeometryChange(for: Bool.self) { geometry in
+                geometry.frame(in: .named(WeatherPageScrollSpace.viewport)).maxY < 38
+            } action: { collapsed in
+                onHeroScroll(collapsed)
+            }
+        } else {
+            header
+        }
+    }
+}
+
+private enum WeatherPageScrollSpace {
+    static let viewport = "WeatherPageViewport"
+}
+
+private struct CompactWeatherHeader: View {
+    let locationName: String
+    let result: WeatherLoadResult
+    @Environment(\.weatherPreferences) private var preferences
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let current = result.freshness.visibleCurrentConditions
+        let condition = current?.condition ?? result.freshness.upcomingHourlyForecasts.first?.condition
+
+        VStack(spacing: 3) {
+            Text(locationName)
+                .font(.title2.weight(.medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            HStack(spacing: 7) {
+                if let temperature = current?.temperatureCelsius {
+                    Text(WeatherPresentationFormatter.degreeText(temperature, unit: preferences.temperatureUnit))
+                        .monospacedDigit()
+                }
+                Text(WeatherPresentationFormatter.conditionText(for: condition))
+            }
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(WeatherLayoutTokens.secondaryText)
+            .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 18)
+            if reduceTransparency {
+                shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
+            } else {
+                shape.fill(.regularMaterial)
+                    .environment(\.colorScheme, .dark)
+            }
+        }
+        .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+    }
 }
 
 /// 하단 내비게이션 컨트롤 바 (Liquid Glass 및 페이지 표시기 적용)
@@ -348,14 +422,25 @@ private struct DashboardBottomNavigationBar: View {
     let isCurrentLocationActive: Bool
     let onTapCurrentLocation: () -> Void
     let onTapLocationsList: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 10) {
+                controls
+            }
+        } else {
+            controls
+        }
+    }
+
+    private var controls: some View {
         HStack {
             Button(action: onTapCurrentLocation) {
                 Image(systemName: isCurrentLocationActive ? "location.fill" : "location")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: WeatherLayoutTokens.controlsSize, height: WeatherLayoutTokens.controlsSize)
             }
             .adaptiveGlassControlButtonStyle()
             .accessibilityLabel("나의 위치 날씨 보기")
@@ -363,31 +448,38 @@ private struct DashboardBottomNavigationBar: View {
             Spacer()
 
             if pages.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(pages, id: \.self) { page in
-                        let isSelected = (page == selectedPage)
-                        Button {
-                            withAnimation(.snappy) {
-                                selectedPage = page
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(pages, id: \.self) { page in
+                            let isSelected = (page == selectedPage)
+                            Button {
+                                withAnimation(reduceMotion ? nil : .snappy) {
+                                    selectedPage = page
+                                }
+                            } label: {
+                                Group {
+                                    if page == .currentLocation {
+                                        Image(systemName: "location.fill")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.42))
+                                    } else {
+                                        Circle()
+                                            .fill(Color.white.opacity(isSelected ? 1.0 : 0.38))
+                                            .frame(width: 7, height: 7)
+                                    }
+                                }
+                                .frame(width: 34, height: WeatherLayoutTokens.controlsSize)
+                                .contentShape(Rectangle())
                             }
-                        } label: {
-                            if page == .currentLocation {
-                                Image(systemName: "location.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.white.opacity(isSelected ? 1.0 : 0.42))
-                            } else {
-                                Circle()
-                                    .fill(Color.white.opacity(isSelected ? 1.0 : 0.38))
-                                    .frame(width: 7, height: 7)
-                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(page == .currentLocation ? "나의 위치 페이지" : "저장된 지역 페이지")
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(page == .currentLocation ? "나의 위치 페이지" : "저장된 지역 페이지")
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .scrollIndicators(.hidden)
+                .frame(width: min(CGFloat(pages.count) * 34, 170), height: WeatherLayoutTokens.controlsSize)
+                .padding(.horizontal, 6)
                 .adaptiveNavigationGlassCapsule()
             }
 
@@ -397,7 +489,7 @@ private struct DashboardBottomNavigationBar: View {
                 Image(systemName: "list.bullet")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 40, height: 40)
+                    .frame(width: WeatherLayoutTokens.controlsSize, height: WeatherLayoutTokens.controlsSize)
             }
             .adaptiveGlassControlButtonStyle()
             .accessibilityLabel("지역 목록 및 검색 열기")
@@ -405,6 +497,7 @@ private struct DashboardBottomNavigationBar: View {
         .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
         .padding(.top, 8)
         .padding(.bottom, 6)
+        .environment(\.colorScheme, .dark)
     }
 }
 

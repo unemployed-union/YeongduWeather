@@ -47,10 +47,12 @@ public struct DailyForecastCardView: View {
     }
 
     public var body: some View {
+        let span = overallTemperatureSpan
+        let today = KMACalendar.startOfDayKST(for: referenceDate)
         WeatherCardContainer(
             systemImage: "calendar",
-            title: "\(max(displayedDays.count, 1))일간의 일기예보",
-            trailingBadge: containsRegionalMidTerm ? "단기+중기 병합" : nil
+            title: displayedDays.isEmpty ? "일별 예보" : "\(displayedDays.count)일 예보",
+            showsDivider: false
         ) {
             if displayedDays.isEmpty {
                 Text("표시할 일별 예보가 없습니다.")
@@ -61,18 +63,21 @@ public struct DailyForecastCardView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(displayedDays.enumerated()), id: \.element.id) { index, day in
                         if index > 0 {
-                            Divider()
-                                .overlay(Color.white.opacity(0.14))
+                            Rectangle()
+                                .fill(.white.opacity(0.18))
+                                .frame(height: 0.5)
+                                .accessibilityHidden(true)
                         }
                         DailyForecastRowView(
                             day: day,
-                            isToday: day.startOfDayKST == KMACalendar.startOfDayKST(for: referenceDate),
+                            isToday: day.startOfDayKST == today,
                             currentTemperatureCelsius: currentTemperatureCelsius,
-                            overallSpan: overallTemperatureSpan,
+                            overallSpan: span,
                             referenceDate: referenceDate,
                             usesStackedAccessibilityLayout: dynamicTypeSize.isAccessibilitySize
                         )
-                        .padding(.vertical, 10)
+                        .frame(minHeight: 46)
+                        .padding(.vertical, 3)
                     }
                 }
 
@@ -126,25 +131,27 @@ private struct DailyForecastRowView: View {
     }
 
     private var compactRowBody: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 9) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(dayTitle)
-                    .font(.callout.weight(isToday ? .bold : .medium))
+                    .font(.body.weight(isToday ? .semibold : .medium))
                     .foregroundStyle(.white)
                 Text(WeatherPresentationFormatter.shortMonthDayKST(for: day.startOfDayKST))
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.65))
             }
-            .frame(width: 48, alignment: .leading)
+            .frame(width: 43, alignment: .leading)
 
             conditionIconsCluster
                 .frame(width: 58, alignment: .center)
 
             Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: preferences.temperatureUnit))
-                .font(.callout.weight(.medium))
+                .font(.body.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.68))
-                .frame(width: 36, alignment: .trailing)
+                .foregroundStyle(WeatherLayoutTokens.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 42, alignment: .trailing)
 
             TemperatureRangeBarView(
                 dayMin: day.minTemperature?.valueCelsius,
@@ -155,10 +162,12 @@ private struct DailyForecastRowView: View {
             .frame(height: 6)
 
             Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))
-                .font(.callout.weight(.semibold))
+                .font(.body.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white)
-                .frame(width: 36, alignment: .trailing)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 42, alignment: .trailing)
         }
     }
 
@@ -261,7 +270,7 @@ public struct TemperatureRangeBarView: View {
 
             ZStack(alignment: .leading) {
                 Capsule()
-                    .fill(Color.black.opacity(0.26))
+                    .fill(Color.black.opacity(0.22))
                     .frame(height: barHeight)
 
                 if let span = overallSpan,
@@ -271,8 +280,8 @@ public struct TemperatureRangeBarView: View {
                     let denom = span.max - span.min
                     let startRatio = min(max(0, (dMin - span.min) / denom), 1)
                     let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
-                    let startX = totalWidth * startRatio
-                    let activeWidth = max(barHeight, totalWidth * (endRatio - startRatio))
+                    let activeWidth = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
+                    let startX = min(totalWidth * startRatio, totalWidth - activeWidth)
 
                     Capsule()
                         .fill(
@@ -282,12 +291,12 @@ public struct TemperatureRangeBarView: View {
                                 endPoint: .trailing
                             )
                         )
-                        .frame(width: min(activeWidth, totalWidth - startX), height: barHeight)
+                        .frame(width: activeWidth, height: barHeight)
                         .offset(x: startX)
 
                     if let currentTemperature {
                         let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                        let dotDiameter = barHeight + 4
+                        let dotDiameter = min(barHeight + 4, totalWidth)
                         let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
 
                         Circle()

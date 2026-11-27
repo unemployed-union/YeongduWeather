@@ -39,10 +39,10 @@ public struct WeatherMetricsGridView: View {
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
             LazyVGrid(columns: columns, spacing: WeatherLayoutTokens.cardSpacing) {
-                precipitationProbabilityTile
-                precipitationAmountTile
                 windTile
                 humidityTile
+                precipitationProbabilityTile
+                precipitationAmountTile
                 if let apparentTileData {
                     apparentTemperatureTile(apparentTileData)
                 }
@@ -306,22 +306,21 @@ private struct MetricTileView: View {
     var directionDegrees: Double? = nil
 
     var body: some View {
-        WeatherCardContainer(systemImage: systemImage, title: title) {
+        WeatherCardContainer(systemImage: systemImage, title: title, showsDivider: false) {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HStack(spacing: 4) {
                     Text(primaryValue)
-                        .font(.title2.weight(.semibold))
+                        .font(primaryValue == "데이터 없음" ? .headline : .largeTitle.weight(.regular))
+                        .tracking(-0.8)
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.55)
                         .lineLimit(1)
+                        .layoutPriority(1)
 
                     if let directionDegrees {
-                        Image(systemName: "location.north.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.88))
-                            .rotationEffect(.degrees(directionDegrees + 180))
-                            .accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                        WindDirectionDial(degrees: directionDegrees)
                     }
                 }
 
@@ -335,12 +334,29 @@ private struct MetricTileView: View {
 
                 Text(footnote)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
+                    .foregroundStyle(WeatherLayoutTokens.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: WeatherLayoutTokens.metricTileMinHeight - 56, alignment: .topLeading)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct WindDirectionDial: View {
+    let degrees: Double
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .strokeBorder(.white.opacity(0.43), style: StrokeStyle(lineWidth: 2, dash: [1, 3]))
+            Image(systemName: "location.north.fill")
+                .font(.callout.weight(.semibold))
+                .rotationEffect(.degrees(degrees + 180))
+                .foregroundStyle(.white)
+        }
+        .frame(width: 39, height: 39)
+        .accessibilityHidden(true)
     }
 }
 
