@@ -47,3 +47,8 @@ xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPho
 xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO test
 xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
+
+### 6.5 메인 10일 예보 간격
+
+- `DailyForecastCardView.swift`의 일반 예보 행에서 최고기온 열을 42pt에서 34pt로 줄이고 왼쪽으로 정렬했다. 막대가 8pt 늘어나며 양옆 기온과 막대의 간격은 9pt로 맞췄다.
+- 위 시뮬레이터 Debug 통합 빌드 성공. 변경 후 화면 캡처는 미검증이다. 다음 검증 범위는 위와 같다.

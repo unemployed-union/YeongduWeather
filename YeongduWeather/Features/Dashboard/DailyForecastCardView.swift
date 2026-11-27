@@ -167,7 +167,7 @@ private struct DailyForecastRowView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(width: 42, alignment: .trailing)
+                .frame(width: 34, alignment: .leading)
         }
     }
 
