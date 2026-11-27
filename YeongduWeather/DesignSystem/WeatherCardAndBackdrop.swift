@@ -1,5 +1,16 @@
 import SwiftUI
 
+private struct WeatherCardTintKey: EnvironmentKey {
+    static let defaultValue: Color? = nil
+}
+
+extension EnvironmentValues {
+    var weatherCardTint: Color? {
+        get { self[WeatherCardTintKey.self] }
+        set { self[WeatherCardTintKey.self] = newValue }
+    }
+}
+
 /// 날씨 배경 위에서 대비를 유지하는 반투명 카드.
 public struct WeatherCardContainer<Content: View>: View {
     public let systemImage: String
@@ -10,6 +21,7 @@ public struct WeatherCardContainer<Content: View>: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.weatherCardTint) private var tint
 
     public init(
         systemImage: String,
@@ -64,8 +76,8 @@ public struct WeatherCardContainer<Content: View>: View {
                 shape.fill(.ultraThinMaterial)
                     .environment(\.colorScheme, .dark)
                     .overlay {
-                        shape.fill(Color(red: 0.09, green: 0.17, blue: 0.30)
-                            .opacity(contrast == .increased ? 0.54 : 0.34))
+                        shape.fill(tint?.opacity(contrast == .increased ? 0.84 : 0.72)
+                            ?? Color(red: 0.09, green: 0.17, blue: 0.30).opacity(contrast == .increased ? 0.54 : 0.34))
                     }
             }
         }

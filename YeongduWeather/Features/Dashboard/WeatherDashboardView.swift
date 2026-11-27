@@ -68,6 +68,7 @@ public struct LocationWeatherPageView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCompactHeader = false
+    @State private var compactHeaderHeight: CGFloat = 100
 
     public init(page: WeatherPageSelection, viewModel: WeatherAppViewModel) {
         self.page = page
@@ -130,12 +131,13 @@ public struct LocationWeatherPageView: View {
         .mask {
             if showsCompactHeader, phase.weatherResult != nil {
                 VStack(spacing: 0) {
+                    Color.clear.frame(height: compactHeaderHeight)
                     LinearGradient(
-                        stops: [.init(color: .clear, location: 0.28), .init(color: .black, location: 1)],
+                        colors: [.clear, .black],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 66)
+                    .frame(height: 18)
                     Rectangle()
                 }
             } else {
@@ -144,7 +146,14 @@ public struct LocationWeatherPageView: View {
         }
         .overlay(alignment: .top) {
             if showsCompactHeader, let result = phase.weatherResult {
-                CompactWeatherHeader(locationName: displayName, result: result)
+                CompactWeatherHeader(
+                    locationName: displayName,
+                    isCurrentLocation: page == .currentLocation,
+                    result: result
+                )
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        compactHeaderHeight = $0
+                    }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                     .transition(.opacity)
@@ -359,6 +368,20 @@ public struct WeatherWeatherContentStack: View {
 
             WeatherMetricsGridView(result: result)
         }
+        .environment(\.weatherCardTint, cardTint)
+    }
+
+    private var cardTint: Color {
+        let condition = result.freshness.visibleCurrentConditions?.condition
+            ?? result.freshness.upcomingHourlyForecasts.first?.condition
+        switch condition?.representativeSummary {
+        case .clear, .partlyCloudy:
+            return Color(red: 0.16, green: 0.30, blue: 0.50)
+        case .overcast, .snow, .snowFlurry:
+            return Color(red: 0.27, green: 0.32, blue: 0.39)
+        default:
+            return Color(red: 0.17, green: 0.24, blue: 0.36)
+        }
     }
 
     @ViewBuilder
@@ -387,44 +410,50 @@ private enum WeatherPageScrollSpace {
 
 private struct CompactWeatherHeader: View {
     let locationName: String
+    let isCurrentLocation: Bool
     let result: WeatherLoadResult
     @Environment(\.weatherPreferences) private var preferences
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let current = result.freshness.visibleCurrentConditions
         let condition = current?.condition ?? result.freshness.upcomingHourlyForecasts.first?.condition
+        let conditionText = WeatherPresentationFormatter.conditionText(for: condition)
+        let apparent = current.flatMap {
+            WeatherPresentationFormatter.apparentTemperatureHeroText(
+                $0.apparentTemperature, unit: preferences.temperatureUnit
+            )
+        }
 
-        VStack(spacing: 3) {
+        VStack(spacing: 5) {
+            if isCurrentLocation {
+                Label("나의 위치", systemImage: "location.fill")
+                    .font(.caption.weight(.semibold))
+            }
+
             Text(locationName)
-                .font(.title2.weight(.medium))
+                .font(.largeTitle.weight(.regular))
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .minimumScaleFactor(0.65)
 
-            HStack(spacing: 7) {
+            HStack(spacing: 9) {
                 if let temperature = current?.temperatureCelsius {
                     Text(WeatherPresentationFormatter.degreeText(temperature, unit: preferences.temperatureUnit))
                         .monospacedDigit()
+                    Capsule()
+                        .fill(.white.opacity(0.65))
+                        .frame(width: 1, height: 15)
                 }
-                Text(WeatherPresentationFormatter.conditionText(for: condition))
+                Text(apparent ?? conditionText)
+                    .minimumScaleFactor(0.7)
             }
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(WeatherLayoutTokens.secondaryText)
+            .font(.headline)
             .lineLimit(1)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 18)
-            if reduceTransparency {
-                shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
-            } else {
-                shape.fill(.regularMaterial)
-                    .environment(\.colorScheme, .dark)
-            }
-        }
+        .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
         .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+        .padding(.top, 12)
+        .padding(.bottom, 9)
     }
 }
 

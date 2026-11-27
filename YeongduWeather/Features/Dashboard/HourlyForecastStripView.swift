@@ -80,7 +80,7 @@ private struct HourlySlotColumnView: View {
                     Text("\(pop)%")
                         .font(.caption2.weight(.bold))
                         .monospacedDigit()
-                        .foregroundStyle(Color(red: 0.48, green: 0.84, blue: 1.0))
+                        .foregroundStyle(Color(red: 0.29, green: 0.84, blue: 1.0))
                 } else {
                     Text(" ")
                         .font(.caption2)
