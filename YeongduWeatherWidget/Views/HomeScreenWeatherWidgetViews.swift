@@ -15,23 +15,16 @@ struct WidgetAtmosphericBackground: View {
             ZStack {
                 LinearGradient(
                     colors: theme.gradientStops,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
+                    startPoint: .top,
+                    endPoint: .bottom
                 )
-
-                GeometryReader { proxy in
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [theme.ambientAccent.opacity(0.24), .clear],
-                                center: .center,
-                                startRadius: 4,
-                                endRadius: proxy.size.width * 0.65
-                            )
-                        )
-                        .frame(width: proxy.size.width * 0.9, height: proxy.size.width * 0.9)
-                        .offset(x: proxy.size.width * 0.25, y: -proxy.size.height * 0.28)
-                }
+                RadialGradient(
+                    colors: [theme.ambientAccent.opacity(0.20), .clear],
+                    center: UnitPoint(x: 0.88, y: 0.12),
+                    startRadius: 0,
+                    endRadius: 180
+                )
+                LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.13)], startPoint: .top, endPoint: .bottom)
             }
         } else {
             Color.clear
@@ -75,36 +68,31 @@ struct SmallWeatherWidgetView: View {
                 title: entry.locationTitle,
                 isCurrentLocation: entry.isCurrentLocation,
                 isStale: weather.isStaleOrSavedData,
-                font: .subheadline.weight(.semibold)
+                isMock: weather.isMockData,
+                font: .headline
             )
 
-            Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
-                .font(.system(size: 42, weight: .light))
-                .monospacedDigit()
-                .contentTransition(.numericText())
-                .foregroundStyle(.white)
-                .widgetAccentable()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+            WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: 46)
 
             Spacer(minLength: 4)
 
             WidgetAdaptiveWeatherSymbol(
                 condition: weather.condition,
                 isDaytime: entry.isDaytimeKST,
-                font: .callout
+                font: .title3
             )
 
             Text(weather.precipitationHeadline ?? WeatherPresentationFormatter.conditionText(for: weather.condition))
-                .font(.caption.weight(.semibold))
+                .font(.caption.weight(.medium))
                 .foregroundStyle(renderingMode == .fullColor ? .white.opacity(0.95) : .primary)
                 .lineLimit(1)
 
             Text(highLowString(weather))
-                .font(.caption2.weight(.medium))
+                .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.86))
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -125,16 +113,16 @@ struct MediumWeatherWidgetView: View {
     var body: some View {
         switch entry.contentState {
         case .loaded(let weather):
-            VStack(alignment: .leading, spacing: 8) {
-                WidgetWideSummaryHeader(entry: entry, weather: weather)
+            VStack(alignment: .leading, spacing: 6) {
+                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 34)
 
-                Divider()
-                    .overlay(Color.white.opacity(0.2))
+                WidgetForecastDivider()
 
                 WidgetHourlyStripRow(
                     slots: Array(weather.hourlySlots.prefix(6)),
                     referenceDate: entry.date,
-                    temperatureUnit: entry.temperatureUnit
+                    temperatureUnit: entry.temperatureUnit,
+                    compact: true
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -169,10 +157,9 @@ struct LargeWeatherWidgetView: View {
         switch entry.contentState {
         case .loaded(let weather):
             VStack(alignment: .leading, spacing: 8) {
-                WidgetWideSummaryHeader(entry: entry, weather: weather)
+                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 46)
 
-                Divider()
-                    .overlay(Color.white.opacity(0.2))
+                WidgetForecastDivider()
 
                 WidgetHourlyStripRow(
                     slots: Array(weather.hourlySlots.prefix(6)),
@@ -180,8 +167,7 @@ struct LargeWeatherWidgetView: View {
                     temperatureUnit: entry.temperatureUnit
                 )
 
-                Divider()
-                    .overlay(Color.white.opacity(0.2))
+                WidgetForecastDivider()
 
                 WidgetDailyForecastRows(
                     days: Array(weather.dailyForecasts.prefix(5)),
@@ -219,6 +205,7 @@ private struct WidgetLocationHeaderLabel: View {
     let title: String
     let isCurrentLocation: Bool
     let isStale: Bool
+    var isMock = false
     let font: Font
 
     var body: some View {
@@ -227,6 +214,7 @@ private struct WidgetLocationHeaderLabel: View {
                 .font(font)
                 .foregroundStyle(.white)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
             if isCurrentLocation {
                 Image(systemName: "location.fill")
@@ -241,6 +229,14 @@ private struct WidgetLocationHeaderLabel: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.75))
                     .accessibilityLabel("저장된 자료")
+            }
+
+            if isMock {
+                Text("예시")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .fixedSize()
+                    .accessibilityLabel("예시 데이터")
             }
         }
     }
@@ -257,24 +253,20 @@ private struct WidgetLocationHeaderLabel: View {
 private struct WidgetWideSummaryHeader: View {
     let entry: WeatherWidgetEntry
     let weather: ProjectedWidgetWeather
+    let temperatureSize: CGFloat
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 1) {
                 WidgetLocationHeaderLabel(
                     title: entry.locationTitle,
                     isCurrentLocation: entry.isCurrentLocation,
                     isStale: weather.isStaleOrSavedData,
-                    font: .subheadline.weight(.semibold)
+                    isMock: weather.isMockData,
+                    font: .headline
                 )
 
-                Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
-                    .font(.system(size: 38, weight: .light))
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-                    .foregroundStyle(.white)
-                    .widgetAccentable()
-                    .lineLimit(1)
+                WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: temperatureSize)
             }
 
             Spacer(minLength: 8)
@@ -283,7 +275,7 @@ private struct WidgetWideSummaryHeader: View {
                 WidgetAdaptiveWeatherSymbol(
                     condition: weather.condition,
                     isDaytime: entry.isDaytimeKST,
-                    font: .callout
+                    font: .title3
                 )
 
                 Text(weather.precipitationHeadline ?? WeatherPresentationFormatter.conditionText(for: weather.condition))
@@ -292,13 +284,41 @@ private struct WidgetWideSummaryHeader: View {
                     .lineLimit(1)
 
                 Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))")
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct WidgetCurrentTemperature: View {
+    let weather: ProjectedWidgetWeather
+    let unit: TemperatureUnit
+    let size: CGFloat
+
+    var body: some View {
+        Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: unit))
+            .font(.system(size: size, weight: .thin))
+            .tracking(-size * 0.035)
+            .contentTransition(.numericText())
+            .foregroundStyle(.white)
+            .widgetAccentable()
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .accessibilityLabel("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(weather.temperatureCelsius, unit: unit))")
+    }
+}
+
+private struct WidgetForecastDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(0.3))
+            .frame(height: 0.5)
+            .accessibilityHidden(true)
     }
 }
 
@@ -306,6 +326,7 @@ private struct WidgetHourlyStripRow: View {
     let slots: [HourlyForecast]
     let referenceDate: Date
     let temperatureUnit: TemperatureUnit
+    var compact = false
 
     var body: some View {
         if slots.isEmpty {
@@ -316,19 +337,23 @@ private struct WidgetHourlyStripRow: View {
         } else {
             HStack(spacing: 0) {
                 ForEach(slots) { slot in
-                    VStack(spacing: 4) {
-                        Text(compactHourLabel(for: slot.validAt))
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.84))
-                            .lineLimit(1)
+                    VStack(spacing: compact ? 1 : 3) {
+                        let hour = WeatherPresentationFormatter.hourSlotLabelKST(for: slot.validAt, now: referenceDate)
+                        ViewThatFits(in: .horizontal) {
+                            Text(hour).fixedSize()
+                            Text("\(KMACalendar.gregorianKST.component(.hour, from: slot.validAt))시")
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(1)
 
                         VStack(spacing: 1) {
                             WidgetAdaptiveWeatherSymbol(
                                 condition: slot.condition,
                                 isDaytime: WeatherSceneTheme.isDaytimeKST(at: slot.validAt),
-                                font: .footnote
+                                font: compact ? .footnote : .callout
                             )
-                            .frame(height: 18)
+                            .frame(height: compact ? 14 : 18)
 
                             if let pop = slot.precipitationProbabilityPercent, pop >= 20 {
                                 Text("\(pop)%")
@@ -337,31 +362,27 @@ private struct WidgetHourlyStripRow: View {
                                     .foregroundStyle(Color(red: 0.50, green: 0.86, blue: 1.0))
                             }
                         }
-                        .frame(height: 28)
+                        .frame(height: compact ? 24 : 30)
 
                         Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: temperatureUnit))
-                            .font(.caption.weight(.semibold))
+                            .font((compact ? Font.caption : Font.subheadline).weight(.medium))
                             .monospacedDigit()
                             .foregroundStyle(.white)
                     }
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .combine)
+                    .accessibilityLabel(accessibilitySummary(for: slot))
                 }
             }
         }
     }
 
-    private func compactHourLabel(for validAt: Date) -> String {
-        let nowComps = KMACalendar.components(for: referenceDate)
-        let slotComps = KMACalendar.components(for: validAt)
-        if nowComps.year == slotComps.year,
-           nowComps.month == slotComps.month,
-           nowComps.day == slotComps.day,
-           nowComps.hour == slotComps.hour {
-            return "지금"
-        }
-        let hour = slotComps.hour ?? 0
-        return "\(hour)시"
+    private func accessibilitySummary(for slot: HourlyForecast) -> String {
+        let hour = WeatherPresentationFormatter.hourSlotLabelKST(for: slot.validAt, now: referenceDate)
+        let condition = WeatherPresentationFormatter.conditionText(for: slot.condition)
+        let temperature = WeatherPresentationFormatter.accessibilityDegreeText(slot.temperatureCelsius, unit: temperatureUnit)
+        let precipitation = slot.precipitationProbabilityPercent.map { ", 강수확률 \($0)퍼센트" } ?? ""
+        return "\(hour), \(condition), \(temperature)\(precipitation)"
     }
 }
 
@@ -383,7 +404,7 @@ private struct WidgetDailyForecastRows: View {
     }
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 4) {
             ForEach(days) { day in
                 let isToday = day.startOfDayKST == KMACalendar.startOfDayKST(for: referenceDate)
                 let primaryCond = day.afternoon?.condition ?? day.allDayCondition ?? day.morning?.condition
@@ -407,13 +428,13 @@ private struct WidgetDailyForecastRows: View {
                                 .foregroundStyle(Color(red: 0.50, green: 0.86, blue: 1.0))
                         }
                     }
-                    .frame(width: 44, alignment: .leading)
+                    .frame(width: 50, alignment: .leading)
 
                     Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 28, alignment: .trailing)
+                        .frame(width: 34, alignment: .trailing)
 
                     WidgetCompactTemperatureBar(
                         dayMin: day.minTemperature?.valueCelsius,
@@ -421,13 +442,13 @@ private struct WidgetDailyForecastRows: View {
                         overallSpan: overallSpan,
                         currentTemperature: isToday ? currentTemperature : nil
                     )
-                    .frame(height: 5)
+                    .frame(height: 4)
 
                     Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.caption.weight(.semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(width: 28, alignment: .trailing)
+                        .frame(width: 34, alignment: .trailing)
                 }
                 .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
@@ -461,8 +482,8 @@ private struct WidgetCompactTemperatureBar: View {
                     let denom = span.max - span.min
                     let startRatio = min(max(0, (dMin - span.min) / denom), 1)
                     let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
-                    let startX = totalWidth * startRatio
-                    let width = max(barHeight, totalWidth * (endRatio - startRatio))
+                    let width = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
+                    let startX = min(totalWidth * startRatio, totalWidth - width)
 
                     Capsule()
                         .fill(
@@ -477,12 +498,12 @@ private struct WidgetCompactTemperatureBar: View {
                                 : AnyShapeStyle(Color.white.opacity(0.85))
                         )
                         .widgetAccentable()
-                        .frame(width: min(width, totalWidth - startX), height: barHeight)
+                        .frame(width: width, height: barHeight)
                         .offset(x: startX)
 
                     if let currentTemperature {
                         let ratio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                        let dotSize = barHeight + 3
+                        let dotSize = min(barHeight + 3, totalWidth)
                         let centerX = min(max(dotSize * 0.5, totalWidth * ratio), totalWidth - dotSize * 0.5)
 
                         Circle()
@@ -516,7 +537,7 @@ struct WidgetAdaptiveWeatherSymbol: View {
                 .accessibilityHidden(true)
         } else {
             Image(systemName: descriptor.systemName)
-                .symbolRenderingMode(.hierarchical)
+                .symbolRenderingMode(.monochrome)
                 .foregroundStyle(.white)
                 .widgetAccentable()
                 .font(font)

@@ -16,6 +16,12 @@
 - `DailyForecastCardView.swift`에서 일별 온도와 구분선을 정렬하고 범위·현재 점이 막대 안에 들어오도록 했다. `WeatherMetricsGridView.swift`는 바람·습도와 강수 지표를 묶고 기존 풍향을 작은 방위판으로 표시한다.
 - iPhone 18 Pro용 Debug 앱·위젯 통합 빌드 성공. 다음 작업은 홈·잠금 화면 위젯이다.
 
+### 6.3 위젯
+
+- `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`는 Small 기온, Medium 시간별 예보, Large 시간별·일별 범위의 공간 배분을 각각 다듬었다. 시스템 여백과 `.containerBackground(for: .widget)`를 유지한다. 전체 색상 모드는 날씨 팔레트, 틴트 모드는 시스템 배경과 단색 심볼을 사용한다.
+- `LockScreenWeatherWidgetViews.swift`는 Inline 길이에 맞춰 내용을 줄이고, Circular 게이지·Rectangular 요약의 기온 계층과 접근성 라벨을 개선했다. 타임라인, 지역 설정, 공유 저장소 및 딥 링크 계약은 기존 경로를 사용한다.
+- iPhone 18 Pro용 Debug 앱·위젯 통합 빌드 성공. 홈·잠금 화면의 실표출과 시스템 틴트는 미검증이다. 다음 작업은 자체 날씨 배경 및 모션이다.
+
 ## 검증 환경과 기존 제약
 
 - 시뮬레이터 빌드 및 테스트는 아래 명령을 사용한다. 실제 API 응답에는 승인된 HTTPS 게이트웨이 구성이 필요하다. 기본 앱은 Mock 픽스처를 사용한다.

@@ -13,10 +13,11 @@ struct InlineAccessoryWeatherView: View {
             let temp = WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit)
             let detail = weather.precipitationHeadline
                 ?? WeatherPresentationFormatter.conditionText(for: weather.condition)
+            let location = weather.isMockData ? "\(shortLocationName) 예시" : shortLocationName
 
             ViewThatFits {
-                Label("\(shortLocationName) \(temp) · \(detail)", systemImage: symbol.systemName)
-                Label("\(shortLocationName) \(temp)", systemImage: symbol.systemName)
+                Label("\(location) \(temp) · \(detail)", systemImage: symbol.systemName)
+                Label("\(location) \(temp)", systemImage: symbol.systemName)
             }
 
         case .needsLocationAuthorization:
@@ -50,16 +51,16 @@ struct CircularAccessoryWeatherView: View {
             if let current = weather.temperatureCelsius,
                let low = weather.lowTemperatureCelsius,
                let high = weather.highTemperatureCelsius,
-               high >= low {
-                let upper = max(high, low + 1.0)
-                let clamped = min(max(current, low), upper)
+               high > low {
+                let clamped = min(max(current, low), high)
 
-                Gauge(value: clamped, in: low...upper) {
+                Gauge(value: clamped, in: low...high) {
                     Image(systemName: symbol.systemName)
                 } currentValueLabel: {
                     Text(WeatherPresentationFormatter.degreeText(current, unit: entry.temperatureUnit))
-                        .font(.system(.body, design: .rounded).weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .monospacedDigit()
+                        .minimumScaleFactor(0.7)
                         .widgetAccentable()
                 } minimumValueLabel: {
                     Text("\(Int(entry.temperatureUnit.convert(fromCelsius: low).rounded()))")
@@ -71,6 +72,8 @@ struct CircularAccessoryWeatherView: View {
                         .monospacedDigit()
                 }
                 .gaugeStyle(.accessoryCircular)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(summary(for: weather))
             } else {
                 ZStack {
                     AccessoryWidgetBackground()
@@ -83,6 +86,8 @@ struct CircularAccessoryWeatherView: View {
                             .monospacedDigit()
                     }
                 }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(summary(for: weather))
             }
 
         case .needsLocationAuthorization:
@@ -109,6 +114,15 @@ struct CircularAccessoryWeatherView: View {
             }
         }
     }
+
+    private func summary(for weather: ProjectedWidgetWeather) -> String {
+        let condition = WeatherPresentationFormatter.conditionText(for: weather.condition)
+        let current = WeatherPresentationFormatter.accessibilityDegreeText(weather.temperatureCelsius, unit: entry.temperatureUnit)
+        let high = WeatherPresentationFormatter.accessibilityDegreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)
+        let low = WeatherPresentationFormatter.accessibilityDegreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit)
+        let status = weather.isMockData ? ", 예시 데이터" : ""
+        return "\(entry.locationTitle), \(condition), 현재 \(current), 최고 \(high), 최저 \(low)\(status)"
+    }
 }
 
 // MARK: - 잠금 화면 Rectangular 위젯 (`accessoryRectangular`)
@@ -128,11 +142,12 @@ struct RectangularAccessoryWeatherView: View {
                             .widgetAccentable()
                     }
                     Text(shortLocationTitle)
-                        .font(.headline)
+                        .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                     Spacer(minLength: 4)
                     Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
-                        .font(.headline)
+                        .font(.title2.weight(.medium))
                         .monospacedDigit()
                         .widgetAccentable()
                 }
@@ -147,12 +162,15 @@ struct RectangularAccessoryWeatherView: View {
                 }
 
                 Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit))  최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
-                    .font(.caption)
+                    .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint(weather.isMockData ? "예시 데이터" : "")
 
         case .needsLocationAuthorization:
             VStack(alignment: .leading, spacing: 2) {
