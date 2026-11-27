@@ -1,5 +1,18 @@
 import Foundation
 
+/// 정밀 GPS 좌표 이력을 남기지 않고 기상청 격자와 표시 이름만 보관하는 현재 위치 스냅샷
+public struct CurrentLocationWeatherContext: Codable, Equatable, Sendable {
+    public let location: WeatherLocation
+    public let isReducedAccuracy: Bool
+    public let resolvedAt: Date
+
+    public init(location: WeatherLocation, isReducedAccuracy: Bool, resolvedAt: Date) {
+        self.location = location
+        self.isReducedAccuracy = isReducedAccuracy
+        self.resolvedAt = resolvedAt
+    }
+}
+
 /// 대시보드 페이지 선택 식별자
 public enum WeatherPageSelection: Codable, Hashable, Sendable {
     case currentLocation
@@ -43,13 +56,20 @@ public struct SavedLocationsState: Codable, Equatable, Sendable {
 }
 
 public struct SavedLocationsStore: Sendable {
+    public enum AccessMode: Sendable, Equatable {
+        case readWrite
+        case readOnly
+    }
+
     public static let relativePath = "Application Support/Locations/v1/saved_locations.json"
 
     public let fileURL: URL
+    public let accessMode: AccessMode
 
     public init(
         rootDirectoryURL: URL? = nil,
-        appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier
+        appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
+        accessMode: AccessMode = .readWrite
     ) {
         let baseURL: URL = {
             if let rootDirectoryURL {
@@ -63,6 +83,7 @@ public struct SavedLocationsStore: Sendable {
                 ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         }()
         self.fileURL = baseURL.appendingPathComponent(Self.relativePath, isDirectory: false)
+        self.accessMode = accessMode
     }
 
     public func load() -> SavedLocationsState {
@@ -77,6 +98,9 @@ public struct SavedLocationsStore: Sendable {
     @discardableResult
     public func save(_ state: SavedLocationsState) throws -> SavedLocationsState {
         let normalizedState = Self.normalized(state)
+        guard accessMode == .readWrite else {
+            return normalizedState
+        }
         let directory = fileURL.deletingLastPathComponent()
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)

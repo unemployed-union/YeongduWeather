@@ -17,6 +17,9 @@ struct YeongduWeatherApp: App {
     var body: some Scene {
         WindowGroup {
             WeatherDashboardView(viewModel: viewModel)
+                .onOpenURL { url in
+                    Task { await viewModel.handleDeepLink(url) }
+                }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .active {
                         Task { await viewModel.handleSceneBecameActive() }

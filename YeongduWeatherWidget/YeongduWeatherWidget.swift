@@ -1,40 +1,145 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
+
+/// 패밀리별 레이아웃을 분기하고 딥 링크·배경을 연결하는 루트 위젯 뷰
+struct YeongduWeatherWidgetEntryView: View {
+    let entry: WeatherWidgetEntry
+
+    @Environment(\.widgetFamily) private var family
+
+    var body: some View {
+        Group {
+            switch family {
+            case .systemSmall:
+                SmallWeatherWidgetView(entry: entry)
+            case .systemMedium:
+                MediumWeatherWidgetView(entry: entry)
+            case .systemLarge, .systemExtraLarge:
+                LargeWeatherWidgetView(entry: entry)
+            case .accessoryInline:
+                InlineAccessoryWeatherView(entry: entry)
+            case .accessoryCircular:
+                CircularAccessoryWeatherView(entry: entry)
+            case .accessoryRectangular:
+                RectangularAccessoryWeatherView(entry: entry)
+            default:
+                SmallWeatherWidgetView(entry: entry)
+            }
+        }
+        .widgetURL(entry.deepLinkURL)
+        .containerBackground(for: .widget) {
+            switch family {
+            case .systemSmall, .systemMedium, .systemLarge, .systemExtraLarge:
+                WidgetAtmosphericBackground(entry: entry)
+            case .accessoryInline, .accessoryCircular, .accessoryRectangular:
+                Color.clear
+            default:
+                WidgetAtmosphericBackground(entry: entry)
+            }
+        }
+    }
+}
 
 @main
 struct YeongduWeatherWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "YeongduWeather", provider: PlaceholderProvider()) { _ in
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: "cloud.sun")
-                    .font(.title2)
-                    .accessibilityHidden(true)
-                Text("날씨 데이터 연결 준비 중")
-                    .font(.headline)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .containerBackground(for: .widget) { Color.clear }
+        AppIntentConfiguration(
+            kind: WeatherWidgetConstants.widgetKind,
+            intent: SelectWeatherLocationIntent.self,
+            provider: WeatherWidgetTimelineProvider()
+        ) { entry in
+            YeongduWeatherWidgetEntryView(entry: entry)
         }
-        .configurationDisplayName("YeongduWeather")
-        .description("선택한 지역의 날씨를 확인합니다.")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .configurationDisplayName("날씨")
+        .description("현재 위치 또는 지정한 국내 지역의 기상청 실황과 시간별·일별 예보를 확인합니다.")
+        .supportedFamilies([
+            .systemSmall,
+            .systemMedium,
+            .systemLarge,
+            .accessoryInline,
+            .accessoryCircular,
+            .accessoryRectangular,
+        ])
     }
 }
 
-private struct PlaceholderEntry: TimelineEntry {
-    let date: Date
+// MARK: - 6종 위젯 패밀리 모두에 대한 SwiftUI Preview
+
+private enum WidgetPreviewSamples {
+    static let dayDate = KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 13, minute: 30)!
+    static let rainyNightDate = KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 21, minute: 0)!
+
+    static var clearDayEntry: WeatherWidgetEntry {
+        WeatherWidgetEntry.placeholder(at: dayDate)
+    }
+
+    static var rainyEntry: WeatherWidgetEntry {
+        let base = WeatherWidgetEntry.placeholder(at: rainyNightDate)
+        guard let sample = base.projectedWeather else { return base }
+        let rainCond = WeatherCondition(sky: .overcast, precipitation: .rain)
+        let rainyProjected = ProjectedWidgetWeather(
+            temperatureCelsius: 6.0,
+            isForecastDerivedTemperature: false,
+            condition: rainCond,
+            highTemperatureCelsius: 9.0,
+            lowTemperatureCelsius: 3.0,
+            precipitationHeadline: "강수확률 70%",
+            hourlySlots: sample.hourlySlots,
+            dailyForecasts: sample.dailyForecasts,
+            isStaleOrSavedData: true,
+            isMockData: true,
+            dataTimestamp: rainyNightDate
+        )
+        return WeatherWidgetEntry(
+            date: rainyNightDate,
+            locationTitle: "부산 해운대구",
+            isCurrentLocation: true,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.currentLocation.url,
+            contentState: .loaded(rainyProjected)
+        )
+    }
 }
 
-private struct PlaceholderProvider: TimelineProvider {
-    func placeholder(in context: Context) -> PlaceholderEntry {
-        PlaceholderEntry(date: .now)
-    }
+#Preview("홈 Small", as: .systemSmall) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
+}
 
-    func getSnapshot(in context: Context, completion: @escaping (PlaceholderEntry) -> Void) {
-        completion(placeholder(in: context))
-    }
+#Preview("홈 Medium", as: .systemMedium) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
+}
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<PlaceholderEntry>) -> Void) {
-        completion(Timeline(entries: [placeholder(in: context)], policy: .never))
-    }
+#Preview("홈 Large", as: .systemLarge) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
+}
+
+#Preview("잠금 화면 Inline", as: .accessoryInline) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
+}
+
+#Preview("잠금 화면 Circular", as: .accessoryCircular) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
+}
+
+#Preview("잠금 화면 Rectangular", as: .accessoryRectangular) {
+    YeongduWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry
+    WidgetPreviewSamples.rainyEntry
 }

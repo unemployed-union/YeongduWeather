@@ -9,19 +9,6 @@ public enum LocationPermissionState: String, Codable, Equatable, Sendable {
     case authorized
 }
 
-/// 정밀 GPS 좌표 이력을 남기지 않고 기상청 격자와 표시 이름만 보관하는 현재 위치 스냅샷
-public struct CurrentLocationWeatherContext: Codable, Equatable, Sendable {
-    public let location: WeatherLocation
-    public let isReducedAccuracy: Bool
-    public let resolvedAt: Date
-
-    public init(location: WeatherLocation, isReducedAccuracy: Bool, resolvedAt: Date) {
-        self.location = location
-        self.isReducedAccuracy = isReducedAccuracy
-        self.resolvedAt = resolvedAt
-    }
-}
-
 public enum CurrentLocationError: Error, Equatable, Sendable {
     case permissionDenied
     case permissionRestricted

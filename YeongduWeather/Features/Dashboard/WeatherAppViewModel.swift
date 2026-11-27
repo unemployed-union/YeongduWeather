@@ -35,6 +35,7 @@ public final class WeatherAppViewModel {
     private let repository: WeatherRepository
     private let locationsStore: SavedLocationsStore
     private let locationProvider: any CurrentLocationProviding
+    private let widgetReloader: any WidgetReloadNotifying
     public let clock: any WeatherClock
 
     public private(set) var favorites: [WeatherLocation]
@@ -62,11 +63,13 @@ public final class WeatherAppViewModel {
         repository: WeatherRepository,
         locationsStore: SavedLocationsStore,
         locationProvider: any CurrentLocationProviding,
+        widgetReloader: (any WidgetReloadNotifying)? = nil,
         clock: any WeatherClock = SystemWeatherClock()
     ) {
         self.repository = repository
         self.locationsStore = locationsStore
         self.locationProvider = locationProvider
+        self.widgetReloader = widgetReloader ?? SystemWidgetReloadNotifier()
         self.clock = clock
 
         let restored = locationsStore.load()
@@ -75,6 +78,39 @@ public final class WeatherAppViewModel {
         self.isCurrentLocationPageEnabled = restored.isCurrentLocationPageEnabled
         self.currentLocationContext = restored.lastKnownCurrentLocation
         self.permissionState = locationProvider.permissionState
+    }
+
+    /// 위젯 딥 링크(`yeongduweather://weather?...`) 수신 시 카탈로그 검증 후 해당 지역 화면으로 이동한다.
+    public func handleDeepLink(_ url: URL) async {
+        guard let deepLink = WeatherDeepLink(url: url) else {
+            return
+        }
+        isLocationsSheetPresented = false
+
+        switch deepLink {
+        case .currentLocation:
+            await activateAndSelectCurrentLocation()
+
+        case .location(let id):
+            if favorites.contains(where: { $0.id == id }) {
+                suppressSelectionAutoRefresh = true
+                selectedPage = .saved(id)
+                suppressSelectionAutoRefresh = false
+                await refreshPage(.saved(id), forceRefresh: false)
+                return
+            }
+
+            // 위젯에서 지정한 지역이 국내 승인 카탈로그에 존재하면 목록에 추가 후 이동한다.
+            guard let approvedLocation = DomesticLocationCatalog.location(for: id) else {
+                return
+            }
+            favorites.append(approvedLocation)
+            suppressSelectionAutoRefresh = true
+            selectedPage = .saved(approvedLocation.id)
+            suppressSelectionAutoRefresh = false
+            persistLocationsState()
+            await refreshSavedLocation(approvedLocation, forceRefresh: false)
+        }
     }
 
     /// 현재 위치 페이지(활성 시) + 즐겨찾기 순서대로 구성된 전체 페이지 목록
@@ -252,6 +288,9 @@ public final class WeatherAppViewModel {
             let result = try await repository.weather(for: location, forceRefresh: forceRefresh)
             gridWeatherCache[location.grid] = result
             pagePhases[key] = .loaded(result)
+            if result.source == .network {
+                widgetReloader.notifyWeatherWidgetsNeedsReload()
+            }
         } catch is CancellationError {
             if let previous {
                 pagePhases[key] = .loaded(previous)
@@ -303,6 +342,7 @@ public final class WeatherAppViewModel {
             )
             gridWeatherCache[resolved.location.grid] = weather
             pagePhases[.currentLocation] = .loaded(weather)
+            widgetReloader.notifyWeatherWidgetsNeedsReload()
         } catch is CancellationError {
             if let fallbackResult {
                 pagePhases[.currentLocation] = .loaded(fallbackResult)
@@ -353,5 +393,6 @@ public final class WeatherAppViewModel {
             lastKnownCurrentLocation: currentLocationContext
         )
         _ = try? locationsStore.save(state)
+        widgetReloader.notifyWeatherWidgetsNeedsReload()
     }
 }
