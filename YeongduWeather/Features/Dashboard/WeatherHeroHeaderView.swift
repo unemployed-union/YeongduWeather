@@ -58,7 +58,7 @@ public struct WeatherHeroHeaderView: View {
                 .foregroundStyle(.white)
 
             Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
-                .font(.system(size: temperatureFontSize, weight: .medium))
+                .font(.system(size: temperatureFontSize, weight: .regular))
                 .tracking(-temperatureFontSize * 0.035)
                 .foregroundStyle(.white)
                 .minimumScaleFactor(0.6)

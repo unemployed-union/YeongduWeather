@@ -73,3 +73,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherDashboardView`의 메인 페이지만 공용 카드에 얇은 시스템 배경 블러와 낮은 불투명도의 날씨 틴트를 적용한다. 시스템 투명도 줄이기에서는 단색 배경을 사용한다.
 - iPhone 18 Pro Debug 통합 빌드 성공. Mock 야간 화면에서 시간별·일별 카드의 배경과 전경 대비를 캡처로 확인했다. 실기기 효과는 미검증이다.
+
+### 6.10 현재 기온 굵기 보정
+
+- `WeatherHeroHeaderView`와 홈 위젯의 `WidgetCurrentTemperature`에서 현재 기온 굵기를 Medium에서 Regular로 낮췄다.
+- 시뮬레이터 Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
