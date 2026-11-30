@@ -63,3 +63,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 ### 6.7 최고기온 정렬
 
 - `DailyForecastCardView.swift`에서 최고기온을 34pt 열의 오른쪽에 정렬했다. 막대 폭은 유지했다. 시뮬레이터 Debug 통합 빌드 성공. 변경 후 화면은 미확인이다.
+
+### 6.8 현재 기온 굵기
+
+- `WeatherHeroHeaderView`와 홈 위젯 Small·Medium·Large의 공용 `WidgetCurrentTemperature`를 Medium으로 조정했다.
+- 시뮬레이터 Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
