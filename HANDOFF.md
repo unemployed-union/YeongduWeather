@@ -118,3 +118,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherDashboardView.swift`에서 하단 안전 영역을 포함한 뷰포트의 높이를 지역 페이지에 적용했다. 하단 버튼은 안전 영역 위에 고정하고 스크롤 콘텐츠의 마지막 여백을 유지했다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. Mock 대시보드의 10일 예보 행이 화면 하단까지 그려지는 것을 캡처로 확인했다. 마지막 정보까지 스크롤하는 동작과 실기기는 미확인이다.
+
+### 6.19 위젯 강수확률 숨김
+
+- `HomeScreenWeatherWidgetViews.swift`의 시간별·일별 강수확률과 시간별 VoiceOver 확률 문구를 제거했다. `WeatherWidgetTimelineAssembler`의 홈·잠금 화면 위젯 공용 요약은 관측 강수량만 전달한다. 위젯 미리보기에서도 확률 문구를 제거했다.
+- iPhone 18 Pro 통합 빌드 및 위젯 테스트 6건 통과. 홈·잠금 화면 실표시는 미확인이다.

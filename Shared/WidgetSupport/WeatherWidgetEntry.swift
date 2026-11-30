@@ -10,7 +10,7 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
     public let condition: WeatherCondition?
     public let highTemperatureCelsius: Double?
     public let lowTemperatureCelsius: Double?
-    /// 비·눈·높은 강수확률이 있을 때 간결하게 노출하는 강수 정보 문자열
+    /// 관측된 강수량이 있을 때 간결하게 노출하는 문자열
     public let precipitationHeadline: String?
     /// 홈 Medium/Large 위젯용 향후 시간별 슬롯(최대 6개)
     public let hourlySlots: [HourlyForecast]

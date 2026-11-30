@@ -84,7 +84,7 @@ private enum WidgetPreviewSamples {
             condition: rainCond,
             highTemperatureCelsius: 9.0,
             lowTemperatureCelsius: 3.0,
-            precipitationHeadline: "강수확률 70%",
+            precipitationHeadline: nil,
             hourlySlots: sample.hourlySlots,
             dailyForecasts: sample.dailyForecasts,
             isStaleOrSavedData: true,

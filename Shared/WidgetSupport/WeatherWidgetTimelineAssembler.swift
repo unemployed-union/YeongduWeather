@@ -504,8 +504,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             ?? freshness.upcomingDailyForecasts.first
 
         let precipHeadline = makePrecipitationHeadline(
-            visibleCurrent: isFutureProjectedSlot ? nil : freshness.visibleCurrentConditions,
-            upcomingHourly: Array(freshness.upcomingHourlyForecasts.prefix(6))
+            visibleCurrent: isFutureProjectedSlot ? nil : freshness.visibleCurrentConditions
         )
 
         let isStale: Bool = {
@@ -548,8 +547,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
     }
 
     private static func makePrecipitationHeadline(
-        visibleCurrent: CurrentConditions?,
-        upcomingHourly: [HourlyForecast]
+        visibleCurrent: CurrentConditions?
     ) -> String? {
         if let current = visibleCurrent {
             switch current.hourlyPrecipitation {
@@ -560,9 +558,6 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             }
         }
 
-        if let maxPop = upcomingHourly.compactMap(\.precipitationProbabilityPercent).max(), maxPop >= 30 {
-            return "강수확률 \(maxPop)%"
-        }
         return nil
     }
 }

@@ -347,21 +347,11 @@ private struct WidgetHourlyStripRow: View {
                         .foregroundStyle(.white.opacity(0.84))
                         .lineLimit(1)
 
-                        VStack(spacing: 1) {
-                            WidgetAdaptiveWeatherSymbol(
-                                condition: slot.condition,
-                                isDaytime: WeatherSceneTheme.isDaytimeKST(at: slot.validAt),
-                                font: compact ? .footnote : .callout
-                            )
-                            .frame(height: compact ? 14 : 18)
-
-                            if let pop = slot.precipitationProbabilityPercent, pop >= 20 {
-                                Text("\(pop)%")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Color(red: 0.50, green: 0.86, blue: 1.0))
-                            }
-                        }
+                        WidgetAdaptiveWeatherSymbol(
+                            condition: slot.condition,
+                            isDaytime: WeatherSceneTheme.isDaytimeKST(at: slot.validAt),
+                            font: compact ? .footnote : .callout
+                        )
                         .frame(height: compact ? 24 : 30)
 
                         Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: temperatureUnit))
@@ -381,8 +371,7 @@ private struct WidgetHourlyStripRow: View {
         let hour = WeatherPresentationFormatter.hourSlotLabelKST(for: slot.validAt, now: referenceDate)
         let condition = WeatherPresentationFormatter.conditionText(for: slot.condition)
         let temperature = WeatherPresentationFormatter.accessibilityDegreeText(slot.temperatureCelsius, unit: temperatureUnit)
-        let precipitation = slot.precipitationProbabilityPercent.map { ", 강수확률 \($0)퍼센트" } ?? ""
-        return "\(hour), \(condition), \(temperature)\(precipitation)"
+        return "\(hour), \(condition), \(temperature)"
     }
 }
 
@@ -409,19 +398,11 @@ private struct WidgetDailyForecastRows: View {
                         .foregroundStyle(.white)
                         .frame(width: 28, alignment: .leading)
 
-                    HStack(spacing: 2) {
-                        WidgetAdaptiveWeatherSymbol(
-                            condition: primaryCond,
-                            isDaytime: true,
-                            font: .caption
-                        )
-                        if let pop = day.maxPrecipitationProbabilityPercent, pop >= 30 {
-                            Text("\(pop)%")
-                                .font(.system(size: 9, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(Color(red: 0.50, green: 0.86, blue: 1.0))
-                        }
-                    }
+                    WidgetAdaptiveWeatherSymbol(
+                        condition: primaryCond,
+                        isDaytime: true,
+                        font: .caption
+                    )
                     .frame(width: 50, alignment: .leading)
 
                     Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
