@@ -1,5 +1,18 @@
 # YeongduWeather 인수인계
 
+## TestFlight 위젯 번들 표시 이름
+
+2026-12-01 (KST). `YeongduWeatherWidget/Info.plist`에 `CFBundleDisplayName = 영두날씨`를 추가했다. 위젯 Debug·Release는 모두 `GENERATE_INFOPLIST_FILE = YES`와 같은 `INFOPLIST_FILE`을 사용한다. Xcode가 이 파일과 자동 생성 항목을 병합한다. 저장소에서 XcodeGen·Tuist 원본 설정은 확인되지 않았다. 앱·위젯의 기존 번들 ID, 권한 및 서명 설정을 유지했다.
+
+Xcode 27.2에서 기기용 Release 통합 빌드와 기존 프로파일을 사용한 로컬 서명 Archive에 성공했다. Debug 산출 plist와 Release 앱에 내장된 위젯 plist, 서명 Archive에 내장된 위젯 plist에서 표시 이름을 확인했다. 생성된 앱·위젯의 번들 ID, 실행 파일, 버전, 최소 OS, 위치 권한 문구와 앱 아이콘·시작 화면·WidgetKit 확장 선언도 확인했다. Archive의 앱과 내장 위젯은 `codesign --verify --deep --strict`를 통과했다. 초기 샌드박스 빌드에서 Preview 매크로가 실패해 Release는 샌드박스 밖에서 재실행했다. Debug는 생성된 위젯 plist까지 확인했다.
+
+```sh
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' -archivePath /tmp/yeongdu-weather-plist.owUdQ2/YeongduWeather-Signed.xcarchive archive
+```
+
+App Store Connect 검증과 TestFlight 업로드는 수행하지 않았다. 다음 범위는 사용자 승인 후 배포용 내보내기 및 App Store Connect 검증이다.
+
 ## 영두날씨 앱 아이콘
 
 2026-12-01 (KST). 일출과 바람을 형상화한 불투명 1024×1024 PNG를 `YeongduWeather/Assets.xcassets/AppIcon.appiconset`에 추가했다. `project.pbxproj`의 앱 리소스 단계와 Debug·Release 기본 아이콘을 `AppIcon`으로 연결했다. [Apple 앱 아이콘 에셋 카탈로그](https://developer.apple.com/documentation/xcode/configuring-your-app-icon)
