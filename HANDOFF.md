@@ -98,3 +98,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherHeroHeaderView`의 현재 기온을 Light 100pt로 조정했다. 홈 위젯의 `WidgetCurrentTemperature`는 Light이며 Small·Large 49pt, Medium 36pt다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
+
+### 6.15 참조 이미지 기반 현재 기온 서체
+
+- `WeatherHeroHeaderView`와 홈 위젯의 `WidgetCurrentTemperature`에 iOS 기본 서체의 Thin 굵기를 적용하고 자간 보정을 글자 크기의 −3.5%에서 −2%로 완화했다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.

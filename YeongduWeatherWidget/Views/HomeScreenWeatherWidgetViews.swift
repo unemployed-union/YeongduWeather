@@ -302,8 +302,8 @@ private struct WidgetCurrentTemperature: View {
 
     var body: some View {
         Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: unit))
-            .font(.system(size: size, weight: .light))
-            .tracking(-size * 0.035)
+            .font(.system(size: size, weight: .thin, design: .default))
+            .tracking(-size * 0.02)
             .contentTransition(.numericText())
             .foregroundStyle(.white)
             .widgetAccentable()
