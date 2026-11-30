@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 메인 앱 홈 화면 표시 이름
+
+2026-12-01 (KST). `YeongduWeather/Info.plist`에 `CFBundleDisplayName = 영두날씨`를 추가했다. Debug·Release에서 같은 파일을 사용하며 위젯 표시 이름도 영두날씨다.
+
+`xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' -archivePath /tmp/yeongdu-weather-plist.owUdQ2/YeongduWeather-DisplayName.xcarchive archive`가 성공했다. Archive의 앱과 위젯 plist에서 각각 표시 이름을 확인했다. 실기기 홈 화면과 App Store Connect는 미검증이다. 다음 배포 검증은 사용자 승인 후 진행한다.
+
 ## TestFlight 위젯 번들 표시 이름
 
 2026-12-01 (KST). `YeongduWeatherWidget/Info.plist`에 `CFBundleDisplayName = 영두날씨`를 추가했다. 위젯 Debug·Release는 모두 `GENERATE_INFOPLIST_FILE = YES`와 같은 `INFOPLIST_FILE`을 사용한다. Xcode가 이 파일과 자동 생성 항목을 병합한다. 저장소에서 XcodeGen·Tuist 원본 설정은 확인되지 않았다. 앱·위젯의 기존 번들 ID, 권한 및 서명 설정을 유지했다.
