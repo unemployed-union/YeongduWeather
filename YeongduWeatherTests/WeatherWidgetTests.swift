@@ -18,6 +18,8 @@ struct WeatherWidgetTests {
         #expect(plan.entries.first?.contentState == .needsAPIKey)
         let snapshot = await assembler.buildSnapshotEntry(for: intent, isPreview: false)
         #expect(snapshot.contentState == .needsAPIKey)
+        #expect(snapshot.forLockScreen(.wind, windSpeedUnit: .knots).contentState == .needsAPIKey)
+        #expect(snapshot.forLockScreen(.wind, windSpeedUnit: .knots).deepLinkURL == snapshot.deepLinkURL)
         let preview = await assembler.buildSnapshotEntry(for: intent, isPreview: true)
         #expect(preview.projectedWeather?.isMockData == true)
     }
@@ -96,10 +98,23 @@ struct WeatherWidgetTests {
         #expect(plan.entries.first?.deepLinkURL == WeatherDeepLink.location(busan.id).url)
         #expect(plan.entries.first?.projectedWeather?.isForecastDerivedTemperature == false)
         let today = KMACalendar.startOfDayKST(for: now)
+        let entry = try #require(plan.entries.first)
+        let rain = entry.forLockScreen(.probability, windSpeedUnit: .metersPerSecond)
+        let wind = entry.forLockScreen(.wind, windSpeedUnit: .knots)
+        #expect(rain.lockScreenMetric == .probability)
+        #expect(wind.lockScreenMetric == .wind)
+        #expect(wind.windSpeedUnit == .knots)
+        #expect(WeatherDeepLink(url: wind.deepLinkURL) == .location(busan.id))
+        #expect(wind.deepLinkURL.absoluteString.contains("metric=wind"))
+        #expect(WeatherDeepLink(url: rain.deepLinkURL) == .location(busan.id))
+        #expect(entry.lockScreenMetric == nil)
+        #expect(entry.projectedWeather?.todayForecast?.startOfDayKST == today)
+        #expect(entry.projectedWeather?.currentConditions != nil)
         let expectedDays = (1...5).map { KMACalendar.addingDaysKST($0, to: today) }
         #expect(plan.entries.first?.projectedWeather?.dailyForecasts.map(\.startOfDayKST) == expectedDays)
         // 미래 정시 슬롯 엔트리는 해당 정시의 예보 기온으로 전환된다
         #expect(plan.entries.last?.projectedWeather?.isForecastDerivedTemperature == true)
+        #expect(plan.entries.last?.projectedWeather?.currentConditions == nil)
 
         let reloadLeadSeconds = plan.suggestedNextReloadAt.timeIntervalSince(now)
         #expect(reloadLeadSeconds >= 30 * 60 && reloadLeadSeconds <= 60 * 60)
@@ -246,6 +261,13 @@ struct WeatherWidgetTests {
         await vm.handleDeepLink(WeatherDeepLink.location("kr.gangwon.gangneung").url)
         #expect(vm.selectedPage == .saved("kr.gangwon.gangneung"))
         #expect(reloadSpy.reloadCount > countBeforeDeepLink)
+
+        await vm.handleDeepLink(URL(string: "yeongduweather://weather?target=location&id=kr.gangwon.gangneung&metric=wind")!)
+        #expect(vm.dashboardDetailRequest?.initialTopic == .wind)
+        #expect(vm.dashboardDetailRequest?.initialDay == KMACalendar.startOfDayKST(for: now))
+
+        await vm.handleDeepLink(URL(string: "yeongduweather://weather?target=location&id=kr.gangwon.gangneung&metric=unsupported")!)
+        #expect(vm.dashboardDetailRequest == nil)
 
         // 카탈로그에 없는 임의 조작 ID 딥 링크 -> 무시하고 기존 선택 유지
         await vm.handleDeepLink(URL(string: "yeongduweather://weather?target=location&id=invalid.forged.999")!)

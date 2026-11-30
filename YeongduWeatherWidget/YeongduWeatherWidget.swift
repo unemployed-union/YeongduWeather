@@ -41,7 +41,6 @@ struct YeongduWeatherWidgetEntryView: View {
     }
 }
 
-@main
 struct YeongduWeatherWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(
@@ -61,6 +60,27 @@ struct YeongduWeatherWidget: Widget {
             .accessoryCircular,
             .accessoryRectangular,
         ])
+    }
+}
+
+struct YeongduLockScreenWeatherWidget: Widget {
+    var body: some WidgetConfiguration {
+        AppIntentConfiguration(kind: WeatherWidgetConstants.lockScreenWidgetKind,
+                               intent: ConfigureLockScreenWeatherIntent.self,
+                               provider: LockScreenWeatherTimelineProvider()) { entry in
+            ConfiguredLockScreenWeatherView(entry: entry)
+        }
+        .configurationDisplayName("잠금 화면 날씨")
+        .description("지역별 현재 날씨, 기온, 강수확률, 바람, 습도와 예보 중 위젯에 표시할 정보를 선택합니다.")
+        .supportedFamilies([.accessoryInline, .accessoryCircular, .accessoryRectangular])
+    }
+}
+
+@main
+struct YeongduWeatherWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        YeongduWeatherWidget()
+        YeongduLockScreenWeatherWidget()
     }
 }
 
@@ -142,4 +162,28 @@ private enum WidgetPreviewSamples {
 } timeline: {
     WidgetPreviewSamples.clearDayEntry
     WidgetPreviewSamples.rainyEntry
+}
+
+#Preview("잠금 화면 선택형 · Inline", as: .accessoryInline) {
+    YeongduLockScreenWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.conditions, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.probability, windSpeedUnit: .metersPerSecond)
+}
+
+#Preview("잠금 화면 선택형 · Circular", as: .accessoryCircular) {
+    YeongduLockScreenWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.temperature, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.humidity, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.wind, windSpeedUnit: .kilometersPerHour)
+}
+
+#Preview("잠금 화면 선택형 · Rectangular", as: .accessoryRectangular) {
+    YeongduLockScreenWeatherWidget()
+} timeline: {
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.conditions, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.hourly, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.daily, windSpeedUnit: .metersPerSecond)
+    WidgetPreviewSamples.clearDayEntry.forLockScreen(.probability, windSpeedUnit: .metersPerSecond)
 }

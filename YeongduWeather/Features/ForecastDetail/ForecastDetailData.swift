@@ -1,5 +1,14 @@
 import Foundation
 
+struct ForecastDetailRequest: Identifiable {
+    let id = UUID()
+    let locationName: String
+    let initialDay: Date
+    let data: ForecastDetailData
+    var initialTopic: ForecastDetailTopic = .conditions
+    var initialTime: Date? = nil
+}
+
 /// A local projection of one existing load result. Selecting dates never starts a request.
 struct ForecastDetailData {
     let referenceDate: Date

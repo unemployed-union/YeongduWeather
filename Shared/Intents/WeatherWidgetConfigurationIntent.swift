@@ -143,3 +143,53 @@ public struct SelectWeatherLocationIntent: WidgetConfigurationIntent {
         return .designatedLocation(LocationID(rawValue: location.id))
     }
 }
+
+/// 잠금 화면 위젯별로 저장되는 표시 항목.
+public enum LockScreenWeatherMetric: String, AppEnum, Sendable {
+    case conditions, temperature, apparent, probability, humidity, wind, hourly, daily
+
+    public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "기상 정보")
+    public static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .conditions: "현재 날씨", .temperature: "기온 범위", .apparent: "체감온도",
+        .probability: "강수확률", .humidity: "습도", .wind: "바람",
+        .hourly: "시간별 예보", .daily: "일별 예보"
+    ]
+
+    public var title: String {
+        switch self {
+        case .conditions: String(localized: "현재 날씨")
+        case .temperature: String(localized: "기온 범위")
+        case .apparent: String(localized: "체감온도")
+        case .probability: String(localized: "강수확률")
+        case .humidity: String(localized: "습도")
+        case .wind: String(localized: "바람")
+        case .hourly: String(localized: "시간별 예보")
+        case .daily: String(localized: "일별 예보")
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .conditions: "cloud.sun"
+        case .temperature, .apparent: "thermometer.medium"
+        case .probability: "umbrella"
+        case .humidity: "humidity"
+        case .wind: "wind"
+        case .hourly: "clock"
+        case .daily: "calendar"
+        }
+    }
+}
+
+public struct ConfigureLockScreenWeatherIntent: WidgetConfigurationIntent {
+    public static let title: LocalizedStringResource = "잠금 화면 날씨"
+    public static let description = IntentDescription("위젯마다 지역과 표시할 기상 정보를 선택합니다.")
+
+    @Parameter(title: "위치")
+    public var location: WidgetLocationOptionEntity?
+
+    @Parameter(title: "기상 정보", default: .conditions)
+    public var metric: LockScreenWeatherMetric
+
+    public init() {}
+}

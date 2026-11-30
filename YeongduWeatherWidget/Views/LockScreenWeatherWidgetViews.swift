@@ -147,6 +147,8 @@ struct RectangularAccessoryWeatherView: View {
         switch entry.contentState {
         case .loaded(let weather):
             let symbol = WeatherPresentationFormatter.symbol(for: weather.condition, isDaytime: entry.isDaytimeKST)
+            let high = entry.lockScreenMetric == nil ? weather.highTemperatureCelsius : weather.todayForecast?.maxTemperature?.valueCelsius
+            let low = entry.lockScreenMetric == nil ? weather.lowTemperatureCelsius : weather.todayForecast?.minTemperature?.valueCelsius
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     if entry.isCurrentLocation {
@@ -155,6 +157,7 @@ struct RectangularAccessoryWeatherView: View {
                             .widgetAccentable()
                     }
                     Text(shortLocationTitle)
+                        .privacySensitive()
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
@@ -174,7 +177,7 @@ struct RectangularAccessoryWeatherView: View {
                         .lineLimit(1)
                 }
 
-                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit))  최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
+                Text("최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit))  최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
                     .font(.caption2)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -220,10 +223,262 @@ struct RectangularAccessoryWeatherView: View {
     }
 
     private var shortLocationTitle: String {
-        entry.locationTitle
+        if entry.lockScreenMetric != nil { return entry.locationTitle }
+        return entry.locationTitle
             .replacingOccurrences(of: "특별시", with: "")
             .replacingOccurrences(of: "광역시", with: "")
             .replacingOccurrences(of: "특별자치시", with: "")
             .replacingOccurrences(of: "특별자치도", with: "")
+    }
+}
+
+// MARK: - 구성형 잠금 화면 위젯
+
+struct ConfiguredLockScreenWeatherView: View {
+    let entry: WeatherWidgetEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var metric: LockScreenWeatherMetric { entry.lockScreenMetric ?? .conditions }
+
+    var body: some View {
+        Group {
+            if let weather = entry.projectedWeather {
+                let reading = reading(for: weather)
+                switch family {
+                case .accessoryInline:
+                    Label("\(reading.value) \(metric == .conditions ? WeatherPresentationFormatter.conditionText(for: weather.condition) : metric.title)",
+                          systemImage: reading.symbol)
+                        .accessibilityLabel(summary(for: reading, weather: weather))
+                case .accessoryCircular:
+                    circle(reading)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(summary(for: reading, weather: weather))
+                default:
+                    if metric == .conditions {
+                        RectangularAccessoryWeatherView(entry: entry)
+                    } else {
+                        rectangle(weather, reading: reading)
+                    }
+                }
+            } else {
+                switch family {
+                case .accessoryInline: InlineAccessoryWeatherView(entry: entry)
+                case .accessoryCircular: CircularAccessoryWeatherView(entry: entry)
+                default: RectangularAccessoryWeatherView(entry: entry)
+                }
+            }
+        }
+        .widgetURL(entry.deepLinkURL)
+        .containerBackground(for: .widget) { Color.clear }
+    }
+
+    private struct Reading {
+        var value: String
+        var symbol: String
+        var note: String? = nil
+        var percent: Double? = nil
+        var temperatureRange: ClosedRange<Double>? = nil
+        var temperature: Double? = nil
+        var direction: Double? = nil
+    }
+
+    private func reading(for weather: ProjectedWidgetWeather) -> Reading {
+        let upcoming = weather.hourlySlots.first
+        let current = weather.currentConditions
+        let conditionSymbol = WeatherPresentationFormatter.symbol(for: weather.condition, isDaytime: entry.isDaytimeKST).systemName
+        let day = weather.todayForecast
+        switch metric {
+        case .conditions:
+            return Reading(value: degrees(weather.temperatureCelsius), symbol: conditionSymbol,
+                           note: WeatherPresentationFormatter.conditionText(for: weather.condition))
+        case .temperature:
+            let low = day?.minTemperature?.valueCelsius
+            let high = day?.maxTemperature?.valueCelsius
+            let range = if let low, let high, low < high { low...high } else { nil as ClosedRange<Double>? }
+            return Reading(value: degrees(weather.temperatureCelsius), symbol: conditionSymbol,
+                           note: "최저 \(degrees(low)) · 최고 \(degrees(high))",
+                           temperatureRange: range, temperature: weather.temperatureCelsius)
+        case .apparent:
+            let observed = current?.apparentTemperature.celsiusValue
+            let forecast = upcoming?.apparentTemperature.celsiusValue
+            return Reading(value: degrees(observed ?? forecast), symbol: metric.symbol,
+                           note: observed != nil ? "관측 기반" : (forecast != nil ? "예보 기반" : nil))
+        case .probability:
+            let slot = weather.hourlySlots.first { $0.precipitationProbabilityPercent != nil }
+            let percent = slot?.precipitationProbabilityPercent
+            return Reading(value: percent.map { "\($0)%" } ?? "—", symbol: metric.symbol,
+                           note: slot.map { "\(clock($0.validAt)) 예보" }, percent: percent.map(Double.init))
+        case .humidity:
+            let observed = current?.humidityPercent
+            let percent = observed ?? upcoming?.humidityPercent
+            return Reading(value: percent.map { "\($0)%" } ?? "—", symbol: metric.symbol,
+                           note: observed != nil ? "관측" : (percent != nil ? "예보" : nil), percent: percent.map(Double.init))
+        case .wind:
+            let observed = current?.wind
+            let useObserved = observed.map { $0.speed != .unavailable || $0.directionDegrees != nil } ?? false
+            let wind = useObserved ? observed : upcoming?.wind
+            let speed = wind.flatMap { $0.speed == .unavailable ? nil : $0.speed }
+            let name = wind?.cardinalDirection.map { $0.koreanLabel + "풍" }
+            let note = [name, wind != nil ? (useObserved ? "관측" : "예보") : nil].compactMap { $0 }.joined(separator: " · ")
+            return Reading(value: speed.map { WeatherPresentationFormatter.windSpeedText($0, unit: entry.windSpeedUnit) } ?? "—",
+                           symbol: metric.symbol, note: note, direction: wind?.directionDegrees)
+        case .hourly:
+            return Reading(value: degrees(upcoming?.temperatureCelsius), symbol: metric.symbol,
+                           note: upcoming.map { "\(clock($0.validAt)) 예보" })
+        case .daily:
+            let daily = day ?? weather.dailyForecasts.first
+            return Reading(value: "\(degrees(daily?.minTemperature?.valueCelsius))~\(degrees(daily?.maxTemperature?.valueCelsius))",
+                           symbol: metric.symbol, note: daily.map { weekday($0.startOfDayKST) })
+        }
+    }
+
+    @ViewBuilder
+    private func circle(_ reading: Reading) -> some View {
+        if let percent = reading.percent {
+            Gauge(value: percent, in: 0...100) {
+                Image(systemName: reading.symbol)
+            } currentValueLabel: {
+                Text(reading.value).font(.callout.bold()).monospacedDigit()
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+        } else if let range = reading.temperatureRange, let temperature = reading.temperature {
+            Gauge(value: min(max(temperature, range.lowerBound), range.upperBound), in: range) {
+                Image(systemName: reading.symbol)
+            } currentValueLabel: {
+                Text(reading.value).font(.callout.bold()).monospacedDigit()
+            } minimumValueLabel: {
+                Text(degrees(range.lowerBound)).font(.system(size: 8))
+            } maximumValueLabel: {
+                Text(degrees(range.upperBound)).font(.system(size: 8))
+            }
+            .gaugeStyle(.accessoryCircular)
+        } else {
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 2) {
+                    if let direction = reading.direction {
+                        Image(systemName: "location.north.line")
+                            .rotationEffect(.degrees(direction))
+                            .accessibilityHidden(true)
+                    } else {
+                        Image(systemName: reading.symbol)
+                    }
+                    Text(reading.value)
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.55)
+                }
+                .padding(.horizontal, 7)
+                .widgetAccentable()
+            }
+        }
+    }
+
+    private func rectangle(_ weather: ProjectedWidgetWeather, reading: Reading) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 3) {
+                Image(systemName: metric.symbol).widgetAccentable()
+                Text(metric.title).fontWeight(.semibold)
+                Spacer(minLength: 3)
+                if weather.isStaleOrSavedData {
+                    Text("저장됨").foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption2)
+            .lineLimit(1)
+
+            switch metric {
+            case .hourly where !weather.hourlySlots.isEmpty:
+                HStack(spacing: 3) {
+                    ForEach(weather.hourlySlots.prefix(4)) { slot in
+                        VStack(spacing: 1) {
+                            Text(clock(slot.validAt))
+                            Image(systemName: WeatherPresentationFormatter.symbol(
+                                for: slot.condition, isDaytime: WeatherSceneTheme.isDaytimeKST(at: slot.validAt)
+                            ).systemName)
+                            Text(degrees(slot.temperatureCelsius)).fontWeight(.semibold)
+                        }
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(clock(slot.validAt)), \(WeatherPresentationFormatter.conditionText(for: slot.condition)), \(degrees(slot.temperatureCelsius))")
+                    }
+                }
+            case .daily where weather.todayForecast != nil || !weather.dailyForecasts.isEmpty:
+                let days = (weather.todayForecast.map { [$0] } ?? []) + weather.dailyForecasts
+                ForEach(days.prefix(3)) { day in
+                    let condition = day.allDayCondition ?? day.afternoon?.condition ?? day.morning?.condition
+                    HStack(spacing: 5) {
+                        Text(weekday(day.startOfDayKST)).frame(minWidth: 22, alignment: .leading)
+                        Image(systemName: WeatherPresentationFormatter.symbol(for: condition, isDaytime: true).systemName)
+                        Spacer(minLength: 2)
+                        Text("\(degrees(day.minTemperature?.valueCelsius)) / \(degrees(day.maxTemperature?.valueCelsius))")
+                            .monospacedDigit()
+                    }
+                    .font(.caption2)
+                    .lineLimit(1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(weekday(day.startOfDayKST)), \(WeatherPresentationFormatter.conditionText(for: condition)), 최저 \(degrees(day.minTemperature?.valueCelsius)), 최고 \(degrees(day.maxTemperature?.valueCelsius))")
+                }
+            case .probability where reading.percent != nil:
+                let start = weather.hourlySlots.firstIndex { $0.precipitationProbabilityPercent != nil } ?? 0
+                let offset = min(start, max(0, weather.hourlySlots.count - 4))
+                HStack(alignment: .bottom, spacing: 4) {
+                    ForEach(weather.hourlySlots.dropFirst(offset).prefix(4)) { slot in
+                        VStack(spacing: 1) {
+                            ZStack(alignment: .bottom) {
+                                Capsule().fill(.secondary.opacity(0.30))
+                                if let percent = slot.precipitationProbabilityPercent {
+                                    Capsule().fill(.primary)
+                                        .frame(height: max(2, 18 * CGFloat(percent) / 100))
+                                        .widgetAccentable()
+                                } else {
+                                    Text("–").font(.caption2)
+                                }
+                            }
+                            .frame(width: 6, height: 18)
+                            Text(slot.precipitationProbabilityPercent.map { "\($0)%" } ?? "–")
+                            Text(clock(slot.validAt)).foregroundStyle(.secondary)
+                        }
+                        .font(.system(size: 9))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(clock(slot.validAt)), \(slot.precipitationProbabilityPercent.map { "\($0)퍼센트" } ?? "자료 없음")")
+                    }
+                }
+            default:
+                Text(reading.value).font(.title3.weight(.semibold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.65).widgetAccentable()
+                if let note = reading.note, !note.isEmpty {
+                    Text(note).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                } else if reading.value == "—" {
+                    Text("자료 없음").font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func summary(for reading: Reading, weather: ProjectedWidgetWeather) -> String {
+        [metric.title, reading.value, reading.note, weather.isStaleOrSavedData ? "저장된 자료" : nil]
+            .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    private func degrees(_ value: Double?) -> String {
+        value.map { WeatherPresentationFormatter.degreeText($0, unit: entry.temperatureUnit) } ?? "—"
+    }
+
+    private func clock(_ date: Date) -> String {
+        WeatherPresentationFormatter.clockHMStringKST(for: date)
+    }
+
+    private func weekday(_ date: Date) -> String {
+        WeatherPresentationFormatter.dayRowTitleKST(for: date, now: entry.date)
     }
 }

@@ -3,6 +3,7 @@ import Foundation
 /// 앱과 위젯이 공통 참조하는 위젯 식별자 및 딥 링크 상수
 public enum WeatherWidgetConstants {
     public static let widgetKind = "YeongduWeather"
+    public static let lockScreenWidgetKind = "YeongduWeather.LockScreen"
     public static let urlScheme = "yeongduweather"
     public static let urlHost = "weather"
 }
@@ -40,7 +41,8 @@ public enum WeatherDeepLink: Equatable, Hashable, Sendable {
         }
 
         let items = Dictionary(
-            uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") }
+            (components.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+            uniquingKeysWith: { first, _ in first }
         )
 
         switch items["target"] {

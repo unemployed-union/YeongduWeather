@@ -56,6 +56,8 @@ public final class WeatherAppViewModel {
     public private(set) var currentLocationContext: CurrentLocationWeatherContext?
     public private(set) var permissionState: LocationPermissionState
     public var isLocationsSheetPresented: Bool = false
+    var dashboardDetailRequest: ForecastDetailRequest?
+    private var widgetRouteID: UUID?
 
     public private(set) var pagePhases: [WeatherPageSelection: PageWeatherLoadPhase] = [:]
     private var gridWeatherCache: [GridCoordinate: WeatherLoadResult] = [:]
@@ -96,6 +98,7 @@ public final class WeatherAppViewModel {
         guard preferences.windSpeedUnit != unit else { return }
         preferences.windSpeedUnit = unit
         _ = try? preferencesStore.save(preferences)
+        widgetReloader.notifyWeatherWidgetsNeedsReload()
     }
 
     public func updateCurrentLocationNameStyle(_ style: CurrentLocationNameStyle) {
@@ -122,32 +125,55 @@ public final class WeatherAppViewModel {
         guard let deepLink = WeatherDeepLink(url: url) else {
             return
         }
+        let routeID = UUID()
+        widgetRouteID = routeID
+        dashboardDetailRequest = nil
         isLocationsSheetPresented = false
+        let page: WeatherPageSelection
 
         switch deepLink {
         case .currentLocation:
+            page = .currentLocation
             await activateAndSelectCurrentLocation()
 
         case .location(let id):
-            if favorites.contains(where: { $0.id == id }) {
-                suppressSelectionAutoRefresh = true
-                selectedPage = .saved(id)
-                suppressSelectionAutoRefresh = false
-                await refreshPage(.saved(id), forceRefresh: false)
-                return
+            if !favorites.contains(where: { $0.id == id }) {
+                // 위젯 지역도 기존 국내 카탈로그 검증을 거친다.
+                guard let approvedLocation = DomesticLocationCatalog.location(for: id) else { return }
+                favorites.append(approvedLocation)
+                persistLocationsState()
             }
 
-            // 위젯에서 지정한 지역이 국내 승인 카탈로그에 존재하면 목록에 추가 후 이동한다.
-            guard let approvedLocation = DomesticLocationCatalog.location(for: id) else {
-                return
-            }
-            favorites.append(approvedLocation)
+            page = .saved(id)
             suppressSelectionAutoRefresh = true
-            selectedPage = .saved(approvedLocation.id)
+            selectedPage = page
             suppressSelectionAutoRefresh = false
-            persistLocationsState()
-            await refreshSavedLocation(approvedLocation, forceRefresh: false)
+            await refreshPage(page, forceRefresh: false)
         }
+
+        guard widgetRouteID == routeID, selectedPage == page,
+              let rawMetric = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "metric" })?.value,
+              let metric = LockScreenWeatherMetric(rawValue: rawMetric),
+              let location = location(for: page),
+              let result = phase(for: page).weatherResult else { return }
+
+        let topic: ForecastDetailTopic
+        switch metric {
+        case .conditions: return
+        case .hourly, .daily: topic = .conditions
+        case .temperature: topic = .temperature
+        case .apparent: topic = .apparent
+        case .probability: topic = .probability
+        case .humidity: topic = .humidity
+        case .wind: topic = .wind
+        }
+        let data = ForecastDetailData(result: result)
+        guard data.supports(topic, preferences: preferences) else { return }
+        let title = page == .currentLocation
+            ? currentLocationContext?.displayName(for: preferences.currentLocationNameStyle) ?? location.displayName
+            : location.displayName
+        dashboardDetailRequest = ForecastDetailRequest(locationName: title, initialDay: data.today, data: data, initialTopic: topic)
     }
 
     /// 현재 위치 페이지(활성 시) + 즐겨찾기 순서대로 구성된 전체 페이지 목록

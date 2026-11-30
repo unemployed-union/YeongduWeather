@@ -1,5 +1,23 @@
 # YeongduWeather 인수인계
 
+## 설정형 잠금 화면 날씨 위젯
+
+- `YeongduWeatherWidget.swift`의 기존 확장에 `WidgetBundle`을 두고 갤러리 항목 **잠금 화면 날씨**를 추가했다. 기존 홈 화면과 이전에 배치한 잠금 화면 위젯은 기존 위젯 식별자를 사용한다.
+- `WeatherWidgetConfigurationIntent.swift`에서 각 위젯의 위치와 표시 항목을 독립적으로 선택한다. `LockScreenWeatherWidgetViews.swift`의 인라인은 아이콘과 한 줄 값, 원형은 기온 범위·강수확률·습도 게이지 또는 풍향과 수치, 직사각형은 현재 날씨·시간별·일별 예보와 강수확률 막대 및 단일 지표 요약을 제공한다. 현 데이터 범위는 [WEATHER_METRICS.md](WEATHER_METRICS.md)에 있다. [Apple 위젯 가이드라인](https://developer.apple.com/design/human-interface-guidelines/widgets)
+- `WeatherWidgetTimelineProvider.swift`는 같은 타임라인 조립기와 기존 공유 스냅샷을 사용한다. `WeatherWidgetTimelineAssembler.swift`와 `WeatherWidgetEntry.swift`는 현재 관측과 정확한 KST 당일 예보를 선택형 뷰에 전달한다. 위치명, 온도와 풍속 단위는 기존 App Group 설정을 따른다. 위젯은 등록 상태 플래그와 공유 캐시로 동작하며 인증키는 앱의 Keychain에서 관리한다. 실황 관측을 사용할 수 없는 미래 엔트리는 해당 시각에 제공된 예보를 사용한다.
+- `WeatherAppViewModel.swift`의 위젯 딥 링크가 지역을 먼저 선택한 뒤 기존 상세 시트를 연다. 현재 날씨, 키 설정 안내와 상세 자료가 없는 항목은 지역 메인 화면으로 이어진다. 새 식별자는 앱의 자료·설정 변경 및 백그라운드 갱신 시 기존 위젯 식별자와 함께 리로드 요청을 받는다.
+
+지원 항목은 현재 날씨, 기온 범위, 체감온도, 강수확률, 습도, 바람, 시간별·일별 예보다. 체감온도에는 기존 기상청 산출식 추정값을 사용한다. 일출·일몰, 자외선, 대기질, 특보는 위젯에서 사용할 공유 자료가 필요한 항목이다.
+
+**검증.** iPhone 18 Pro 시뮬레이터에서 앱·위젯 회귀 테스트 43개와 격리된 픽스처 UI 테스트 2건이 통과했다. 키 미등록·공유 캐시·오프라인·지역명·단위와 지역별 지표 URL을 자동 검증했다. 임시 호스트에서 세 accessory 형태를 렌더링하고 기존 상세 화면을 열어 둔 경우와 앱 종료 후의 URL 진입을 확인했다. 서명 없는 기기용 Release 통합 빌드도 성공했다. UI 결과는 `/tmp/yeongdu-lock-widget-final.xcresult`에 있다.
+
+실기기 연결은 사용할 수 없는 상태였다. 실제 잠금 화면 갤러리 등록, 위젯 추가·삭제·복수 배치, 잠금 중 공유 캐시·시스템 마스킹, Always-On, VoiceOver와 실데이터 표시·갱신 시각은 미검증이다. 다음 단계에서 잠금 화면 사용자화의 위젯 추가 메뉴에서 **잠금 화면 날씨**를 선택해 확인한다. [Apple 위젯 추가·편집 안내](https://support.apple.com/en-us/118610)
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 10일 예보 기온 막대 간격
 
 - `DailyForecastCardView.swift`의 일반 예보 행에서 최고기온을 막대 쪽으로 정렬했다. 최저기온의 오른쪽과 최고기온의 왼쪽이 각각 막대에서 9pt 떨어진다. 34pt 최고기온 열과 행별 막대 비교 기준은 기존 배치를 사용한다.

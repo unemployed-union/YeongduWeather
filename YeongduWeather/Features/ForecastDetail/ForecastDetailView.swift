@@ -1,15 +1,6 @@
 import Charts
 import SwiftUI
 
-struct ForecastDetailRequest: Identifiable {
-    let id = UUID()
-    let locationName: String
-    let initialDay: Date
-    let data: ForecastDetailData
-    var initialTopic: ForecastDetailTopic = .conditions
-    var initialTime: Date? = nil
-}
-
 struct ForecastDetailView: View {
     let request: ForecastDetailRequest
     @Environment(\.dismiss) private var dismiss

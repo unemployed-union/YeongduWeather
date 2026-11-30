@@ -18,6 +18,11 @@ public final class SystemWidgetReloadNotifier: WidgetReloadNotifying {
         self.minimumIntervalSeconds = minimumIntervalSeconds
     }
 
+    static func reloadWidgetTimelines() {
+        WidgetCenter.shared.reloadTimelines(ofKind: WeatherWidgetConstants.widgetKind)
+        WidgetCenter.shared.reloadTimelines(ofKind: WeatherWidgetConstants.lockScreenWidgetKind)
+    }
+
     public func notifyWeatherWidgetsNeedsReload() {
         let now = Date()
         if let last = lastReloadRequestedAt, now.timeIntervalSince(last) < minimumIntervalSeconds {
@@ -28,12 +33,12 @@ public final class SystemWidgetReloadNotifier: WidgetReloadNotifying {
                 guard let self, !Task.isCancelled else { return }
                 self.pendingDebounceTask = nil
                 self.lastReloadRequestedAt = Date()
-                WidgetCenter.shared.reloadTimelines(ofKind: WeatherWidgetConstants.widgetKind)
+                Self.reloadWidgetTimelines()
             }
             return
         }
 
         lastReloadRequestedAt = now
-        WidgetCenter.shared.reloadTimelines(ofKind: WeatherWidgetConstants.widgetKind)
+        Self.reloadWidgetTimelines()
     }
 }

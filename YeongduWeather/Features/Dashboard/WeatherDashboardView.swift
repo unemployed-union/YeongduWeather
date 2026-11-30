@@ -60,6 +60,10 @@ public struct WeatherDashboardView: View {
             LocationsManagementView(viewModel: viewModel)
                 .environment(\.weatherPreferences, viewModel.preferences)
         }
+        .sheet(item: $viewModel.dashboardDetailRequest) { request in
+            ForecastDetailView(request: request)
+                .environment(\.weatherPreferences, viewModel.preferences)
+        }
         .environment(\.weatherPreferences, viewModel.preferences)
         .task {
             await viewModel.performInitialLoadIfNeeded()
@@ -191,7 +195,7 @@ public struct LocationWeatherPageView: View {
     }
 
     private func weatherContent(_ result: WeatherLoadResult) -> some View {
-        WeatherWeatherContentStack(
+        var content = WeatherWeatherContentStack(
             locationName: displayName,
             isCurrentLocation: page == .currentLocation,
             isReducedAccuracy: isReducedAccuracy,
@@ -202,6 +206,8 @@ public struct LocationWeatherPageView: View {
                 }
             }
         )
+        content.presentDetail = { viewModel.dashboardDetailRequest = $0 }
+        return content
     }
 
     private var loadingPlaceholderView: some View {
@@ -362,6 +368,7 @@ public struct WeatherWeatherContentStack: View {
     public let isReducedAccuracy: Bool
     public let result: WeatherLoadResult
     public let onHeroScroll: ((Bool) -> Void)?
+    var presentDetail: ((ForecastDetailRequest) -> Void)?
     @State private var detailRequest: ForecastDetailRequest?
     @Environment(\.weatherPreferences) private var preferences
 
@@ -410,13 +417,18 @@ public struct WeatherWeatherContentStack: View {
     }
 
     private func openDetail(_ topic: ForecastDetailTopic, date: Date, time: Date? = nil) {
-        detailRequest = ForecastDetailRequest(
+        let request = ForecastDetailRequest(
             locationName: locationName,
             initialDay: KMACalendar.startOfDayKST(for: date),
             data: ForecastDetailData(result: result),
             initialTopic: topic,
             initialTime: time
         )
+        if let presentDetail {
+            presentDetail(request)
+        } else {
+            detailRequest = request
+        }
     }
 
     private var cardTint: Color {

@@ -201,10 +201,10 @@ struct LocationsAndDashboardViewModelTests {
 
         vm.updateTemperatureUnit(.fahrenheit)
         vm.updateWindSpeedUnit(.kilometersPerHour)
-        #expect(reloadSpy.reloadCount == 1)
+        #expect(reloadSpy.reloadCount == 2)
         let savedNames = vm.favorites.map(\.displayName)
         vm.updateCurrentLocationNameStyle(.full)
-        #expect(reloadSpy.reloadCount == 2)
+        #expect(reloadSpy.reloadCount == 3)
         #expect(vm.preferences.currentLocationNameStyle == .full)
         #expect(vm.favorites.map(\.displayName) == savedNames)
 

@@ -49,7 +49,7 @@ public enum WeatherBackgroundRefreshManager {
         await repository.pruneDiskSnapshots()
         if refreshedAny {
             await MainActor.run {
-                WidgetCenter.shared.reloadTimelines(ofKind: WeatherWidgetConstants.widgetKind)
+                SystemWidgetReloadNotifier.reloadWidgetTimelines()
             }
         }
         return refreshedAny

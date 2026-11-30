@@ -539,7 +539,9 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             dailyForecasts: Array(futureDays.prefix(5)),
             isStaleOrSavedData: isStale,
             isMockData: snapshot.containsMockData,
-            dataTimestamp: isForecastTemp ? matchingHourly?.validAt : freshness.visibleCurrentConditions?.observedAt
+            dataTimestamp: isForecastTemp ? matchingHourly?.validAt : freshness.visibleCurrentConditions?.observedAt,
+            currentConditions: isFutureProjectedSlot ? nil : freshness.visibleCurrentConditions,
+            todayForecast: activeDay?.startOfDayKST == entryDayStart ? activeDay : nil
         )
 
         return WeatherWidgetEntry(

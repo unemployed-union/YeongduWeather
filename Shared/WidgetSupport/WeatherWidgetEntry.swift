@@ -21,6 +21,8 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
     public let isStaleOrSavedData: Bool
     public let isMockData: Bool
     public let dataTimestamp: Date?
+    public let currentConditions: CurrentConditions?
+    public let todayForecast: DailyForecast?
 
     public init(
         temperatureCelsius: Double?,
@@ -33,7 +35,9 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
         dailyForecasts: [DailyForecast],
         isStaleOrSavedData: Bool,
         isMockData: Bool,
-        dataTimestamp: Date?
+        dataTimestamp: Date?,
+        currentConditions: CurrentConditions? = nil,
+        todayForecast: DailyForecast? = nil
     ) {
         self.temperatureCelsius = temperatureCelsius
         self.isForecastDerivedTemperature = isForecastDerivedTemperature
@@ -46,6 +50,8 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
         self.isStaleOrSavedData = isStaleOrSavedData
         self.isMockData = isMockData
         self.dataTimestamp = dataTimestamp
+        self.currentConditions = currentConditions
+        self.todayForecast = todayForecast
     }
 }
 
@@ -65,6 +71,8 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
     public let deepLinkURL: URL
     public let temperatureUnit: TemperatureUnit
     public let contentState: ContentState
+    public let lockScreenMetric: LockScreenWeatherMetric?
+    public let windSpeedUnit: WindSpeedUnit
 
     public init(
         date: Date,
@@ -73,7 +81,9 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         isReducedAccuracy: Bool = false,
         deepLinkURL: URL,
         temperatureUnit: TemperatureUnit = .celsius,
-        contentState: ContentState
+        contentState: ContentState,
+        lockScreenMetric: LockScreenWeatherMetric? = nil,
+        windSpeedUnit: WindSpeedUnit = .metersPerSecond
     ) {
         self.date = date
         self.locationTitle = locationTitle
@@ -82,6 +92,20 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         self.deepLinkURL = deepLinkURL
         self.temperatureUnit = temperatureUnit
         self.contentState = contentState
+        self.lockScreenMetric = lockScreenMetric
+        self.windSpeedUnit = windSpeedUnit
+    }
+
+    public func forLockScreen(_ metric: LockScreenWeatherMetric, windSpeedUnit: WindSpeedUnit) -> Self {
+        var url = deepLinkURL
+        if case .loaded = contentState, metric != .conditions,
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = (components.queryItems ?? []) + [URLQueryItem(name: "metric", value: metric.rawValue)]
+            url = components.url ?? url
+        }
+        return Self(date: date, locationTitle: locationTitle, isCurrentLocation: isCurrentLocation,
+                    isReducedAccuracy: isReducedAccuracy, deepLinkURL: url, temperatureUnit: temperatureUnit,
+                    contentState: contentState, lockScreenMetric: metric, windSpeedUnit: windSpeedUnit)
     }
 
     public var projectedWeather: ProjectedWidgetWeather? {
@@ -133,7 +157,7 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         }
 
         let grid = GridCoordinate(nx: 60, ny: 127)!
-        let daily: [DailyForecast] = (1...5).map { offset in
+        let daily: [DailyForecast] = (0...5).map { offset in
             let dayStart = KMACalendar.addingDaysKST(offset, to: hourBase)
             return DailyForecast(
                 dateKST: KMACalendar.isoDateStringKST(for: dayStart),
@@ -157,10 +181,11 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
             lowTemperatureCelsius: 1.0,
             precipitationHeadline: nil,
             hourlySlots: hourly,
-            dailyForecasts: daily,
+            dailyForecasts: Array(daily.dropFirst()),
             isStaleOrSavedData: false,
             isMockData: true,
-            dataTimestamp: date
+            dataTimestamp: date,
+            todayForecast: daily.first
         )
 
         return WeatherWidgetEntry(
