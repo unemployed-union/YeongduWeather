@@ -120,6 +120,99 @@ private enum WidgetPreviewSamples {
             contentState: .loaded(rainyProjected)
         )
     }
+
+    static var freezingSleetEntry: WeatherWidgetEntry {
+        let base = WeatherWidgetEntry.placeholder(at: dayDate)
+        guard let sample = base.projectedWeather else { return base }
+        let sleetCondition = WeatherCondition(sky: .overcast, precipitation: .rainSnow)
+        let projected = ProjectedWidgetWeather(
+            temperatureCelsius: -12.0,
+            isForecastDerivedTemperature: false,
+            condition: sleetCondition,
+            highTemperatureCelsius: -10.0,
+            lowTemperatureCelsius: -18.0,
+            precipitationHeadline: nil,
+            hourlySlots: sample.hourlySlots,
+            dailyForecasts: sample.dailyForecasts,
+            isStaleOrSavedData: false,
+            isMockData: true,
+            dataTimestamp: dayDate
+        )
+        return WeatherWidgetEntry(
+            date: dayDate,
+            locationTitle: "강원 대관령",
+            isCurrentLocation: false,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.location("kr.gangwon.gangneung").url,
+            contentState: .loaded(projected)
+        )
+    }
+
+    static var longConditionPartialEntry: WeatherWidgetEntry {
+        let base = WeatherWidgetEntry.placeholder(at: dayDate)
+        guard let sample = base.projectedWeather else { return base }
+        let stormCondition = WeatherCondition(
+            sky: .partlyCloudy,
+            precipitation: .rain,
+            lightning: .strikes(kiloamperesPerSquareKm: 1.5)
+        )
+        let projected = ProjectedWidgetWeather(
+            temperatureCelsius: 14.0,
+            isForecastDerivedTemperature: false,
+            condition: stormCondition,
+            highTemperatureCelsius: 17.0,
+            lowTemperatureCelsius: nil,
+            precipitationHeadline: "강수 8.5mm",
+            hourlySlots: sample.hourlySlots,
+            dailyForecasts: sample.dailyForecasts,
+            isStaleOrSavedData: true,
+            isMockData: true,
+            dataTimestamp: dayDate
+        )
+        return WeatherWidgetEntry(
+            date: dayDate,
+            locationTitle: "제주 서귀포시",
+            isCurrentLocation: true,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.currentLocation.url,
+            contentState: .loaded(projected)
+        )
+    }
+
+    static var expiredWeatherEntry: WeatherWidgetEntry {
+        let expiredProjected = ProjectedWidgetWeather(
+            temperatureCelsius: nil,
+            isForecastDerivedTemperature: false,
+            condition: nil,
+            highTemperatureCelsius: 12.0,
+            lowTemperatureCelsius: 4.0,
+            precipitationHeadline: nil,
+            hourlySlots: [],
+            dailyForecasts: [],
+            isStaleOrSavedData: true,
+            isMockData: true,
+            dataTimestamp: nil
+        )
+        return WeatherWidgetEntry(
+            date: dayDate,
+            locationTitle: "서울특별시",
+            isCurrentLocation: false,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.location("kr.seoul").url,
+            contentState: .loaded(expiredProjected)
+        )
+    }
+
+    static var unavailableEntry: WeatherWidgetEntry {
+        WeatherWidgetEntry(
+            date: dayDate,
+            locationTitle: "서울특별시",
+            isCurrentLocation: false,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.location("kr.seoul").url,
+            contentState: .unavailable(message: "탭하여 다시 시도")
+        )
+    }
 }
 
 #Preview("홈 Small", as: .systemSmall) {
@@ -162,6 +255,10 @@ private enum WidgetPreviewSamples {
 } timeline: {
     WidgetPreviewSamples.clearDayEntry
     WidgetPreviewSamples.rainyEntry
+    WidgetPreviewSamples.freezingSleetEntry
+    WidgetPreviewSamples.longConditionPartialEntry
+    WidgetPreviewSamples.expiredWeatherEntry
+    WidgetPreviewSamples.unavailableEntry
 }
 
 #Preview("잠금 화면 선택형 · Inline", as: .accessoryInline) {

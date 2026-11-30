@@ -144,91 +144,231 @@ struct RectangularAccessoryWeatherView: View {
     let entry: WeatherWidgetEntry
 
     var body: some View {
-        switch entry.contentState {
-        case .loaded(let weather):
-            let symbol = WeatherPresentationFormatter.symbol(for: weather.condition, isDaytime: entry.isDaytimeKST)
-            let high = entry.lockScreenMetric == nil ? weather.highTemperatureCelsius : weather.todayForecast?.maxTemperature?.valueCelsius
-            let low = entry.lockScreenMetric == nil ? weather.lowTemperatureCelsius : weather.todayForecast?.minTemperature?.valueCelsius
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    if entry.isCurrentLocation {
-                        Image(systemName: "location.fill")
-                            .font(.system(size: 10, weight: .bold))
-                            .widgetAccentable()
-                    }
-                    Text(shortLocationTitle)
-                        .privacySensitive()
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Spacer(minLength: 4)
-                    Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit))
-                        .font(.title2.weight(.medium))
-                        .monospacedDigit()
-                        .widgetAccentable()
+        Group {
+            switch entry.contentState {
+            case .loaded(let weather):
+                if isExpiredSnapshot(weather) {
+                    statusRows(
+                        symbolName: "exclamationmark.icloud",
+                        headline: "--",
+                        primaryLine: "날씨 정보 만료됨",
+                        secondaryLine: "탭하여 새로고침"
+                    )
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(entry.locationTitle), 날씨 정보 만료됨, 탭하여 새로고침")
+                } else {
+                    loadedWeatherView(weather)
                 }
 
-                HStack(spacing: 4) {
-                    Image(systemName: symbol.systemName)
-                        .font(.caption)
-                        .widgetAccentable()
-                    Text(weather.precipitationHeadline ?? WeatherPresentationFormatter.conditionText(for: weather.condition))
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(1)
-                }
+            case .needsLocationAuthorization:
+                statusRows(
+                    symbolName: "location.slash.fill",
+                    headline: "위치 필요",
+                    primaryLine: "위치 권한 확인 필요",
+                    secondaryLine: "탭하여 설정 또는 지역 선택"
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("현재 위치 권한 확인 필요, 탭하여 앱에서 위치 권한을 허용하거나 위젯 지역을 선택하세요.")
 
-                Text("최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit))  최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))\(weather.isStaleOrSavedData ? " · 저장됨" : "")")
-                    .font(.caption2)
+            case .needsAPIKey:
+                statusRows(
+                    symbolName: "key.fill",
+                    headline: "설정 필요",
+                    primaryLine: "기상청 API 키 미등록",
+                    secondaryLine: "탭하여 앱에서 등록"
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("앱에서 기상청 API 키를 등록해 주세요.")
+
+            case .unavailable(let message):
+                statusRows(
+                    symbolName: "icloud.slash",
+                    headline: "--",
+                    primaryLine: "날씨 정보 없음",
+                    secondaryLine: message
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(entry.locationTitle), 날씨 정보 없음, \(message)")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func loadedWeatherView(_ weather: ProjectedWidgetWeather) -> some View {
+        let symbol = WeatherPresentationFormatter.symbol(for: weather.condition, isDaytime: entry.isDaytimeKST)
+        let currentTemp = WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: entry.temperatureUnit)
+        let conditionText = WeatherPresentationFormatter.conditionText(for: weather.condition)
+        let high = entry.lockScreenMetric == nil
+            ? weather.highTemperatureCelsius
+            : (weather.todayForecast?.maxTemperature?.valueCelsius ?? weather.highTemperatureCelsius)
+        let low = entry.lockScreenMetric == nil
+            ? weather.lowTemperatureCelsius
+            : (weather.todayForecast?.minTemperature?.valueCelsius ?? weather.lowTemperatureCelsius)
+        let highLowText = "최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))"
+
+        ViewThatFits(in: .vertical) {
+            weatherRows(
+                symbolName: symbol.systemName,
+                temperatureText: currentTemp,
+                conditionText: conditionText,
+                highLowText: highLowText,
+                symbolFont: .callout.weight(.semibold),
+                temperatureFont: .title3.weight(.semibold),
+                conditionFont: .subheadline.weight(.medium),
+                highLowFont: .footnote.weight(.medium),
+                rowSpacing: 0,
+                iconSpacing: 5
+            )
+
+            weatherRows(
+                symbolName: symbol.systemName,
+                temperatureText: currentTemp,
+                conditionText: conditionText,
+                highLowText: highLowText,
+                symbolFont: .subheadline.weight(.semibold),
+                temperatureFont: .headline,
+                conditionFont: .footnote.weight(.medium),
+                highLowFont: .footnote.weight(.medium),
+                rowSpacing: 0,
+                iconSpacing: 4
+            )
+
+            weatherRows(
+                symbolName: symbol.systemName,
+                temperatureText: currentTemp,
+                conditionText: conditionText,
+                highLowText: highLowText,
+                symbolFont: .footnote.weight(.semibold),
+                temperatureFont: .subheadline.weight(.semibold),
+                conditionFont: .caption.weight(.medium),
+                highLowFont: .caption.weight(.medium),
+                rowSpacing: 0,
+                iconSpacing: 4
+            )
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(for: weather, high: high, low: low))
+    }
+
+    private func weatherRows(
+        symbolName: String,
+        temperatureText: String,
+        conditionText: String,
+        highLowText: String,
+        symbolFont: Font,
+        temperatureFont: Font,
+        conditionFont: Font,
+        highLowFont: Font,
+        rowSpacing: CGFloat,
+        iconSpacing: CGFloat
+    ) -> some View {
+        VStack(alignment: .leading, spacing: rowSpacing) {
+            HStack(alignment: .firstTextBaseline, spacing: iconSpacing) {
+                Image(systemName: symbolName)
+                    .font(symbolFont)
+                    .symbolRenderingMode(.hierarchical)
+                    .widgetAccentable()
+
+                Text(temperatureText)
+                    .font(temperatureFont)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.85)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint(weather.isMockData ? "예시 데이터" : "")
+            .foregroundStyle(.primary)
 
-        case .needsLocationAuthorization:
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Image(systemName: "location.slash.fill")
+            Text(conditionText)
+                .font(conditionFont)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
+            Text(highLowText)
+                .font(highLowFont)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func statusRows(
+        symbolName: String,
+        headline: String,
+        primaryLine: String,
+        secondaryLine: String
+    ) -> some View {
+        ViewThatFits(in: .vertical) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: symbolName)
+                        .font(.subheadline.weight(.semibold))
+                        .symbolRenderingMode(.hierarchical)
                         .widgetAccentable()
-                    Text("나의 위치")
+                    Text(headline)
                         .font(.headline)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
-                Text("탭하여 앱에서 위치 권한을")
-                    .font(.caption)
-                Text("허용하거나 지역을 선택하세요.")
-                    .font(.caption)
+                .foregroundStyle(.primary)
+
+                Text(primaryLine)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text(secondaryLine)
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-        case .needsAPIKey:
-            Label("앱에서 기상청 API 키를 등록해 주세요.", systemImage: "key")
-                .font(.caption)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: symbolName)
+                        .font(.footnote.weight(.semibold))
+                        .symbolRenderingMode(.hierarchical)
+                        .widgetAccentable()
+                    Text(primaryLine)
+                        .font(.footnote.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+                .foregroundStyle(.primary)
 
-        case .unavailable(let message):
-            VStack(alignment: .leading, spacing: 2) {
-                Text(shortLocationTitle)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(message)
-                    .font(.caption)
+                Text(secondaryLine)
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var shortLocationTitle: String {
-        if entry.lockScreenMetric != nil { return entry.locationTitle }
-        return entry.locationTitle
-            .replacingOccurrences(of: "특별시", with: "")
-            .replacingOccurrences(of: "광역시", with: "")
-            .replacingOccurrences(of: "특별자치시", with: "")
-            .replacingOccurrences(of: "특별자치도", with: "")
+    private func isExpiredSnapshot(_ weather: ProjectedWidgetWeather) -> Bool {
+        weather.temperatureCelsius == nil
+            && weather.condition == nil
+            && weather.currentConditions == nil
+            && weather.hourlySlots.isEmpty
+    }
+
+    private func accessibilitySummary(
+        for weather: ProjectedWidgetWeather,
+        high: Double?,
+        low: Double?
+    ) -> String {
+        let condition = WeatherPresentationFormatter.conditionText(for: weather.condition)
+        let current = WeatherPresentationFormatter.accessibilityDegreeText(weather.temperatureCelsius, unit: entry.temperatureUnit)
+        let highSpoken = WeatherPresentationFormatter.accessibilityDegreeText(high, unit: entry.temperatureUnit)
+        let lowSpoken = WeatherPresentationFormatter.accessibilityDegreeText(low, unit: entry.temperatureUnit)
+        let mockSuffix = weather.isMockData ? ", 예시 데이터" : ""
+        return "\(entry.locationTitle), 현재 \(current), \(condition), 최고 \(highSpoken), 최저 \(lowSpoken)\(mockSuffix)"
     }
 }
 

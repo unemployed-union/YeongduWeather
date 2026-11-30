@@ -289,6 +289,35 @@ struct WeatherWidgetTests {
             midTermRegion: location.midTermRegion
         ).snapshot
     }
+
+    @Test("잠금 화면 현재 날씨 직사각형 위젯용 포맷·음수 두 자릿수·결측·딥 링크 회귀 검증")
+    func rectangularCurrentWeatherFormattingAndDeepLinkRegression() throws {
+        let dayDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 13, minute: 30))
+        let base = WeatherWidgetEntry.placeholder(at: dayDate)
+
+        // 잠금 화면 선택형 위젯에서 현재 날씨(.conditions) 선택 시 기존 지역 딥 링크를 그대로 유지한다.
+        let conditionsEntry = base.forLockScreen(.conditions, windSpeedUnit: .metersPerSecond)
+        #expect(conditionsEntry.lockScreenMetric == .conditions)
+        #expect(conditionsEntry.deepLinkURL == base.deepLinkURL)
+        #expect(WeatherDeepLink(url: conditionsEntry.deepLinkURL) == .location("kr.seoul"))
+
+        // 영하 두 자릿수 기온 및 '비 또는 눈' 상태 문자열 검증
+        let sleetCondition = WeatherCondition(sky: .overcast, precipitation: .rainSnow)
+        #expect(WeatherPresentationFormatter.degreeText(-12.2, unit: .celsius) == "-12°")
+        #expect(WeatherPresentationFormatter.conditionText(for: sleetCondition) == "비 또는 눈")
+        let negativeHighLow = "최고:\(WeatherPresentationFormatter.degreeText(-10.0, unit: .celsius)) 최저:\(WeatherPresentationFormatter.degreeText(-18.0, unit: .celsius))"
+        #expect(negativeHighLow == "최고:-10° 최저:-18°")
+
+        // 긴 한국어 기상 상태 및 일부 기상 데이터(최저기온) 결측 시 임의 값 생성 없이 '--' 표시 검증
+        let stormCondition = WeatherCondition(
+            sky: .partlyCloudy,
+            precipitation: .rain,
+            lightning: .strikes(kiloamperesPerSquareKm: 1.5)
+        )
+        #expect(WeatherPresentationFormatter.conditionText(for: stormCondition) == "구름많고 비 · 낙뢰")
+        let partialHighLow = "최고:\(WeatherPresentationFormatter.degreeText(17.0, unit: .celsius)) 최저:\(WeatherPresentationFormatter.degreeText(nil, unit: .celsius))"
+        #expect(partialHighLow == "최고:17° 최저:--")
+    }
 }
 
 private struct StubWidgetLocationProvider: WidgetLocationSnapshotProviding {

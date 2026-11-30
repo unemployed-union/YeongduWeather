@@ -1,5 +1,29 @@
 # YeongduWeather 인수인계
 
+## 잠금 화면 직사각형 현재 날씨 위젯(`accessoryRectangular`) 디자인 개선
+
+2026-12-01 (KST). Apple 기본 날씨 잠금 화면 직사각형 현재 날씨 위젯을 기준으로 `RectangularAccessoryWeatherView`의 정보 배치, 타이포그래피, 정렬 및 잘림 문제를 수정했다.
+
+- **주요 설계 결정**
+  - 기존 상단 행의 지역명·위치 아이콘·`Spacer`·과도한 `.title2` 기온과 하단 `.caption2` `'· 저장됨'` 표기를 제거하고, 좌측 정렬 3줄 구조(`1줄: SF Symbol + 현재 기온`, `2줄: 기상 상태 문자열`, `3줄: 최고:X° 최저:Y°`)로 변경했다.
+  - WidgetKit 기본 `widgetContentMargins`와 투명 `containerBackground`를 유지하고 중복 내부 `padding`·고정 크기·`clipped()` 없이 `ViewThatFits(in: .vertical)` 3단계 시스템 서체 계층(`.title3`/`.subheadline`/`.footnote` → `.headline`/`.footnote`/`.footnote` → `.subheadline`/`.caption`/`.caption`)으로 화면 크기·Dynamic Type 변화 시 세로 잘림을 방지했다.
+  - 1줄 `HStack(alignment: .firstTextBaseline)`과 `.symbolRenderingMode(.hierarchical)`·`.widgetAccentable()`로 아이콘·기온 수직 정렬과 잠금 화면 단색·vibrant·사용자 색상·Always-On 렌더링 호환성을 맞췄다.
+  - 정상 캐시 조회 시 `'저장됨'` 문구는 표시하지 않되, 실황과 시간별 예보가 모두 만료된 빈 스냅샷(`isExpiredSnapshot`) 및 권한·API 키·오류 상태는 간결한 좌측 정렬 대체 상태로 분리해 만료 데이터가 현재 날씨로 오인되지 않도록 했다.
+  - 기상청 API 클라이언트, 예보 병합·캐시·타임라인 정책, App Intents 지역 선택(`SelectWeatherLocationIntent`·`ConfigureLockScreenWeatherIntent`), 딥 링크, 위젯 `kind`, 홈 화면 위젯 및 다른 잠금 화면 지표 위젯은 변경하지 않았다.
+- **변경 파일 및 핵심 위치**
+  - `YeongduWeatherWidget/Views/LockScreenWeatherWidgetViews.swift` (`RectangularAccessoryWeatherView`: 현재 날씨 3줄 레이아웃·만료/오류 대체 상태·접근성 요약)
+  - `YeongduWeatherWidget/YeongduWeatherWidget.swift` (`WidgetPreviewSamples` 및 `#Preview("잠금 화면 Rectangular")`: 영하 두 자릿수, 긴 한국어 상태·부분 결측, 만료·오류 프리뷰 추가)
+  - `YeongduWeatherTests/WeatherWidgetTests.swift` (`rectangularCurrentWeatherFormattingAndDeepLinkRegression`: 현재 날씨 잠금 화면 딥 링크 보존, 영하 두 자릿수·긴 상태·부분 결측 포맷 검증)
+- **빌드 및 검증 결과**
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO -only-testing:YeongduWeatherTests/WeatherWidgetTests CODE_SIGN_IDENTITY=- test` (8개 테스트 전체 통과)
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+  - 동일 픽스처 데이터로 표준(`157×58`)·소형(`146×54`) 영역의 수정 전후 시뮬레이터 렌더링 스냅샷을 비교해 좌측 정렬, 아이콘-기온 기준선 정렬, 영하 두 자릿수(`-12°`, `최고:-10° 최저:-18°`), 긴 상태(`구름많고 비 · 낙뢰`), 부분 결측(`최고:17° 최저:--`), 만료 캐시 상태에서 잘림 없음을 확인했다.
+- **미해결 문제 및 실기기 미검증 항목**
+  - 코드상 미해결 기능 문제는 없다.
+  - 실기기 잠금 화면에서의 vibrant/사용자 지정 색상 틴트, Always-On Display 밝기 전환, 잠금 상태 개인정보 마스킹 및 실제 기상청 실시간 응답 표시는 실기기 미검증 상태다.
+- **다음 단계 작업 범위**
+  - 실기기 잠금 화면에서 기본 날씨 위젯(`날씨`) 및 선택형 위젯(`잠금 화면 날씨` → 현재 날씨) 배치·색상 테마·Always-On·탭 딥 링크 동작 확인, 필요 시 사용자 승인 후 TestFlight 배포 검증 진행.
+
 ## 메인 앱 홈 화면 표시 이름
 
 2026-12-01 (KST). `YeongduWeather/Info.plist`에 `CFBundleDisplayName = 영두날씨`를 추가했다. Debug·Release에서 같은 파일을 사용하며 위젯 표시 이름도 영두날씨다.
