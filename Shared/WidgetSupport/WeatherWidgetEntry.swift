@@ -15,6 +15,7 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
     /// 홈 Medium/Large 위젯용 향후 시간별 슬롯(최대 6개)
     public let hourlySlots: [HourlyForecast]
     /// 홈 Large 위젯용 향후 일별 슬롯(최대 5일)
+    /// 타임라인 엔트리의 KST 날짜 이후 최대 5일의 예보.
     public let dailyForecasts: [DailyForecast]
     /// 오프라인 폴백이거나 실황 관측 후 90분이 지난 오래된 자료 여부
     public let isStaleOrSavedData: Bool
@@ -131,7 +132,7 @@ public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
         }
 
         let grid = GridCoordinate(nx: 60, ny: 127)!
-        let daily: [DailyForecast] = (0..<5).map { offset in
+        let daily: [DailyForecast] = (1...5).map { offset in
             let dayStart = KMACalendar.addingDaysKST(offset, to: hourBase)
             return DailyForecast(
                 dateKST: KMACalendar.isoDateStringKST(for: dayStart),

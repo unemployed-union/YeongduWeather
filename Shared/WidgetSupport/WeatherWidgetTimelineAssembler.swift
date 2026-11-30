@@ -518,6 +518,10 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             }
         }()
 
+        let futureDays = freshness.upcomingDailyForecasts.lazy.filter {
+            $0.startOfDayKST > entryDayStart
+        }
+
         let projected = ProjectedWidgetWeather(
             temperatureCelsius: resolvedTemperature,
             isForecastDerivedTemperature: isForecastTemp,
@@ -526,7 +530,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             lowTemperatureCelsius: activeDay?.minTemperature?.valueCelsius,
             precipitationHeadline: precipHeadline,
             hourlySlots: Array(freshness.upcomingHourlyForecasts.prefix(6)),
-            dailyForecasts: Array(freshness.upcomingDailyForecasts.prefix(5)),
+            dailyForecasts: Array(futureDays.prefix(5)),
             isStaleOrSavedData: isStale,
             isMockData: snapshot.containsMockData,
             dataTimestamp: isForecastTemp ? matchingHourly?.validAt : freshness.visibleCurrentConditions?.observedAt

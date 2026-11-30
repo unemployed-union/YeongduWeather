@@ -83,6 +83,9 @@ struct WeatherWidgetTests {
         #expect(plan.entries.first?.locationTitle == busan.displayName)
         #expect(plan.entries.first?.deepLinkURL == WeatherDeepLink.location(busan.id).url)
         #expect(plan.entries.first?.projectedWeather?.isForecastDerivedTemperature == false)
+        let today = KMACalendar.startOfDayKST(for: now)
+        let expectedDays = (1...5).map { KMACalendar.addingDaysKST($0, to: today) }
+        #expect(plan.entries.first?.projectedWeather?.dailyForecasts.map(\.startOfDayKST) == expectedDays)
         // 미래 정시 슬롯 엔트리는 해당 정시의 예보 기온으로 전환된다
         #expect(plan.entries.last?.projectedWeather?.isForecastDerivedTemperature == true)
 

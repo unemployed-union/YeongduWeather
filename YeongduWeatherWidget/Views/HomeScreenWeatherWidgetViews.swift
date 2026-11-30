@@ -167,14 +167,15 @@ struct LargeWeatherWidgetView: View {
                     temperatureUnit: entry.temperatureUnit
                 )
 
-                WidgetForecastDivider()
+                if !weather.dailyForecasts.isEmpty {
+                    WidgetForecastDivider()
 
-                WidgetDailyForecastRows(
-                    days: Array(weather.dailyForecasts.prefix(5)),
-                    currentTemperature: weather.temperatureCelsius,
-                    referenceDate: entry.date,
-                    temperatureUnit: entry.temperatureUnit
-                )
+                    WidgetDailyForecastRows(
+                        days: weather.dailyForecasts,
+                        referenceDate: entry.date,
+                        temperatureUnit: entry.temperatureUnit
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 
@@ -388,17 +389,12 @@ private struct WidgetHourlyStripRow: View {
 
 private struct WidgetDailyForecastRows: View {
     let days: [DailyForecast]
-    let currentTemperature: Double?
     let referenceDate: Date
     let temperatureUnit: TemperatureUnit
 
     private var overallSpan: (min: Double, max: Double)? {
-        var lows = days.compactMap { $0.minTemperature?.valueCelsius }
-        var highs = days.compactMap { $0.maxTemperature?.valueCelsius }
-        if let currentTemperature {
-            lows.append(currentTemperature)
-            highs.append(currentTemperature)
-        }
+        let lows = days.compactMap { $0.minTemperature?.valueCelsius }
+        let highs = days.compactMap { $0.maxTemperature?.valueCelsius }
         guard let minVal = lows.min(), let maxVal = highs.max() else { return nil }
         return (minVal, max(maxVal, minVal + 1.0))
     }
@@ -406,12 +402,11 @@ private struct WidgetDailyForecastRows: View {
     var body: some View {
         VStack(spacing: 4) {
             ForEach(days) { day in
-                let isToday = day.startOfDayKST == KMACalendar.startOfDayKST(for: referenceDate)
                 let primaryCond = day.afternoon?.condition ?? day.allDayCondition ?? day.morning?.condition
 
                 HStack(spacing: 8) {
                     Text(WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate))
-                        .font(.caption.weight(isToday ? .bold : .semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .frame(width: 28, alignment: .leading)
 
@@ -439,8 +434,7 @@ private struct WidgetDailyForecastRows: View {
                     WidgetCompactTemperatureBar(
                         dayMin: day.minTemperature?.valueCelsius,
                         dayMax: day.maxTemperature?.valueCelsius,
-                        overallSpan: overallSpan,
-                        currentTemperature: isToday ? currentTemperature : nil
+                        overallSpan: overallSpan
                     )
                     .frame(height: 4)
 
@@ -461,7 +455,6 @@ private struct WidgetCompactTemperatureBar: View {
     let dayMin: Double?
     let dayMax: Double?
     let overallSpan: (min: Double, max: Double)?
-    let currentTemperature: Double?
 
     @Environment(\.widgetRenderingMode) private var renderingMode
 
@@ -501,17 +494,6 @@ private struct WidgetCompactTemperatureBar: View {
                         .frame(width: width, height: barHeight)
                         .offset(x: startX)
 
-                    if let currentTemperature {
-                        let ratio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                        let dotSize = min(barHeight + 3, totalWidth)
-                        let centerX = min(max(dotSize * 0.5, totalWidth * ratio), totalWidth - dotSize * 0.5)
-
-                        Circle()
-                            .fill(Color.white)
-                            .overlay(Circle().stroke(Color.black.opacity(0.45), lineWidth: 1))
-                            .frame(width: dotSize, height: dotSize)
-                            .offset(x: centerX - dotSize * 0.5)
-                    }
                 }
             }
         }

@@ -83,3 +83,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherDashboardView.swift`에서 화면 전체에 날씨 배경을 깔고 스크롤 하단 24pt에 페이드를 적용했다. 뒤쪽 배경이 하단까지 이어지며 마지막 카드용 여백에 기기 하단 안전 영역을 반영한다.
 - iPhone 18 Pro Debug 통합 빌드 및 Mock 초기 화면 캡처 확인. 실기기와 목록 끝까지의 스크롤은 미확인이다.
+
+### 6.12 대형 위젯 일별 예보
+
+- `WeatherWidgetTimelineAssembler`는 각 엔트리의 KST 날짜 이후 예보에서 최대 5일을 전달한다. `WeatherWidgetEntry`의 미리보기도 내일부터 시작한다. `LargeWeatherWidgetView`는 오늘 행과 현재 기온 점이 빠진 일별 목록을 표시한다.
+- iPhone 18 Pro 통합 빌드 및 `xcodebuild test -only-testing:YeongduWeatherTests/WeatherWidgetTests` 통과. 위젯 관련 6건을 실행했고, 날짜 5개의 순서를 검증했다. 홈 화면 실표출은 미확인이다.
