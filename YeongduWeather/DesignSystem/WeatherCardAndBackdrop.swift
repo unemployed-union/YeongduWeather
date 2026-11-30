@@ -5,6 +5,8 @@ private struct WeatherCardTintKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var usesTranslucentWeatherCards = false
+
     var weatherCardTint: Color? {
         get { self[WeatherCardTintKey.self] }
         set { self[WeatherCardTintKey.self] = newValue }
@@ -22,6 +24,7 @@ public struct WeatherCardContainer<Content: View>: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.weatherCardTint) private var tint
+    @Environment(\.usesTranslucentWeatherCards) private var usesTranslucentWeatherCards
 
     public init(
         systemImage: String,
@@ -72,6 +75,13 @@ public struct WeatherCardContainer<Content: View>: View {
         .background {
             if reduceTransparency {
                 shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
+            } else if usesTranslucentWeatherCards {
+                shape.fill(.thinMaterial)
+                    .environment(\.colorScheme, .dark)
+                    .overlay {
+                        shape.fill((tint ?? Color(red: 0.09, green: 0.17, blue: 0.30))
+                            .opacity(contrast == .increased ? 0.50 : 0.23))
+                    }
             } else {
                 shape.fill(.ultraThinMaterial)
                     .environment(\.colorScheme, .dark)

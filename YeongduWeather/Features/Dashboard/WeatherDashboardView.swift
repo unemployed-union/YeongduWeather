@@ -128,6 +128,7 @@ public struct LocationWeatherPageView: View {
             .frame(maxWidth: .infinity)
         }
         .coordinateSpace(name: WeatherPageScrollSpace.viewport)
+        .environment(\.usesTranslucentWeatherCards, true)
         .mask {
             if showsCompactHeader, phase.weatherResult != nil {
                 VStack(spacing: 0) {
