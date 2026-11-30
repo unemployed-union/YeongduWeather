@@ -238,6 +238,7 @@ struct KMASetupView: View {
     @State private var errorMessage: String?
     @State private var isChecking = false
     @State private var confirmsDelete = false
+    @State private var showsKeyHelp = false
 
     private var canSave: Bool {
         !settings.keychainUnavailable && !isChecking && checkedCandidate != nil
@@ -246,12 +247,6 @@ struct KMASetupView: View {
 
     var body: some View {
         Form {
-            Section {
-                Label("대한민국 기상청 날씨 데이터", systemImage: "cloud.sun")
-                Text("공공데이터포털 일반 인증키로 기상청에 직접 연결합니다. 단기예보 활용신청이 필요하며 중기예보와 기상특보는 선택 사항입니다.")
-                    .foregroundStyle(.secondary)
-            }
-
             if settings.hasKey {
                 Section("등록된 인증키") {
                     Text(showsRegisteredKey ? registeredKey ?? "" : "••••••••••••")
@@ -278,28 +273,62 @@ struct KMASetupView: View {
                 }
             }
 
-            Section(settings.hasKey ? "새 인증키" : "일반 인증키") {
-                Group {
-                    if isVisible {
-                        TextField("공공데이터포털 일반 인증키", text: $input)
-                    } else {
-                        SecureField("공공데이터포털 일반 인증키", text: $input)
+            Section {
+                HStack(spacing: 6) {
+                    Group {
+                        if isVisible {
+                            TextField("일반 인증키 입력", text: $input)
+                        } else {
+                            SecureField("일반 인증키 입력", text: $input)
+                        }
                     }
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .privacySensitive()
+
+                    Button {
+                        isVisible.toggle()
+                    } label: {
+                        Image(systemName: isVisible ? "eye.slash" : "eye")
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(isVisible ? "입력된 키 숨기기" : "입력된 키 표시")
                 }
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .privacySensitive()
+
                 PasteButton(payloadType: String.self) { values in
                     if let first = values.first { input = first }
                 }
-                Button(isVisible ? "입력된 키 숨기기" : "입력된 키 표시",
-                       systemImage: isVisible ? "eye.slash" : "eye") { isVisible.toggle() }
-                Button("연결 테스트") { startCheck(useSavedKey: false) }
-                    .disabled(isChecking || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button(isOnboarding ? "저장 및 시작하기" : "검증된 키로 변경") { save() }
-                    .disabled(!canSave)
+            } header: {
+                Text(settings.hasKey ? "새 인증키" : "공공데이터포털 인증키")
+            } footer: {
+                Text("일반 인증키로 대한민국 기상청 날씨를 가져옵니다.")
             }
             .disabled(isChecking || settings.keychainUnavailable)
+
+            Section {
+                Button {
+                    if canSave {
+                        save()
+                    } else {
+                        startCheck(useSavedKey: false)
+                    }
+                } label: {
+                    HStack {
+                        if isChecking {
+                            ProgressView()
+                        }
+                        Text(primaryActionTitle)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isChecking || settings.keychainUnavailable
+                    || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            }
 
             if settings.keychainUnavailable {
                 Section {
@@ -314,31 +343,36 @@ struct KMASetupView: View {
                 }
             }
 
-            Section(candidateReport != nil ? "입력한 키의 연결 상태" : "API 연결 상태") {
-                if isChecking { ProgressView("기상청에 연결 확인 중") }
-                ForEach(KMAPortalAPI.allCases) { api in
-                    let status: KMAConnectionStatus = isChecking ? .checking
-                        : (candidateReport ?? settings.report)?.statuses[api] ?? .unset
-                    LabeledContent(api.title, value: status.title)
-                }
-                if let report = candidateReport ?? settings.report {
-                    LabeledContent(
-                        "마지막 연결 테스트",
-                        value: "\(KMACalendar.baseDateString(for: report.checkedAt)) \(WeatherPresentationFormatter.clockHMStringKST(for: report.checkedAt)) KST"
-                    )
+            if !isOnboarding || candidateReport != nil {
+                Section(candidateReport != nil ? "입력한 키의 연결 상태" : "API 연결 상태") {
+                    ForEach(KMAPortalAPI.allCases) { api in
+                        let status: KMAConnectionStatus = isChecking ? .checking
+                            : (candidateReport ?? settings.report)?.statuses[api] ?? .unset
+                        LabeledContent(api.title, value: status.title)
+                    }
+                    if let report = candidateReport ?? settings.report {
+                        LabeledContent(
+                            "마지막 연결 테스트",
+                            value: "\(KMACalendar.baseDateString(for: report.checkedAt)) \(WeatherPresentationFormatter.clockHMStringKST(for: report.checkedAt)) KST"
+                        )
+                    }
                 }
             }
 
-            Section("발급 및 활용신청") {
-                Text("공공데이터포털에 로그인한 뒤 아래 서비스의 활용을 신청하세요. 마이페이지의 오픈API 활용신청 현황에서 일반 인증키를 복사해 입력하세요.")
-                ForEach(KMAPortalAPI.allCases) { api in
-                    Link(api.title + (api == .short ? " 활용신청 (필수)" : " 활용신청 (선택)"),
-                         destination: api.portalURL)
+            Section {
+                DisclosureGroup("인증키 발급 방법", isExpanded: $showsKeyHelp) {
+                    Text("공공데이터포털에 로그인해 단기예보 활용을 신청한 뒤, 마이페이지의 오픈API 활용신청 현황에서 일반 인증키를 복사하세요.")
+                        .foregroundStyle(.secondary)
+                    ForEach(KMAPortalAPI.allCases) { api in
+                        Link(api.title + (api == .short ? " 활용신청 (필수)" : " 활용신청 (선택)"),
+                             destination: api.portalURL)
+                    }
                 }
             }
         }
         .navigationTitle(isOnboarding ? "날씨 데이터 설정" : "기상청 API")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(isOnboarding ? .large : .inline)
+        .scrollDismissesKeyboard(.interactively)
         .onChange(of: input) { _, _ in
             checkedCandidate = nil
             candidateReport = nil
@@ -356,6 +390,12 @@ struct KMASetupView: View {
                 catch { errorMessage = "키체인에서 인증키를 삭제할 수 없습니다." }
             }
         }
+    }
+
+    private var primaryActionTitle: String {
+        if isChecking { return "연결 확인 중" }
+        if canSave { return isOnboarding ? "저장 및 시작하기" : "검증된 키로 변경" }
+        return "연결 테스트"
     }
 
     private func hideRegisteredKey() {
