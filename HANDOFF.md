@@ -78,3 +78,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherHeroHeaderView`와 홈 위젯의 `WidgetCurrentTemperature`에서 현재 기온 굵기를 Medium에서 Regular로 낮췄다.
 - 시뮬레이터 Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
+
+### 6.11 메인 화면 하단
+
+- `WeatherDashboardView.swift`에서 화면 전체에 날씨 배경을 깔고 스크롤 하단 24pt에 페이드를 적용했다. 뒤쪽 배경이 하단까지 이어지며 마지막 카드용 여백에 기기 하단 안전 영역을 반영한다.
+- iPhone 18 Pro Debug 통합 빌드 및 Mock 초기 화면 캡처 확인. 실기기와 목록 끝까지의 스크롤은 미확인이다.

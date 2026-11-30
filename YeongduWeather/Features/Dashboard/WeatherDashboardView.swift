@@ -18,23 +18,26 @@ public struct WeatherDashboardView: View {
     }
 
     public var body: some View {
-        ZStack {
-            WeatherBackdrop(
-                condition: activeCondition,
-                clock: viewModel.clock,
-                isVisible: !viewModel.isLocationsSheetPresented
-            )
-
+        GeometryReader { geometry in
             TabView(selection: $viewModel.selectedPage) {
                 ForEach(viewModel.orderedPages, id: \.self) { page in
                     LocationWeatherPageView(
                         page: page,
-                        viewModel: viewModel
+                        viewModel: viewModel,
+                        bottomSafeAreaInset: geometry.safeAreaInsets.bottom
                     )
                     .tag(page)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea(.container, edges: .bottom)
+        }
+        .background {
+            WeatherBackdrop(
+                condition: activeCondition,
+                clock: viewModel.clock,
+                isVisible: !viewModel.isLocationsSheetPresented
+            )
         }
         .overlay(alignment: .bottom) {
             DashboardBottomNavigationBar(
@@ -64,15 +67,17 @@ public struct WeatherDashboardView: View {
 public struct LocationWeatherPageView: View {
     public let page: WeatherPageSelection
     @Bindable public var viewModel: WeatherAppViewModel
+    private let bottomSafeAreaInset: CGFloat
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCompactHeader = false
     @State private var compactHeaderHeight: CGFloat = 100
 
-    public init(page: WeatherPageSelection, viewModel: WeatherAppViewModel) {
+    public init(page: WeatherPageSelection, viewModel: WeatherAppViewModel, bottomSafeAreaInset: CGFloat = 0) {
         self.page = page
         self.viewModel = viewModel
+        self.bottomSafeAreaInset = bottomSafeAreaInset
     }
 
     private var phase: PageWeatherLoadPhase {
@@ -124,25 +129,21 @@ public struct LocationWeatherPageView: View {
             .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
             .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
             .padding(.top, 12)
-            .padding(.bottom, 80)
+            .padding(.bottom, 80 + bottomSafeAreaInset)
             .frame(maxWidth: .infinity)
         }
         .coordinateSpace(name: WeatherPageScrollSpace.viewport)
         .environment(\.usesTranslucentWeatherCards, true)
         .mask {
-            if showsCompactHeader, phase.weatherResult != nil {
-                VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                if showsCompactHeader, phase.weatherResult != nil {
                     Color.clear.frame(height: compactHeaderHeight)
-                    LinearGradient(
-                        colors: [.clear, .black],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 18)
-                    Rectangle()
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 18)
                 }
-            } else {
                 Rectangle()
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
             }
         }
         .overlay(alignment: .top) {
