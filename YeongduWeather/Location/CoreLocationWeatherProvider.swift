@@ -121,8 +121,8 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
         self.isReducedAccuracy = reduced
 
         let matchedCatalog = DomesticLocationCatalog.nearestCatalogMatch(for: grid)
-        let geocodedName = await reverseGeocodeName(for: fix)
-        let displayName = geocodedName ?? matchedCatalog?.displayName ?? "현재 위치"
+        let administrativeName = await reverseGeocodeName(for: fix)
+        let displayName = administrativeName?.legacy ?? matchedCatalog?.displayName ?? "현재 위치"
         let midTerm = MidTermRegionCatalog.regionCode(forExactGrid: grid) ?? matchedCatalog?.midTermRegion
 
         let weatherLocation = WeatherLocation(
@@ -136,7 +136,8 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
         return CurrentLocationWeatherContext(
             location: weatherLocation,
             isReducedAccuracy: reduced,
-            resolvedAt: now
+            resolvedAt: now,
+            administrativeName: administrativeName
         )
     }
 
@@ -174,8 +175,8 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
         }
     }
 
-    private func reverseGeocodeName(for location: CLLocation) async -> String? {
-        await withTaskGroup(of: String?.self) { group in
+    private func reverseGeocodeName(for location: CLLocation) async -> CurrentLocationAdministrativeName? {
+        await withTaskGroup(of: CurrentLocationAdministrativeName?.self) { group in
             group.addTask {
                 let geocoder = CLGeocoder()
                 let koreanLocale = Locale(identifier: "ko_KR")
@@ -188,20 +189,8 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
                     return nil
                 }
 
-                let parts = [first.administrativeArea, first.locality, first.subLocality]
-                    .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-
-                // 중복 토큰 제거 (예: "서울특별시 서울특별시 종로구" -> "서울특별시 종로구")
-                var deduplicated: [String] = []
-                for part in parts where !deduplicated.contains(part) {
-                    deduplicated.append(part)
-                }
-
-                if deduplicated.count >= 2 {
-                    return deduplicated.suffix(2).joined(separator: " ")
-                }
-                return deduplicated.first
+                return CurrentLocationAdministrativeName(administrativeArea: first.administrativeArea,
+                                                         locality: first.locality, subLocality: first.subLocality)
             }
             group.addTask {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)

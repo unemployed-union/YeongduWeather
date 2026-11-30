@@ -98,6 +98,13 @@ public final class WeatherAppViewModel {
         _ = try? preferencesStore.save(preferences)
     }
 
+    public func updateCurrentLocationNameStyle(_ style: CurrentLocationNameStyle) {
+        guard preferences.currentLocationNameStyle != style else { return }
+        preferences.currentLocationNameStyle = style
+        _ = try? preferencesStore.save(preferences)
+        widgetReloader.notifyWeatherWidgetsNeedsReload()
+    }
+
     public func clearCachedSnapshotsAndReload() async {
         gridWeatherCache.removeAll()
         for fav in favorites {
@@ -401,7 +408,20 @@ public final class WeatherAppViewModel {
         do {
             let resolved = try await locationProvider.requestCurrentLocation()
             syncPermissionState()
-            currentLocationContext = resolved
+            if let previous = currentLocationContext, resolved.administrativeName == nil,
+               previous.location.grid == resolved.location.grid {
+                currentLocationContext = CurrentLocationWeatherContext(
+                    location: WeatherLocation(
+                        id: resolved.location.id, displayName: previous.location.displayName,
+                        administrativeCode: resolved.location.administrativeCode, grid: resolved.location.grid,
+                        midTermRegion: resolved.location.midTermRegion
+                    ),
+                    isReducedAccuracy: resolved.isReducedAccuracy,
+                    resolvedAt: resolved.resolvedAt, administrativeName: previous.administrativeName
+                )
+            } else {
+                currentLocationContext = resolved
+            }
             persistLocationsState()
 
             let weather = try await repository.weather(

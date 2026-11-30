@@ -40,7 +40,8 @@ struct ForecastDetailData {
 
     func day(at start: Date) -> ForecastDetailDay {
         let current = observation.flatMap { KMACalendar.startOfDayKST(for: $0.observedAt) == start ? $0 : nil }
-        return ForecastDetailDay(start: start, daily: daily[start], hourly: forecasts[start] ?? [], observation: current)
+        return ForecastDetailDay(start: start, daily: daily[start], hourly: forecasts[start] ?? [],
+                                 observation: current, today: today)
     }
 
     var temperatureSpan: (min: Double, max: Double)? {
@@ -70,6 +71,16 @@ struct ForecastDetailDay {
 
     var end: Date { KMACalendar.addingDaysKST(1, to: start) }
     var hasData: Bool { daily != nil || !hourly.isEmpty || observation != nil }
+
+    init(start: Date, daily: DailyForecast?, hourly: [HourlyForecast], observation: CurrentConditions?, today: Date? = nil) {
+        let bounds = start..<KMACalendar.addingDaysKST(1, to: start)
+        let inDay = hourly.filter { bounds.contains($0.validAt) }
+        self.start = start
+        self.daily = daily
+        let isFuture = today.map { start > $0 } ?? false
+        self.hourly = isFuture && !inDay.isEmpty && inDay.allSatisfy { $0.validAt == start } ? [] : inDay
+        self.observation = observation.flatMap { bounds.contains($0.observedAt) ? $0 : nil }
+    }
 
     func availability(for metric: ForecastDetailMetric, preferences: WeatherPreferences) -> WeatherMetricAvailability {
         if hourly.contains(where: { metric.numericValue(in: .forecast($0), preferences: preferences) != nil }) {

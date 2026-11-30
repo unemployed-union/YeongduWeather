@@ -361,13 +361,15 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             }
 
             // 앱이 저장해 둔 더 구체적인 역지오코딩 지명이 있고 같은 격자이면 그 지명을 보존한다.
+            let nameStyle = preferencesStore.load().currentLocationNameStyle
             let displayTitle: String = {
                 if let appLastKnown,
                    appLastKnown.location.grid == chosen.location.grid,
-                   chosen.location.displayName == "나의 위치" {
-                    return appLastKnown.location.displayName
+                   (chosen.location.displayName == "나의 위치"
+                    || (nameStyle != nil && appLastKnown.administrativeName != nil && chosen.administrativeName == nil)) {
+                    return appLastKnown.displayName(for: nameStyle)
                 }
-                return chosen.location.displayName
+                return chosen.displayName(for: nameStyle)
             }()
 
             return .resolved(ResolvedWidgetTarget(

@@ -97,10 +97,14 @@ public struct LocationWeatherPageView: View {
     }
 
     private var displayName: String {
+        if page == .currentLocation {
+            return viewModel.currentLocationContext?.displayName(for: viewModel.preferences.currentLocationNameStyle)
+                ?? "나의 위치"
+        }
         if let loc = viewModel.location(for: page) {
             return loc.displayName
         }
-        return page == .currentLocation ? "나의 위치" : "선택한 지역"
+        return "선택한 지역"
     }
 
     private var isReducedAccuracy: Bool {

@@ -61,14 +61,16 @@ struct ForecastDetailChart: View {
                 }
             }
             .chartXScale(domain: day.start...day.end)
+            .chartPlotStyle { $0.clipped() }
             .chartYScale(domain: domain)
             .chartXAxis {
-                AxisMarks(values: [0, 6, 12, 18].map { day.start.addingTimeInterval(Double($0) * 3600) }) { tick in
+                AxisMarks(values: [0, 6, 12, 18, 24].map { KMACalendar.addingHoursKST($0, to: day.start) }) { tick in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
                     AxisTick()
                     AxisValueLabel {
                         if let date = tick.as(Date.self) {
-                            Text(WeatherPresentationFormatter.hourSlotLabelKST(for: date, now: day.end))
+                            Text(date == day.end ? "24:00"
+                                 : WeatherPresentationFormatter.hourSlotLabelKST(for: date, now: day.end))
                                 .font(.caption2.monospacedDigit())
                         }
                     }
@@ -92,13 +94,13 @@ struct ForecastDetailChart: View {
                             .fill(.clear)
                             .contentShape(Rectangle())
                             .gesture(SpatialTapGesture().onEnded { event in
-                                select(at: event.location.x, proxy: proxy)
+                                select(at: event.location.x, width: frame.width, proxy: proxy)
                             })
                             .simultaneousGesture(
                                 DragGesture(minimumDistance: 8)
                                     .onChanged { event in
                                         guard abs(event.translation.width) > abs(event.translation.height) else { return }
-                                        select(at: event.location.x, proxy: proxy)
+                                        select(at: event.location.x, width: frame.width, proxy: proxy)
                                     }
                             )
                             .frame(width: frame.width, height: frame.height)
@@ -254,8 +256,9 @@ struct ForecastDetailChart: View {
         return WeatherSceneTheme.color(forTemperatureCelsius: celsius)
     }
 
-    private func select(at x: CGFloat, proxy: ChartProxy) {
-        guard let time: Date = proxy.value(atX: x),
+    private func select(at x: CGFloat, width: CGFloat, proxy: ChartProxy) {
+        guard x >= 0, x < width,
+              let time: Date = proxy.value(atX: x), (day.start..<day.end).contains(time),
               let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
         onSelect(point)
     }

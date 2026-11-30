@@ -309,21 +309,22 @@ public struct TemperatureRangeBarView: View {
                         )
                         .frame(width: activeWidth, height: barHeight)
                         .offset(x: startX)
+                }
 
-                    if let currentTemperature {
-                        let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                        let dotDiameter = min(barHeight + 4, totalWidth)
-                        let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
+                if let span = overallSpan, span.max > span.min, let currentTemperature {
+                    let denom = span.max - span.min
+                    let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
+                    let dotDiameter = min(barHeight + 4, totalWidth)
+                    let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
 
-                        Circle()
-                            .fill(Color.white)
-                            .overlay(
-                                Circle()
-                                    .stroke(Color.black.opacity(0.55), lineWidth: 1.6)
-                            )
-                            .frame(width: dotDiameter, height: dotDiameter)
-                            .offset(x: dotCenterX - dotDiameter * 0.5)
-                    }
+                    Circle()
+                        .fill(Color.white)
+                        .overlay(
+                            Circle()
+                                .stroke(Color.black.opacity(0.55), lineWidth: 1.6)
+                        )
+                        .frame(width: dotDiameter, height: dotDiameter)
+                        .offset(x: dotCenterX - dotDiameter * 0.5)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

@@ -1,5 +1,20 @@
 # YeongduWeather 인수인계
 
+## 10단계 예보 날짜 경계와 현재 위치 지역명
+
+2026-11-30 (KST). `KMAWeatherNormalizer.swift`에서 단기 슬롯 한 건을 버리던 규칙을 미래 날짜의 자정 단일 슬롯으로 좁혔다. 당일 단기 대표 상태가 빠졌으면 같은 KST 날짜의 초단기예보·실황을 사용한다. 공식 최고·최저 기온이 없으면 기존 결측 표시를 유지한다. `WeatherSnapshot.swift`의 최신성 판단은 오늘부터 9일 후 사이의 실제 일별 예보를 날짜순으로 중복 제거한다. `DailyForecastCardView.swift`는 오늘의 관측 기온 점을 범위 양끝 자료가 없는 경우에도 표시한다.
+
+- `ForecastDetailData.swift`의 공통 날짜 모델에서 시간별 자료와 관측을 `[00:00, 다음 날 00:00)`로 제한한다. 미래 날짜의 자정 한 건은 일별·반일 상세로 이어진다. `ForecastDetailChart.swift`는 24:00을 플롯 경계로 사용하고 플롯을 클리핑하며 경계 밖 터치와 드래그를 무시한다.
+- `CoreLocationWeatherProvider.swift`와 `SavedLocationsStore.swift`는 기존 역지오코딩의 행정구역 이름을 보존한다. `WeatherSettingsView.swift`에서 읍·면·동, 시·군, 전체를 선택하면 대시보드와 현재 위치 위젯에서 공유 `WeatherPreferences`를 사용한다. 미선택 상태와 기존 저장 파일은 기존 지역명을 유지한다. 같은 격자의 역지오코딩 실패에서 정상 이름을 유지하며, 설정 변경은 위치·기상청 조회 없이 위젯 리로드만 요청한다.
+- 관련 테스트는 `WeatherNormalizationAndMergeTests.swift`, `LocationsAndDashboardViewModelTests.swift`, `WeatherWidgetTests.swift`에 있다. 다음 범위는 실제 기상청 회차와 실기기 역지오코딩 및 WidgetKit의 표시 시점 검증이다.
+
+**검증.** iPhone 18 Pro(iOS 27.0) 회귀 테스트 43개와 서명 없는 Release 앱·위젯 빌드가 통과했다. 격리 픽스처 UI 테스트 2건에서 오늘 상세 진입, 차트 터치·드래그, 날짜 전환, 지역명 세 옵션의 미리보기·선택·재실행 후 유지를 확인했다. UI 결과는 `/tmp/yeongdu-weather-boundary-ui.xcresult`에 있다. 실제 기상청 응답, 실기기 역지오코딩과 WidgetKit의 홈 화면 표시는 미검증이다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 9단계 공통 기상 정보 카드와 상세
 
 2026-11-30 (KST). 메인 요약, 시간별 카드의 제목·시각, 일별 예보 행과 개별 기상 카드에서 기존 대형 시트를 연다. 지역과 KST 날짜를 전달하며 시트 안에서 지표를 전환해도 날짜가 유지된다. 눈·파고·낙뢰 카드는 표시된 예보의 날짜로 연다. 일출·일몰은 현재 자료 미제공 상세로 연결한다.

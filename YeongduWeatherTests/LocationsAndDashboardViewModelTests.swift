@@ -202,12 +202,45 @@ struct LocationsAndDashboardViewModelTests {
         vm.updateTemperatureUnit(.fahrenheit)
         vm.updateWindSpeedUnit(.kilometersPerHour)
         #expect(reloadSpy.reloadCount == 1)
+        let savedNames = vm.favorites.map(\.displayName)
+        vm.updateCurrentLocationNameStyle(.full)
+        #expect(reloadSpy.reloadCount == 2)
+        #expect(vm.preferences.currentLocationNameStyle == .full)
+        #expect(vm.favorites.map(\.displayName) == savedNames)
 
         // 위젯 읽기 전용 스토어에서도 동일 단위가 즉시 조회된다
         let widgetPrefStore = WeatherPreferencesStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil, accessMode: .readOnly)
         let loadedPref = widgetPrefStore.load()
         #expect(loadedPref.temperatureUnit == .fahrenheit)
         #expect(loadedPref.windSpeedUnit == .kilometersPerHour)
+        #expect(loadedPref.currentLocationNameStyle == .full)
+    }
+
+    @Test("한국 행정구역은 표시 범위를 구분하고 기존 환경 설정은 유지한다")
+    func currentLocationAdministrativeNames() throws {
+        let cases = [
+            ("경기도", "안양시", "동안구 비산동", "비산동", "안양시", "경기도 안양시 동안구 비산동"),
+            ("서울특별시", "서울특별시 강남구", "강남구 역삼동", "역삼동", "서울특별시", "서울특별시 강남구 역삼동"),
+            ("부산광역시", "해운대구", "", "해운대구", "부산광역시", "부산광역시 해운대구"),
+            ("전북특별자치도", "고창군", "심원면 대한민국 123", "심원면", "고창군", "전북특별자치도 고창군 심원면"),
+            ("전북특별자치도", "정읍시", "신태인읍", "신태인읍", "정읍시", "전북특별자치도 정읍시 신태인읍"),
+            ("세종특별자치시", "", "", "세종특별자치시", "세종특별자치시", "세종특별자치시")
+        ]
+        for (province, locality, subLocality, neighborhood, municipality, full) in cases {
+            let name = try #require(CurrentLocationAdministrativeName(
+                administrativeArea: province, locality: locality, subLocality: subLocality
+            ))
+            #expect(name.displayName(for: .neighborhood) == neighborhood)
+            #expect(name.displayName(for: .municipality) == municipality)
+            #expect(name.displayName(for: .full) == full)
+        }
+        let grouped = CurrentLocationAdministrativeName(administrativeArea: "경기도",
+            locality: "안양시 동안구", subLocality: "비산동")
+        #expect(grouped?.legacy == "안양시 동안구 비산동")
+        let oldFile = Data(#"{"schemaVersion":1,"temperatureUnit":"fahrenheit","windSpeedUnit":"knots"}"#.utf8)
+        let preferences = try KMAJSONCoding.makeDecoder().decode(WeatherPreferences.self, from: oldFile)
+        #expect(preferences.temperatureUnit == .fahrenheit)
+        #expect(preferences.currentLocationNameStyle == nil)
     }
 
     @Test("포그라운드 복귀 시 위치 권한 변경(허용→거부, 거부→허용) 대응 및 백그라운드 중복 격자 제거 갱신 검증")

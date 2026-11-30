@@ -131,6 +131,9 @@ public enum KMAWeatherNormalizer {
         let (dailyForecasts, dailyStatus) = buildDailyForecasts(
             grid: collected.grid,
             midTermRegion: collected.midTermRegion,
+            referenceDate: collected.generatedAt,
+            current: currentConditions,
+            ultraBuckets: ultraResult.buckets,
             shortBuckets: shortResult.buckets,
             shortExtremaByDate: shortResult.extremaByDateKST,
             shortOutcome: collected.shortTermForecast,
@@ -598,17 +601,53 @@ public enum KMAWeatherNormalizer {
     private static func buildDailyForecasts(
         grid: GridCoordinate,
         midTermRegion: MidTermRegionCode?,
+        referenceDate: Date,
+        current: CurrentConditions?,
+        ultraBuckets: [Date: RawSlotBucket],
         shortBuckets: [Date: RawSlotBucket],
         shortExtremaByDate: [String: ShortTermDailyExtremaBucket],
         shortOutcome: Result<KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>, KMAUpstreamError>,
         midLandOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidLandRawItem>, KMAUpstreamError>?,
         midTempOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>?
     ) -> ([DailyForecast], WeatherSectionAvailability) {
-        let shortDailyByDate = buildShortTermDailyMap(
+        let today = KMACalendar.startOfDayKST(for: referenceDate)
+        let todayKey = KMACalendar.isoDateStringKST(for: today)
+        let tomorrow = KMACalendar.addingDaysKST(1, to: today)
+        let todayRange = today..<tomorrow
+        var shortDailyByDate = buildShortTermDailyMap(
             grid: grid,
             shortBuckets: shortBuckets,
-            shortExtremaByDate: shortExtremaByDate
+            shortExtremaByDate: shortExtremaByDate,
+            today: today
         )
+        let shortToday = shortDailyByDate[todayKey]
+        if shortToday?.allDayCondition == nil {
+            let slots = ultraBuckets.values.filter { todayRange.contains($0.validAt) }.sorted { $0.validAt < $1.validAt }
+            let observed = current.flatMap { todayRange.contains($0.observedAt) ? $0 : nil }
+            let forecastCondition = summarizeCondition(from: slots).flatMap {
+                $0.representativeSummary == .unknown ? nil : $0
+            }
+            let observedCondition = observed.map { observation in
+                let condition = observation.condition
+                if let skyTime = condition.skyProvenance?.validAt, !todayRange.contains(skyTime) {
+                    return WeatherCondition(precipitation: observation.precipitationType)
+                }
+                return condition
+            }
+            if forecastCondition != nil || observed?.temperatureCelsius != nil
+                || observedCondition.map({ $0.representativeSummary != .unknown }) == true {
+                let condition = forecastCondition ?? observedCondition
+                let sources = forecastCondition != nil ? slots.first.map { [$0.makeProvenance()] } ?? []
+                    : [observed?.provenance, observedCondition?.skyProvenance].compactMap { $0 }
+                shortDailyByDate[todayKey] = DailyForecast(
+                    dateKST: todayKey, startOfDayKST: today, resolution: .grid5km(grid),
+                    minTemperature: shortToday?.minTemperature, maxTemperature: shortToday?.maxTemperature,
+                    morning: shortToday?.morning, afternoon: shortToday?.afternoon, allDayCondition: condition,
+                    maxPrecipitationProbabilityPercent: shortToday?.maxPrecipitationProbabilityPercent,
+                    provenances: (shortToday?.provenances ?? []) + sources
+                )
+            }
+        }
 
         let midDailyByDate = buildMidTermDailyMap(
             region: midTermRegion,
@@ -707,7 +746,8 @@ public enum KMAWeatherNormalizer {
     private static func buildShortTermDailyMap(
         grid: GridCoordinate,
         shortBuckets: [Date: RawSlotBucket],
-        shortExtremaByDate: [String: ShortTermDailyExtremaBucket]
+        shortExtremaByDate: [String: ShortTermDailyExtremaBucket],
+        today: Date
     ) -> [String: DailyForecast] {
         var slotsByDate: [String: [RawSlotBucket]] = [:]
         for bucket in shortBuckets.values where bucket.hasHourlyWeatherElement {
@@ -719,13 +759,15 @@ public enum KMAWeatherNormalizer {
         var result: [String: DailyForecast] = [:]
 
         for dateKey in allDates {
-            let slots = (slotsByDate[dateKey] ?? []).sorted { $0.validAt < $1.validAt }
+            let datedSlots = (slotsByDate[dateKey] ?? []).sorted { $0.validAt < $1.validAt }
             let extrema = shortExtremaByDate[dateKey]
 
-            guard let sampleDate = slots.first?.validAt ?? extrema?.tmn?.1.validAt ?? extrema?.tmx?.1.validAt else {
+            guard let sampleDate = datedSlots.first?.validAt ?? extrema?.tmn?.1.validAt ?? extrema?.tmx?.1.validAt else {
                 continue
             }
             let startOfDay = KMACalendar.startOfDayKST(for: sampleDate)
+            let isMidnightTail = startOfDay > today && datedSlots.count == 1 && datedSlots.first?.validAt == startOfDay
+            let slots = isMidnightTail ? [] : datedSlots
 
             let amSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) < 12 }
             let pmSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) >= 12 }
@@ -769,8 +811,8 @@ public enum KMAWeatherNormalizer {
             let allDay = summarizeCondition(from: slots)
             let maxPop = slots.compactMap(\.pop).max()
 
-            // 자정(`00:00`) 단일 경계 슬롯만 있고 기온 극값도 없는 종단 날짜는 반쪽짜리 다음 날로 오표시하지 않도록 제외(중기가 있으면 중기가 채움)
-            if slots.count <= 1 && minTemp == nil && maxTemp == nil {
+            // 미래 종단 날짜의 자정 슬롯은 일별 대표값으로 사용하지 않는다.
+            if slots.isEmpty && minTemp == nil && maxTemp == nil {
                 continue
             }
 

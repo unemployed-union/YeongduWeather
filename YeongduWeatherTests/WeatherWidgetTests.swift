@@ -189,6 +189,26 @@ struct WeatherWidgetTests {
         #expect(authPlan.entries.first?.isCurrentLocation == true)
         #expect(authPlan.entries.first?.locationTitle == jeju.displayName)
         #expect(authPlan.entries.first?.projectedWeather != nil)
+
+        let administrativeName = try #require(CurrentLocationAdministrativeName(
+            administrativeArea: "제주특별자치도", locality: "제주시", subLocality: "아라동"
+        ))
+        _ = try SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil).save(.init(
+            favorites: [jeju], selectedPage: .currentLocation, isCurrentLocationPageEnabled: true,
+            lastKnownCurrentLocation: .init(location: jeju, isReducedAccuracy: false,
+                resolvedAt: now, administrativeName: administrativeName)
+        ))
+        let preferences = WeatherPreferencesStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil)
+        _ = try preferences.save(WeatherPreferences(currentLocationNameStyle: .neighborhood))
+        let namedAssembler = WeatherWidgetTimelineAssembler(
+            repository: widgetRepo,
+            locationsStore: SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readOnly),
+            preferencesStore: WeatherPreferencesStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readOnly),
+            widgetLocationProvider: StubWidgetLocationProvider(context: .init(location: jeju, isReducedAccuracy: false, resolvedAt: now)),
+            clock: FixedWeatherClock(now: now)
+        )
+        let namedPlan = await namedAssembler.buildTimelinePlan(for: SelectWeatherLocationIntent())
+        #expect(namedPlan.entries.first?.locationTitle == "아라동")
     }
 
     @Test("앱에서 날씨 갱신·즐겨찾기 변경 시 위젯 리로드가 요청되고 위젯 딥 링크는 카탈로그 대조 후 이동한다")

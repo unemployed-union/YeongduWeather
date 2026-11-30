@@ -49,6 +49,13 @@ public struct WeatherSettingsView: View {
                 }
 
                 Section {
+                    NavigationLink {
+                        currentLocationNameOptions
+                    } label: {
+                        LabeledContent("지역명 표시", value: viewModel.preferences.currentLocationNameStyle?.title ?? "기존 표시")
+                    }
+                    .accessibilityIdentifier("current-location-name-setting")
+
                     HStack {
                         Text("위치 권한 상태")
                         Spacer()
@@ -128,6 +135,35 @@ public struct WeatherSettingsView: View {
                 }
             }
         }
+    }
+
+    private var currentLocationNameOptions: some View {
+        List(CurrentLocationNameStyle.allCases) { style in
+            let selected = viewModel.preferences.currentLocationNameStyle == style
+            Button {
+                viewModel.updateCurrentLocationNameStyle(style)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(style.title).foregroundStyle(.primary)
+                        if let context = viewModel.currentLocationContext {
+                            Text(context.displayName(for: style))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if selected {
+                        Image(systemName: "checkmark").accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("current-location-name-\(style.rawValue)")
+        }
+        .navigationTitle("현재 위치 지역명")
     }
 
     private var permissionLabel: String {

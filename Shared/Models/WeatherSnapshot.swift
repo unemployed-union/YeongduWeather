@@ -407,7 +407,12 @@ public enum WeatherFreshnessPolicy {
 
         // KST 오늘 자정 기준 지나간 날짜 제외
         let todayStartKST = KMACalendar.startOfDayKST(for: referenceDate)
-        let upcomingDaily = snapshot.daily.filter { $0.startOfDayKST >= todayStartKST }
+        let endOfDailyWindow = KMACalendar.addingDaysKST(10, to: todayStartKST)
+        let dailyWindow = todayStartKST..<endOfDailyWindow
+        var seenDays = Set<Date>()
+        let upcomingDaily = snapshot.daily
+            .filter { dailyWindow.contains($0.startOfDayKST) && seenDays.insert($0.startOfDayKST).inserted }
+            .sorted { $0.startOfDayKST < $1.startOfDayKST }
 
         var missingExpectedLatestCycle = false
         if let expectedShortTerm = expectedLatestIssuedAtByProduct[.shortTermForecast] {

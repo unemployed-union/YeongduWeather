@@ -1,15 +1,63 @@
 import Foundation
 
+public struct CurrentLocationAdministrativeName: Codable, Equatable, Sendable {
+    private let parts: [String]
+    let legacy: String
+
+    init?(administrativeArea: String?, locality: String?, subLocality: String?) {
+        let suffixes = ["도", "시", "군", "구", "읍", "면", "동", "가"]
+        let fields = [administrativeArea, locality, subLocality].compactMap { field -> [String]? in
+            let tokens = field?.split(whereSeparator: \.isWhitespace).map(String.init).filter { token in
+                token.count > 1 && token.contains(where: \.isLetter) && suffixes.contains { token.hasSuffix($0) }
+            } ?? []
+            return tokens.isEmpty ? nil : tokens
+        }
+        var parts: [String] = []
+        for token in fields.joined() where !parts.contains(token) {
+            parts.append(token)
+        }
+        guard !parts.isEmpty else { return nil }
+        self.parts = parts
+        var legacyFields: [String] = []
+        for field in fields.map({ $0.joined(separator: " ") }) where !legacyFields.contains(field) {
+            legacyFields.append(field)
+        }
+        legacy = legacyFields.suffix(2).joined(separator: " ")
+    }
+
+    func displayName(for style: CurrentLocationNameStyle) -> String {
+        let municipality = parts.last { $0.hasSuffix("시") || $0.hasSuffix("군") }
+        let district = parts.last { $0.hasSuffix("구") }
+        let neighborhood = parts.last { name in ["읍", "면", "동", "가"].contains { name.hasSuffix($0) } }
+        switch style {
+        case .neighborhood: return neighborhood ?? district ?? municipality ?? parts.first ?? legacy
+        case .municipality: return municipality ?? district ?? parts.first ?? legacy
+        case .full: return parts.joined(separator: " ")
+        }
+    }
+}
+
 /// 정밀 GPS 좌표 이력을 남기지 않고 기상청 격자와 표시 이름만 보관하는 현재 위치 스냅샷
 public struct CurrentLocationWeatherContext: Codable, Equatable, Sendable {
     public let location: WeatherLocation
     public let isReducedAccuracy: Bool
     public let resolvedAt: Date
+    public let administrativeName: CurrentLocationAdministrativeName?
 
-    public init(location: WeatherLocation, isReducedAccuracy: Bool, resolvedAt: Date) {
+    public init(location: WeatherLocation, isReducedAccuracy: Bool, resolvedAt: Date,
+                administrativeName: CurrentLocationAdministrativeName? = nil) {
         self.location = location
         self.isReducedAccuracy = isReducedAccuracy
         self.resolvedAt = resolvedAt
+        self.administrativeName = administrativeName
+    }
+
+    public func displayName(for style: CurrentLocationNameStyle?) -> String {
+        guard let style else { return location.displayName }
+        let name = administrativeName ?? CurrentLocationAdministrativeName(
+            administrativeArea: nil, locality: location.displayName, subLocality: nil
+        )
+        return name?.displayName(for: style) ?? location.displayName
     }
 }
 

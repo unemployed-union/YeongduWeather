@@ -73,6 +73,19 @@ public enum WindSpeedUnit: String, Codable, CaseIterable, Hashable, Sendable, Id
     }
 }
 
+public enum CurrentLocationNameStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    case neighborhood, municipality, full
+
+    public var id: Self { self }
+    public var title: String {
+        switch self {
+        case .neighborhood: String(localized: "읍·면·동")
+        case .municipality: String(localized: "시·군")
+        case .full: String(localized: "전체 지역명")
+        }
+    }
+}
+
 /// 앱과 위젯이 공유하는 사용자 표시 설정
 public struct WeatherPreferences: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
@@ -80,15 +93,19 @@ public struct WeatherPreferences: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var temperatureUnit: TemperatureUnit
     public var windSpeedUnit: WindSpeedUnit
+    /// 기존 파일과 기존 표시 방식은 선택하기 전까지 그대로 유지된다.
+    public var currentLocationNameStyle: CurrentLocationNameStyle?
 
     public init(
         schemaVersion: Int = WeatherPreferences.currentSchemaVersion,
         temperatureUnit: TemperatureUnit = .celsius,
-        windSpeedUnit: WindSpeedUnit = .metersPerSecond
+        windSpeedUnit: WindSpeedUnit = .metersPerSecond,
+        currentLocationNameStyle: CurrentLocationNameStyle? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.temperatureUnit = temperatureUnit
         self.windSpeedUnit = windSpeedUnit
+        self.currentLocationNameStyle = currentLocationNameStyle
     }
 
     public static let `default` = WeatherPreferences()

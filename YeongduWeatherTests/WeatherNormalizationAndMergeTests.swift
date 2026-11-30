@@ -220,6 +220,46 @@ struct WeatherNormalizationAndMergeTests {
 }
 
 extension WeatherNormalizationAndMergeTests {
+    @Test("늦은 발표에도 당일 실측과 10일 KST 범위를 보존한다")
+    func lateCycleDailyWindow() throws {
+        let now = try #require(KMACalendar.parseKST(dateString: "20261231", timeString: "2330"))
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let calculator = KMABaseTimeCalculator()
+        let observed = calculator.latestAvailableSlot(for: .ultraShortNowcast, at: now)
+        let short = calculator.latestAvailableSlot(for: .shortTermForecast, at: now)
+        let midnight = KMAForecastRawItem(baseDate: short.baseDate, baseTime: short.baseTime, category: "SKY",
+                                          fcstDate: "20270101", fcstTime: "0000", fcstValue: "3", nx: 60, ny: 127)
+        let observation = [
+            KMANowcastRawItem(baseDate: observed.baseDate, baseTime: observed.baseTime, category: "T1H", nx: 60, ny: 127, obsrValue: "2"),
+            KMANowcastRawItem(baseDate: observed.baseDate, baseTime: observed.baseTime, category: "PTY", nx: 60, ny: 127, obsrValue: "1")
+        ]
+        let normalized = KMAWeatherNormalizer.normalize(.init(
+            grid: grid, midTermRegion: nil, generatedAt: now,
+            nowcast: .success(.init(slot: observed, fetchedAt: now, isMockData: true, value: observation)),
+            ultraShortForecast: .failure(.noData),
+            shortTermForecast: .success(.init(slot: short, fetchedAt: now, isMockData: true, value: [midnight]))
+        ))
+        let first = try #require(normalized.daily.first)
+        #expect(normalized.daily.map(\.dateKST) == ["2026-12-31"])
+        #expect(first.allDayCondition?.representativeSummary == .rain)
+        #expect(first.allDayCondition?.sky == nil)
+        #expect(first.minTemperature == nil && first.maxTemperature == nil)
+
+        let batch = (-1...11).reversed().map { offset in
+            let start = KMACalendar.addingDaysKST(offset, to: first.startOfDayKST)
+            return DailyForecast(dateKST: KMACalendar.isoDateStringKST(for: start), startOfDayKST: start,
+                resolution: first.resolution, minTemperature: nil, maxTemperature: nil, morning: nil,
+                afternoon: nil, allDayCondition: first.allDayCondition, maxPrecipitationProbabilityPercent: nil,
+                provenances: first.provenances)
+        }
+        let snapshot = WeatherSnapshot(grid: grid, midTermRegion: nil, generatedAt: now, current: normalized.current,
+            hourly: normalized.hourly, daily: batch + [first], midTermOutlook: nil, sectionStatuses: normalized.sectionStatuses)
+        let days = WeatherFreshnessPolicy.evaluate(snapshot: snapshot, at: now, lastRefreshSucceeded: true).upcomingDailyForecasts
+        #expect(days.count == 10)
+        #expect(days.first?.dateKST == "2026-12-31")
+        #expect(days.last?.dateKST == "2027-01-09")
+    }
+
     @Test("상세 화면은 KST 경계와 일별 전용 예보를 보존한다")
     func forecastDetailDateBucketsAndDailyOnly() throws {
         let reference = try #require(KMACalendar.parseKST(dateString: "20240229", timeString: "2330"))
@@ -258,14 +298,22 @@ extension WeatherNormalizationAndMergeTests {
         #expect(data.day(at: future).hourly.isEmpty)
         #expect(data.day(at: future).samples(for: .temperature, preferences: WeatherPreferences()).isEmpty)
         #expect(data.day(at: tomorrow).samples(for: .precipitation, preferences: WeatherPreferences()).isEmpty)
-        #expect(data.day(at: tomorrow).samples(for: .probability, preferences: WeatherPreferences()).first?.value == 20)
+        #expect(data.day(at: tomorrow).samples(for: .probability, preferences: WeatherPreferences()).isEmpty)
+        #expect(!data.day(at: tomorrow).hasData)
+        let bounded = ForecastDetailDay(start: today, daily: nil, hourly: [forecast], observation: nil, today: today)
+        #expect(bounded.samples(for: .temperature, preferences: .default).isEmpty)
+        let currentDay = ForecastDetailDay(start: tomorrow, daily: nil, hourly: [forecast], observation: nil, today: tomorrow)
+        #expect(currentDay.samples(for: .temperature, preferences: .default).count == 1)
+        let dailyFallback = ForecastDetailDay(start: tomorrow, daily: day, hourly: [forecast, forecast], observation: nil, today: today)
+        #expect(dailyFallback.hourly.isEmpty)
+        #expect(dailyFallback.availability(for: .probability, preferences: .default) == .daily)
         #expect(data.isSaved)
         #expect(data.updatedAt == snapshot.generatedAt)
         #expect(data.day(at: future).availability(for: .probability, preferences: .default) == .daily)
         #expect(data.day(at: future).availability(for: .humidity, preferences: .default) == .unavailable)
-        #expect(data.day(at: tomorrow).availability(for: .precipitation, preferences: .default) == .reported)
+        #expect(data.day(at: tomorrow).availability(for: .precipitation, preferences: .default) == .unavailable)
         #expect(data.supports(.probability, preferences: .default))
-        #expect(data.supports(.precipitation, preferences: .default))
+        #expect(!data.supports(.precipitation, preferences: .default))
         #expect(!data.supports(.humidity, preferences: .default))
         #expect(!data.supports(.sunrise, preferences: .default))
     }

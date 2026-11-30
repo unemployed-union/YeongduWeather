@@ -184,7 +184,7 @@ public struct LocationsManagementView: View {
                     }
                 } label: {
                     SavedLocationCardRow(
-                        title: ctx.location.displayName,
+                        title: ctx.displayName(for: viewModel.preferences.currentLocationNameStyle),
                         subtitle: ctx.isReducedAccuracy ? "나의 위치 · 대략적 위치" : "나의 위치",
                         badge: ctx.isReducedAccuracy ? "대략적 위치" : nil,
                         result: viewModel.phase(for: .currentLocation).weatherResult
