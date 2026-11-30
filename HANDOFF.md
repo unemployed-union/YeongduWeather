@@ -123,3 +123,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `HomeScreenWeatherWidgetViews.swift`의 시간별·일별 강수확률과 시간별 VoiceOver 확률 문구를 제거했다. `WeatherWidgetTimelineAssembler`의 홈·잠금 화면 위젯 공용 요약은 관측 강수량만 전달한다. 위젯 미리보기에서도 확률 문구를 제거했다.
 - iPhone 18 Pro 통합 빌드 및 위젯 테스트 6건 통과. 홈·잠금 화면 실표시는 미확인이다.
+
+### 6.20 대형 위젯 일별 아이콘 정렬
+
+- `WidgetDailyForecastRows`에서 아이콘 중심을 요일 열 끝과 기온 막대 시작 사이의 중간보다 막대 쪽으로 3pt 이동했다. 요일·기온 열과 막대 폭은 유지했다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면 실표시는 미확인이다.

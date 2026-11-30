@@ -376,6 +376,8 @@ private struct WidgetHourlyStripRow: View {
 }
 
 private struct WidgetDailyForecastRows: View {
+    @Environment(\.layoutDirection) private var layoutDirection
+
     let days: [DailyForecast]
     let referenceDate: Date
     let temperatureUnit: TemperatureUnit
@@ -403,7 +405,8 @@ private struct WidgetDailyForecastRows: View {
                         isDaytime: true,
                         font: .caption
                     )
-                    .frame(width: 50, alignment: .leading)
+                    .frame(width: 50)
+                    .offset(x: 24 * (layoutDirection == .rightToLeft ? -1 : 1))
 
                     Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.system(size: 13, weight: .medium))
