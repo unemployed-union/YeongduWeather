@@ -135,15 +135,15 @@ public struct LocationWeatherPageView: View {
         .coordinateSpace(name: WeatherPageScrollSpace.viewport)
         .environment(\.usesTranslucentWeatherCards, true)
         .mask {
-            VStack(spacing: 0) {
-                if showsCompactHeader, phase.weatherResult != nil {
+            if showsCompactHeader, phase.weatherResult != nil {
+                VStack(spacing: 0) {
                     Color.clear.frame(height: compactHeaderHeight)
                     LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
                         .frame(height: 18)
+                    Rectangle()
                 }
+            } else {
                 Rectangle()
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: 24)
             }
         }
         .overlay(alignment: .top) {

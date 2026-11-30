@@ -108,3 +108,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `HomeScreenWeatherWidgetViews.swift`에서 첨부 사진을 참고해 현재 기온에 iOS 기본 서체 Light를 적용했다. 소형·대형은 44pt, 중형은 기존 공간에 맞춰 36pt다. 지역명은 14pt Semibold, 대형의 시간 라벨은 11pt Semibold, 일별 기온은 13pt로 맞췄다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면에서 참조 이미지와의 시각 비교는 미확인이다.
+
+### 6.17 하단 콘텐츠 가시성
+
+- `WeatherDashboardView.swift`에서 스크롤 하단 24pt 페이드를 제거해 콘텐츠가 뷰포트 끝까지 표시되게 했다. 축약 헤더의 상단 페이드와 마지막 카드용 하단 여백을 유지했다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
