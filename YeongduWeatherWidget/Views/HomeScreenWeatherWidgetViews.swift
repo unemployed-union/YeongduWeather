@@ -68,10 +68,10 @@ struct SmallWeatherWidgetView: View {
                 isCurrentLocation: entry.isCurrentLocation,
                 isStale: weather.isStaleOrSavedData,
                 isMock: weather.isMockData,
-                font: .headline
+                font: .system(size: 14, weight: .semibold)
             )
 
-            WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: 49)
+            WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: 44)
 
             Spacer(minLength: 4)
 
@@ -156,7 +156,7 @@ struct LargeWeatherWidgetView: View {
         switch entry.contentState {
         case .loaded(let weather):
             VStack(alignment: .leading, spacing: 8) {
-                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 49)
+                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 44)
 
                 WidgetForecastDivider()
 
@@ -263,7 +263,7 @@ private struct WidgetWideSummaryHeader: View {
                     isCurrentLocation: entry.isCurrentLocation,
                     isStale: weather.isStaleOrSavedData,
                     isMock: weather.isMockData,
-                    font: .headline
+                    font: .system(size: 14, weight: .semibold)
                 )
 
                 WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: temperatureSize)
@@ -279,7 +279,7 @@ private struct WidgetWideSummaryHeader: View {
                 )
 
                 Text(weather.precipitationHeadline ?? WeatherPresentationFormatter.conditionText(for: weather.condition))
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
 
@@ -302,7 +302,7 @@ private struct WidgetCurrentTemperature: View {
 
     var body: some View {
         Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: unit))
-            .font(.system(size: size, weight: .thin, design: .default))
+            .font(.system(size: size, weight: .light, design: .default))
             .tracking(-size * 0.02)
             .contentTransition(.numericText())
             .foregroundStyle(.white)
@@ -343,7 +343,7 @@ private struct WidgetHourlyStripRow: View {
                             Text(hour).fixedSize()
                             Text("\(KMACalendar.gregorianKST.component(.hour, from: slot.validAt))시")
                         }
-                        .font(.caption2.weight(.medium))
+                        .font(.system(size: compact ? 10 : 11, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.84))
                         .lineLimit(1)
 
@@ -365,7 +365,7 @@ private struct WidgetHourlyStripRow: View {
                         .frame(height: compact ? 24 : 30)
 
                         Text(WeatherPresentationFormatter.degreeText(slot.temperatureCelsius, unit: temperatureUnit))
-                            .font((compact ? Font.caption : Font.subheadline).weight(.medium))
+                            .font(.system(size: compact ? 12 : 13, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(.white)
                     }
@@ -405,7 +405,7 @@ private struct WidgetDailyForecastRows: View {
 
                 HStack(spacing: 8) {
                     Text(WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate))
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 28, alignment: .leading)
 
@@ -425,7 +425,7 @@ private struct WidgetDailyForecastRows: View {
                     .frame(width: 50, alignment: .leading)
 
                     Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.72))
                         .frame(width: 34, alignment: .trailing)
@@ -438,7 +438,7 @@ private struct WidgetDailyForecastRows: View {
                     .frame(height: 4)
 
                     Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: temperatureUnit))
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
                         .frame(width: 34, alignment: .trailing)

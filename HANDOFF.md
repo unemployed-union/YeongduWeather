@@ -103,3 +103,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherHeroHeaderView`와 홈 위젯의 `WidgetCurrentTemperature`에 iOS 기본 서체의 Thin 굵기를 적용하고 자간 보정을 글자 크기의 −3.5%에서 −2%로 완화했다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
+
+### 6.16 홈 위젯 서체 조정
+
+- `HomeScreenWeatherWidgetViews.swift`에서 첨부 사진을 참고해 현재 기온에 iOS 기본 서체 Light를 적용했다. 소형·대형은 44pt, 중형은 기존 공간에 맞춰 36pt다. 지역명은 14pt Semibold, 대형의 시간 라벨은 11pt Semibold, 일별 기온은 13pt로 맞췄다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면에서 참조 이미지와의 시각 비교는 미확인이다.
