@@ -113,3 +113,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherDashboardView.swift`에서 스크롤 하단 24pt 페이드를 제거해 콘텐츠가 뷰포트 끝까지 표시되게 했다. 축약 헤더의 상단 페이드와 마지막 카드용 하단 여백을 유지했다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.
+
+### 6.18 홈 인디케이터 영역까지 예보 표시
+
+- `WeatherDashboardView.swift`에서 하단 안전 영역을 포함한 뷰포트의 높이를 지역 페이지에 적용했다. 하단 버튼은 안전 영역 위에 고정하고 스크롤 콘텐츠의 마지막 여백을 유지했다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. Mock 대시보드의 10일 예보 행이 화면 하단까지 그려지는 것을 캡처로 확인했다. 마지막 정보까지 스크롤하는 동작과 실기기는 미확인이다.

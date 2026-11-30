@@ -19,17 +19,20 @@ public struct WeatherDashboardView: View {
 
     public var body: some View {
         GeometryReader { geometry in
-            TabView(selection: $viewModel.selectedPage) {
-                ForEach(viewModel.orderedPages, id: \.self) { page in
-                    LocationWeatherPageView(
-                        page: page,
-                        viewModel: viewModel,
-                        bottomSafeAreaInset: geometry.safeAreaInsets.bottom
-                    )
-                    .tag(page)
+            GeometryReader { viewport in
+                TabView(selection: $viewModel.selectedPage) {
+                    ForEach(viewModel.orderedPages, id: \.self) { page in
+                        LocationWeatherPageView(
+                            page: page,
+                            viewModel: viewModel,
+                            bottomSafeAreaInset: geometry.safeAreaInsets.bottom
+                        )
+                        .frame(height: viewport.size.height)
+                        .tag(page)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea(.container, edges: .bottom)
         }
         .background {
@@ -164,6 +167,7 @@ public struct LocationWeatherPageView: View {
         .refreshable {
             await viewModel.refreshPage(page, forceRefresh: true)
         }
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private func weatherContent(_ result: WeatherLoadResult) -> some View {
