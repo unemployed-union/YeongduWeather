@@ -218,3 +218,81 @@ struct WeatherNormalizationAndMergeTests {
         #expect(official != winterVal)
     }
 }
+
+extension WeatherNormalizationAndMergeTests {
+    @Test("상세 화면은 KST 경계와 일별 전용 예보를 보존한다")
+    func forecastDetailDateBucketsAndDailyOnly() throws {
+        let reference = try #require(KMACalendar.parseKST(dateString: "20240229", timeString: "2330"))
+        let today = KMACalendar.startOfDayKST(for: reference)
+        let tomorrow = KMACalendar.addingDaysKST(1, to: today)
+        let future = KMACalendar.addingDaysKST(6, to: today)
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let provenance = DataProvenance(product: .shortTermForecast, issuedAt: reference, validAt: tomorrow, fetchedAt: reference)
+        let forecast = HourlyForecast(
+            validAt: tomorrow, temperatureCelsius: 1, apparentTemperature: .unavailable,
+            condition: WeatherCondition(sky: .overcast), precipitationProbabilityPercent: 20,
+            hourlyPrecipitation: .underMillimeters(1), hourlySnowfall: .unavailable,
+            humidityPercent: nil, wind: WindVector(), primaryProvenance: provenance
+        )
+        let day = DailyForecast(
+            dateKST: KMACalendar.isoDateStringKST(for: future), startOfDayKST: future,
+            resolution: .regionalMidTerm(landRegId: "11B00000", temperatureRegId: "11B10101"),
+            minTemperature: nil, maxTemperature: nil,
+            morning: HalfDayForecast(condition: WeatherCondition(sky: .clear), precipitationProbabilityPercent: 10),
+            afternoon: nil, allDayCondition: nil, maxPrecipitationProbabilityPercent: 10, provenances: []
+        )
+        let snapshot = WeatherSnapshot(grid: grid, midTermRegion: nil, generatedAt: reference,
+                                       current: nil, hourly: [forecast], daily: [day], midTermOutlook: nil,
+                                       sectionStatuses: .init(current: .unavailable(reason: .noData),
+                                                              hourly: .available, daily: .available,
+                                                              midTermOutlook: .unavailable(reason: .noData)))
+        let result = WeatherLoadResult(snapshot: snapshot,
+            freshness: WeatherFreshnessPolicy.evaluate(snapshot: snapshot, at: reference, lastRefreshSucceeded: false),
+            source: .diskCache, nextSuggestedRefreshAt: reference)
+        let data = ForecastDetailData(result: result)
+        let yesterday = KMACalendar.addingDaysKST(-1, to: today)
+        #expect(data.dateOptions == [yesterday, today, tomorrow, future])
+        #expect(!data.day(at: yesterday).hasData)
+        #expect(KMACalendar.isoDateStringKST(for: tomorrow) == "2024-03-01")
+        #expect(data.day(at: future).hasData)
+        #expect(data.day(at: future).hourly.isEmpty)
+        #expect(data.day(at: future).samples(for: .temperature, preferences: WeatherPreferences()).isEmpty)
+        #expect(data.day(at: tomorrow).samples(for: .precipitation, preferences: WeatherPreferences()).isEmpty)
+        #expect(data.day(at: tomorrow).samples(for: .probability, preferences: WeatherPreferences()).first?.value == 20)
+        #expect(data.isSaved)
+    }
+
+    @Test("상세 차트는 시간 공백을 이어 그리지 않고 관측과 예보를 분리한다")
+    func forecastDetailChartSeriesAndSelection() throws {
+        let now = try #require(KMACalendar.parseKST(dateString: "20261231", timeString: "2030"))
+        let day = KMACalendar.startOfDayKST(for: now)
+        let end = KMACalendar.addingDaysKST(1, to: day)
+        let observedAt = day.addingTimeInterval(20 * 3600)
+        let provenance = DataProvenance(product: .ultraShortNowcast, issuedAt: observedAt, validAt: observedAt, fetchedAt: now)
+        let observation = CurrentConditions(observedAt: observedAt, temperatureCelsius: 5,
+            apparentTemperature: .calculated(celsius: 3, formula: .kmaWinterWindChillJAGTI),
+            humidityPercent: nil, precipitationType: nil, hourlyPrecipitation: .none,
+            wind: WindVector(), condition: WeatherCondition(sky: .clear), provenance: provenance)
+        let forecasts = [17, 18, 20, 21, 22].map { hour in
+            HourlyForecast(validAt: day.addingTimeInterval(Double(hour) * 3600), temperatureCelsius: 4,
+                apparentTemperature: .unavailable, condition: WeatherCondition(sky: .clear),
+                precipitationProbabilityPercent: 0, hourlyPrecipitation: .unavailable,
+                hourlySnowfall: .unavailable, humidityPercent: nil, wind: WindVector(),
+                primaryProvenance: DataProvenance(product: .shortTermForecast, issuedAt: day, fetchedAt: now))
+        }
+        let detail = ForecastDetailDay(start: day, daily: nil, hourly: forecasts, observation: observation)
+        let preferences = WeatherPreferences()
+        let samples = detail.samples(for: .temperature, preferences: preferences)
+        let groups = ForecastDetailSeries.make(from: samples, now: now)
+        #expect(groups.map { $0.samples.count } == [2, 1, 2])
+        #expect(groups.map(\.isPastForecast) == [true, false, false])
+        #expect(samples.first(where: { $0.id == observedAt })?.reading.isObserved == true)
+        #expect(detail.samples(for: .probability, preferences: preferences).count == forecasts.count)
+        #expect(detail.samples(for: .apparent, preferences: preferences).first?.value == 3)
+        #expect(detail.samples(for: .precipitation, preferences: preferences).count == 1)
+        #expect(ForecastDetailSample.nearest(to: day.addingTimeInterval(19 * 3600), in: samples) == nil)
+        #expect(ForecastDetailSample.nearest(to: now, in: samples)?.id == observedAt)
+        #expect(ForecastDetailSeries.gaps(in: day..<end, samples: samples).contains { $0.contains(day.addingTimeInterval(19 * 3600)) })
+        #expect(KMACalendar.isoDateStringKST(for: detail.end) == "2027-01-01")
+    }
+}

@@ -5,17 +5,20 @@ public struct DailyForecastCardView: View {
     public let forecasts: [DailyForecast]
     public let currentTemperatureCelsius: Double?
     public let referenceDate: Date
+    public let onSelectDate: ((Date) -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(
         forecasts: [DailyForecast],
         currentTemperatureCelsius: Double?,
-        referenceDate: Date
+        referenceDate: Date,
+        onSelectDate: ((Date) -> Void)? = nil
     ) {
         self.forecasts = forecasts
         self.currentTemperatureCelsius = currentTemperatureCelsius
         self.referenceDate = referenceDate
+        self.onSelectDate = onSelectDate
     }
 
     private var displayedDays: [DailyForecast] {
@@ -68,7 +71,7 @@ public struct DailyForecastCardView: View {
                                 .frame(height: 0.5)
                                 .accessibilityHidden(true)
                         }
-                        DailyForecastRowView(
+                        let row = DailyForecastRowView(
                             day: day,
                             isToday: day.startOfDayKST == today,
                             currentTemperatureCelsius: currentTemperatureCelsius,
@@ -76,8 +79,21 @@ public struct DailyForecastCardView: View {
                             referenceDate: referenceDate,
                             usesStackedAccessibilityLayout: dynamicTypeSize.isAccessibilitySize
                         )
-                        .frame(minHeight: 46)
-                        .padding(.vertical, 3)
+                        if let onSelectDate {
+                            Button {
+                                onSelectDate(day.startOfDayKST)
+                            } label: {
+                                row
+                                    .frame(minHeight: 46)
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("날짜별 상세 날씨 열기")
+                            .accessibilityIdentifier("daily-forecast-\(day.dateKST)")
+                        } else {
+                            row.frame(minHeight: 46).padding(.vertical, 3)
+                        }
                     }
                 }
 

@@ -358,6 +358,8 @@ public struct WeatherWeatherContentStack: View {
     public let isReducedAccuracy: Bool
     public let result: WeatherLoadResult
     public let onHeroScroll: ((Bool) -> Void)?
+    @State private var detailRequest: ForecastDetailRequest?
+    @Environment(\.weatherPreferences) private var preferences
 
     public init(
         locationName: String,
@@ -385,12 +387,23 @@ public struct WeatherWeatherContentStack: View {
             DailyForecastCardView(
                 forecasts: result.freshness.upcomingDailyForecasts,
                 currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
-                referenceDate: result.freshness.evaluatedAt
+                referenceDate: result.freshness.evaluatedAt,
+                onSelectDate: { date in
+                    detailRequest = ForecastDetailRequest(
+                        locationName: locationName,
+                        initialDay: date,
+                        data: ForecastDetailData(result: result)
+                    )
+                }
             )
 
             WeatherMetricsGridView(result: result)
         }
         .environment(\.weatherCardTint, cardTint)
+        .sheet(item: $detailRequest) { request in
+            ForecastDetailView(request: request)
+                .environment(\.weatherPreferences, preferences)
+        }
     }
 
     private var cardTint: Color {

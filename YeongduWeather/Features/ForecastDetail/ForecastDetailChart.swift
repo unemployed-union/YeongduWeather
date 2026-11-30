@@ -1,0 +1,259 @@
+import Charts
+import SwiftUI
+
+struct ForecastDetailChart: View {
+    let day: ForecastDetailDay
+    let samples: [ForecastDetailSample]
+    let metric: ForecastDetailMetric
+    let unit: String
+    let now: Date
+    let selection: Date?
+    let onSelect: (ForecastDetailSample) -> Void
+
+    @ScaledMetric(relativeTo: .caption) private var plotHeight = 190.0
+
+    var body: some View {
+        let domain = yDomain
+        let groups = ForecastDetailSeries.make(from: samples, now: now)
+        let gaps = ForecastDetailSeries.gaps(in: day.start..<day.end, samples: samples)
+        let selected = samples.first { $0.id == selection }
+        let high = samples.max { $0.value < $1.value }
+        let low = samples.min { $0.value < $1.value }
+
+        VStack(alignment: .leading, spacing: 8) {
+            if metric.isTemperature { conditionStrip }
+            Chart {
+                ForEach(gaps, id: \.lowerBound) { gap in
+                    RectangleMark(
+                        xStart: .value("자료 공백 시작", gap.lowerBound),
+                        xEnd: .value("자료 공백 끝", gap.upperBound),
+                        yStart: .value(metric.title, domain.lowerBound),
+                        yEnd: .value(metric.title, domain.upperBound)
+                    )
+                    .foregroundStyle(Color.secondary.opacity(0.10))
+                    .accessibilityHidden(true)
+                }
+
+                ForEach(groups) { series in
+                    ForEach(series.samples) { sample in
+                        marks(for: sample, series: series, lowerBound: domain.lowerBound)
+                    }
+                }
+
+                if day.start <= now && now < day.end {
+                    RuleMark(x: .value("현재 시각", now))
+                        .foregroundStyle(Color.secondary)
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
+                }
+
+                if metric.isTemperature, let high, let low, high.value != low.value {
+                    extremaMark(high, label: "최고", position: .top)
+                    extremaMark(low, label: "최저", position: .bottom)
+                }
+
+                if let selected {
+                    RuleMark(x: .value("선택 시각", selected.id))
+                        .foregroundStyle(Color.accentColor)
+                        .lineStyle(StrokeStyle(lineWidth: 1.5))
+                    PointMark(x: .value("선택 시각", selected.id), y: .value(metric.title, selected.value))
+                        .symbolSize(90)
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .chartXScale(domain: day.start...day.end)
+            .chartYScale(domain: domain)
+            .chartXAxis {
+                AxisMarks(values: [0, 6, 12, 18].map { day.start.addingTimeInterval(Double($0) * 3600) }) { tick in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
+                    AxisTick()
+                    AxisValueLabel {
+                        if let date = tick.as(Date.self) {
+                            Text(WeatherPresentationFormatter.hourSlotLabelKST(for: date, now: day.end))
+                                .font(.caption2.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            .chartYAxis {
+                AxisMarks(position: .trailing, values: .automatic(desiredCount: 5)) { tick in
+                    AxisGridLine()
+                    AxisValueLabel {
+                        if let value = tick.as(Double.self) {
+                            Text(axisLabel(value)).font(.caption2.monospacedDigit())
+                        }
+                    }
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geometry in
+                    if let plot = proxy.plotFrame {
+                        let frame = geometry[plot]
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            .gesture(SpatialTapGesture().onEnded { event in
+                                select(at: event.location.x, proxy: proxy)
+                            })
+                            .simultaneousGesture(
+                                DragGesture(minimumDistance: 8)
+                                    .onChanged { event in
+                                        guard abs(event.translation.width) > abs(event.translation.height) else { return }
+                                        select(at: event.location.x, proxy: proxy)
+                                    }
+                            )
+                            .frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY)
+                    }
+                }
+            }
+            .frame(height: min(plotHeight, 280))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(metric.title + " 시간별 차트")
+            .accessibilityIdentifier("forecast-chart-\(metric.rawValue)")
+            .accessibilityValue(accessibilityValue(selected))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment:
+                    if let point = samples.first(where: { $0.id > (selection ?? .distantPast) }) { onSelect(point) }
+                case .decrement:
+                    if let point = samples.last(where: { $0.id < (selection ?? .distantFuture) }) { onSelect(point) }
+                @unknown default:
+                    break
+                }
+            }
+
+            if let selected {
+                Text(accessibilityValue(selected))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityIdentifier("forecast-chart-selected-time-\(metric.rawValue)")
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { legend(gaps: !gaps.isEmpty) }
+                VStack(alignment: .leading, spacing: 4) { legend(gaps: !gaps.isEmpty) }
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func legend(gaps: Bool) -> some View {
+        if samples.contains(where: { $0.reading.isObserved }) {
+            Label("관측", systemImage: "diamond.fill")
+        }
+        if samples.contains(where: { !$0.reading.isObserved }) {
+            Label("예보", systemImage: "circle")
+        }
+        if day.start <= now && now < day.end {
+            Label("현재 시각", systemImage: "line.vertical")
+        }
+        if gaps {
+            Label("수치 없음", systemImage: "square.dashed")
+        }
+    }
+
+    private var conditionStrip: some View {
+        // Use only the available readings nearest each time, at most one per 3-hour sector.
+        let readings = Dictionary(grouping: samples) { Int($0.id.timeIntervalSince(day.start) / 10_800) }
+        return HStack(spacing: 0) {
+            ForEach(0..<8) { sector in
+                Group {
+                    if let sample = readings[sector]?.first {
+                        WeatherConditionIconView(condition: sample.reading.condition,
+                            isDaytime: WeatherSceneTheme.isDaytimeKST(at: sample.id), font: .footnote)
+                            .opacity(!sample.reading.isObserved && sample.id < now ? 0.6 : 1)
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 22)
+            }
+        }
+        .padding(.trailing, 28)
+        .accessibilityHidden(true)
+    }
+
+    private var yDomain: ClosedRange<Double> {
+        if metric.isPercentage { return 0...100 }
+        let low = samples.map(\.value).min() ?? 0
+        let high = samples.map(\.value).max() ?? 0
+        if metric.isTemperature {
+            return (floor(low / 5) * 5 - 5)...(ceil(high / 5) * 5 + 5)
+        }
+        return 0...max(1, ceil(high * 1.12))
+    }
+
+    @ChartContentBuilder
+    private func marks(for sample: ForecastDetailSample, series: ForecastDetailSeries, lowerBound: Double) -> some ChartContent {
+        let time = PlottableValue.value("시각", sample.id)
+        let value = PlottableValue.value(metric.title, sample.value)
+        let color = metric.isTemperature ? temperatureColor(sample.value) : .teal
+        let opacity = series.isPastForecast ? 0.48 : 1.0
+        let group = PlottableValue.value("자료 구간", series.id.timeIntervalSinceReferenceDate)
+
+        if metric.usesBars && sample.value > 0 {
+            BarMark(x: time, y: value, width: .fixed(7))
+                .foregroundStyle(color.opacity(opacity * 0.75))
+        } else if !metric.usesBars && series.samples.count > 1 {
+            if metric.isTemperature {
+                AreaMark(x: time, yStart: .value("기준", lowerBound), yEnd: value, series: group)
+                    .foregroundStyle(
+                        LinearGradient(colors: [.teal.opacity(opacity * 0.26), .blue.opacity(opacity * 0.04)],
+                                       startPoint: .top, endPoint: .bottom)
+                    )
+            }
+            LineMark(x: time, y: value, series: group)
+                .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, dash: series.isPastForecast ? [4, 4] : []))
+                .foregroundStyle(lineGradient(opacity: opacity))
+                .alignsMarkStylesWithPlotArea()
+        }
+
+        PointMark(x: time, y: value)
+            .symbol(sample.reading.isObserved ? .diamond : .circle)
+            .symbolSize(sample.reading.isObserved ? 48 : 15)
+            .foregroundStyle(color.opacity(opacity))
+    }
+
+    private func extremaMark(_ point: ForecastDetailSample, label: String, position: AnnotationPosition) -> some ChartContent {
+        PointMark(x: .value("시각", point.id), y: .value(metric.title, point.value))
+            .symbolSize(38)
+            .foregroundStyle(temperatureColor(point.value))
+            .annotation(position: position, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            }
+    }
+
+    private func lineGradient(opacity: Double) -> LinearGradient {
+        let low = yDomain.lowerBound
+        let high = yDomain.upperBound
+        let colors = metric.isTemperature
+            ? [temperatureColor(high), temperatureColor((high + low) / 2), temperatureColor(low)]
+            : [.teal, .teal]
+        return LinearGradient(colors: colors.map { $0.opacity(opacity) }, startPoint: .top, endPoint: .bottom)
+    }
+
+    private func temperatureColor(_ value: Double) -> Color {
+        let celsius = unit == "°F" ? (value - 32) * 5 / 9 : value
+        return WeatherSceneTheme.color(forTemperatureCelsius: celsius)
+    }
+
+    private func select(at x: CGFloat, proxy: ChartProxy) {
+        guard let time: Date = proxy.value(atX: x),
+              let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
+        onSelect(point)
+    }
+
+    private func axisLabel(_ value: Double) -> String {
+        let number = value.formatted(.number.precision(.fractionLength(0...1)))
+        return number + (metric.isTemperature ? "°" : unit)
+    }
+
+    private func accessibilityValue(_ selected: ForecastDetailSample?) -> String {
+        guard let selected else { return "조절하여 제공 시각을 선택하세요" }
+        let label = selected.reading.isObserved ? "관측" : "예보"
+        return "\(WeatherPresentationFormatter.clockHMStringKST(for: selected.id)) \(label), \(axisLabel(selected.value))"
+    }
+}

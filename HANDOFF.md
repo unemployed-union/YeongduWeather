@@ -1,5 +1,25 @@
 # YeongduWeather 인수인계
 
+## 8단계 날짜별 상세 날씨
+
+2026-11-30 (KST). 메인 일별 예보 행은 지역명, 선택 날짜와 현재 `WeatherLoadResult`를 네이티브 대형 시트에 전달한다. 상세 내부에서 날짜·지표·선택 시각을 바꾸며 조회 화면의 스크롤과 지역을 유지한다.
+
+- `DailyForecastCardView.swift`와 `WeatherDashboardView.swift`의 `WeatherWeatherContentStack`이 진입점이다. `ForecastDetailData.swift`는 기존 스냅샷을 KST 날짜별로 그룹화한다. 날짜 전환은 로컬 선택이므로 추가 요청·응답 경합이나 키 변경이 없다.
+- `ForecastDetailView.swift`는 날짜 선택과 자동 스크롤, 관측/예보 요약, 기상 상태·기온·강수·바람·습도 및 데이터가 있는 적설·파고 메뉴를 제공한다. 시간별 데이터가 없는 중기 날짜에는 일별·반일 자료를 사용한다.
+- `ForecastDetailChart.swift`는 Swift Charts로 날짜 전체의 시간축, 우측 값 축, 결과가 있는 시각 선택, 기온 극값, 현재 시각, 결측 음영을 표현한다. 실제 관측점과 예보점은 모양을 다르게 하고 지나간 예보는 옅은 점선으로 나타낸다. 시간 간격이 한 시간보다 길거나 출처가 달라지면 선을 끊는다. 체감온도는 기존 결과와 산출식 출처를 사용하며, 강수 범위·미만·정성 값은 별도 목록에 표기한다. [Swift Charts](https://developer.apple.com/documentation/charts), [Apple 차트 가이드라인](https://developer.apple.com/design/human-interface-guidelines/charts)
+- 관측 이력은 스냅샷의 보존 관측점 범위다. 향후 ASOS는 정해진 관측 지점의 시간 자료, AWS는 지점별 분·시간 자료를 제공한다. 새 연동 시 별도 활용신청, 관측 지점의 거리·위치 변경 이력, 자료 제공 지연과 품질·결측 처리가 필요하다. [ASOS 공공데이터포털](https://www.data.go.kr/data/15139432/openapi.do), [AWS 공공데이터포털](https://www.data.go.kr/data/15139433/openapi.do)
+
+- 체감온도 기존 산출 정책은 여름 기온·상대습도, 겨울 기온·풍속을 사용한다. 겨울은 기온 10°C 이하와 풍속 1.3m/s 이상에서 산출한다. 이번 변경은 계산기와 API 호출 경로를 직접 수정하지 않았다. [기상청 체감온도 산출 기준](https://data.kma.go.kr/climate/windChill/selectWindChillChart.do)
+
+**검증.** iPhone 18 Pro (iOS 27.0) 회귀 테스트 40개 통과. 최종 KST 보정 뒤 관련 정규화·상세 테스트 4개 재실행 통과. 서명 없는 기기용 Release 앱·위젯 통합 빌드 성공. 임시 픽스처 UI 테스트 2건에서 메인 일별 행 진입·닫기, 스크롤 위치 복원, 오늘과 미래 날짜, 날짜 변경 중 시트 유지, 차트 탭·드래그, 체감온도, 강수 메뉴 및 일별 전용 중기를 확인했다. 테스트가 화면 밖 날짜의 hittability를 조회하지 못해 중기 날짜의 고정 시트 검증으로 전환했다. 실제 API·실기기·VoiceOver 및 확대 글꼴의 동작은 미검증이다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
+임시 UI 테스트 결과는 `/tmp/yeongdu-forecast-detail-verified.xcresult`에 있다. 다음 범위는 실제 데이터로 상세 화면과 접근성을 확인하는 것이다.
+
 ## 7단계 기상청 직접 연결과 개인 키 관리
 
 2026-11-30 (KST). 실제 앱은 공공데이터포털에 HTTPS로 직접 연결한다. 키 미등록 상태는 초기 설정을 표시하며, 단기예보 연결을 성공한 후보 키만 저장한다. 중기·특보는 선택 서비스다. Mock은 프리뷰와 테스트 전용이며 이전 Mock 캐시를 실데이터로 읽거나 병합하지 않는다.

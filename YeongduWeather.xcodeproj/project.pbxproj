@@ -6,6 +6,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F73000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
+		F72000000000000000000003 /* ForecastDetailChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000003 /* ForecastDetailChart.swift */; };
+		F72000000000000000000002 /* ForecastDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000002 /* ForecastDetailView.swift */; };
+		F72000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
 		A10000000000000000000004 /* YeongduWeatherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* YeongduWeatherApp.swift */; };
 		A10000000000000000000005 /* YeongduWeatherWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* YeongduWeatherWidget.swift */; };
 		A10000000000000000000006 /* YeongduWeatherWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* YeongduWeatherWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -138,6 +142,9 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F71000000000000000000003 /* ForecastDetailChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailChart.swift; sourceTree = "<group>"; };
+		F71000000000000000000002 /* ForecastDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailView.swift; sourceTree = "<group>"; };
+		F71000000000000000000001 /* ForecastDetailData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailData.swift; sourceTree = "<group>"; };
 		A10000000000000000000001 /* YeongduWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YeongduWeatherApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* YeongduWeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YeongduWeatherWidget.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -201,6 +208,16 @@
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
+		F74000000000000000000001 /* ForecastDetail */ = {
+			isa = PBXGroup;
+			children = (
+				F71000000000000000000001 /* ForecastDetailData.swift */,
+				F71000000000000000000002 /* ForecastDetailView.swift */,
+				F71000000000000000000003 /* ForecastDetailChart.swift */,
+			);
+			path = ForecastDetail;
+			sourceTree = "<group>";
+		};
 		A10000000000000000000009 = {
 			isa = PBXGroup;
 			children = (
@@ -399,6 +416,7 @@
 			isa = PBXGroup;
 			children = (
 				C20000000000000000000004 /* Dashboard */,
+				F74000000000000000000001 /* ForecastDetail */,
 				C20000000000000000000005 /* Locations */,
 				E20000000000000000000001 /* Settings */,
 				C20000000000000000000006 /* PreviewSupport */,
@@ -565,6 +583,9 @@
 				C30000000000000000000008 /* WeatherHeroHeaderView.swift in Sources */,
 				C30000000000000000000009 /* HourlyForecastStripView.swift in Sources */,
 				C3000000000000000000000A /* DailyForecastCardView.swift in Sources */,
+				F72000000000000000000003 /* ForecastDetailChart.swift in Sources */,
+				F72000000000000000000002 /* ForecastDetailView.swift in Sources */,
+				F72000000000000000000001 /* ForecastDetailData.swift in Sources */,
 				C3000000000000000000000B /* WeatherMetricsGridView.swift in Sources */,
 				C3000000000000000000000C /* WeatherDashboardView.swift in Sources */,
 				C3000000000000000000000D /* LocationsManagementView.swift in Sources */,
@@ -652,6 +673,7 @@
 				B50000000000000000000014 /* WeatherRepositoryAndCacheTests.swift in Sources */,
 				C5000000000000000000000F /* LocationsAndDashboardViewModelTests.swift in Sources */,
 				D50000000000000000000006 /* WeatherWidgetTests.swift in Sources */,
+				F73000000000000000000001 /* ForecastDetailData.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
