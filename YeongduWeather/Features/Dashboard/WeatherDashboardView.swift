@@ -25,7 +25,8 @@ public struct WeatherDashboardView: View {
                         LocationWeatherPageView(
                             page: page,
                             viewModel: viewModel,
-                            bottomSafeAreaInset: geometry.safeAreaInsets.bottom
+                            bottomSafeAreaInset: geometry.safeAreaInsets.bottom,
+                            safeTop: geometry.frame(in: .global).minY
                         )
                         .frame(height: viewport.size.height)
                         .tag(page)
@@ -71,16 +72,24 @@ public struct LocationWeatherPageView: View {
     public let page: WeatherPageSelection
     @Bindable public var viewModel: WeatherAppViewModel
     private let bottomSafeAreaInset: CGFloat
+    private let safeTop: CGFloat?
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsCompactHeader = false
     @State private var compactHeaderHeight: CGFloat = 100
+    @State private var compactHeaderTopInset: CGFloat = 0
 
-    public init(page: WeatherPageSelection, viewModel: WeatherAppViewModel, bottomSafeAreaInset: CGFloat = 0) {
+    public init(
+        page: WeatherPageSelection,
+        viewModel: WeatherAppViewModel,
+        bottomSafeAreaInset: CGFloat = 0,
+        safeTop: CGFloat? = nil
+    ) {
         self.page = page
         self.viewModel = viewModel
         self.bottomSafeAreaInset = bottomSafeAreaInset
+        self.safeTop = safeTop
     }
 
     private var phase: PageWeatherLoadPhase {
@@ -156,6 +165,7 @@ public struct LocationWeatherPageView: View {
                     isCurrentLocation: page == .currentLocation,
                     result: result
                 )
+                    .padding(.top, compactHeaderTopInset)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         compactHeaderHeight = $0
                     }
@@ -166,6 +176,12 @@ public struct LocationWeatherPageView: View {
         }
         .refreshable {
             await viewModel.refreshPage(page, forceRefresh: true)
+        }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            let pageTop = geometry.frame(in: .global).minY
+            return max(0, (safeTop ?? pageTop) - pageTop)
+        } action: { inset in
+            compactHeaderTopInset = inset
         }
         .ignoresSafeArea(.container, edges: .bottom)
     }

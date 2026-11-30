@@ -133,3 +133,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WidgetDailyForecastRows`의 요일 열과 아이콘 열을 좁혀 아이콘과 최저기온을 요일 쪽으로 이동했다. 확보된 폭은 기온 막대에 사용한다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면 실표시는 미확인이다.
+
+### 6.22 스크롤 축약 헤더 잘림 보정
+
+- `WeatherDashboardView.swift`에서 대시보드의 상단 안전 영역과 지역 페이지의 시작 위치 차이를 축약 헤더의 상단 여백에 반영했다. 상단 페이드의 높이에도 같은 여백을 포함한다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 현재 위치에서 스크롤한 후의 화면은 미확인이다.
