@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 영두날씨 앱 아이콘
+
+2026-12-01 (KST). 일출과 바람을 형상화한 불투명 1024×1024 PNG를 `YeongduWeather/Assets.xcassets/AppIcon.appiconset`에 추가했다. `project.pbxproj`의 앱 리소스 단계와 Debug·Release 기본 아이콘을 `AppIcon`으로 연결했다. [Apple 앱 아이콘 에셋 카탈로그](https://developer.apple.com/documentation/xcode/configuring-your-app-icon)
+
+`xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' CODE_SIGN_IDENTITY=- build`로 앱·위젯 빌드가 통과했다. 시뮬레이터 설치, 빌드된 120px 아이콘, 앱 번들의 `CFBundleIconName`을 확인했다. 실제 홈 화면의 아이콘 표시와 실기기 설치는 미검증이다.
+
 ## 설정형 잠금 화면 날씨 위젯
 
 - `YeongduWeatherWidget.swift`의 기존 확장에 `WidgetBundle`을 두고 갤러리 항목 **잠금 화면 날씨**를 추가했다. 기존 홈 화면과 이전에 배치한 잠금 화면 위젯은 기존 위젯 식별자를 사용한다.
