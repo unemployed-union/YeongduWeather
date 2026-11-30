@@ -88,3 +88,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherWidgetTimelineAssembler`는 각 엔트리의 KST 날짜 이후 예보에서 최대 5일을 전달한다. `WeatherWidgetEntry`의 미리보기도 내일부터 시작한다. `LargeWeatherWidgetView`는 오늘 행과 현재 기온 점이 빠진 일별 목록을 표시한다.
 - iPhone 18 Pro 통합 빌드 및 `xcodebuild test -only-testing:YeongduWeatherTests/WeatherWidgetTests` 통과. 위젯 관련 6건을 실행했고, 날짜 5개의 순서를 검증했다. 홈 화면 실표출은 미확인이다.
+
+### 6.13 시간대별 배경 방향
+
+- `WeatherBackdrop.swift`의 하늘·새벽/저녁·주간 광원, `SavedLocationCardRow`와 `WidgetAtmosphericBackground`의 배경을 위에서 아래로 흐르는 그라데이션으로 바꿨다. 위젯 틴트 모드는 시스템 배경을 사용한다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 시간대별 화면과 홈 화면 위젯 실표출은 미확인이다.

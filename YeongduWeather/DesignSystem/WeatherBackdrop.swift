@@ -60,11 +60,10 @@ struct WeatherBackdrop: View {
             if !reduceTransparency {
                 Rectangle()
                     .fill(
-                        RadialGradient(
+                        LinearGradient(
                             colors: [twilight.color.opacity(twilight.intensity), .clear],
-                            center: UnitPoint(x: twilight.isMorning ? 0.16 : 0.84, y: 0.39),
-                            startRadius: 5,
-                            endRadius: 320
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.55)
                         )
                     )
                     .opacity(theme.kind == .neutral ? 0 : 1)
@@ -85,7 +84,7 @@ struct WeatherBackdrop: View {
     }
 
     private func gradient(_ theme: WeatherSceneTheme) -> some View {
-        LinearGradient(colors: theme.gradientStops, startPoint: .topLeading, endPoint: .bottom)
+        LinearGradient(colors: theme.gradientStops, startPoint: .top, endPoint: .bottom)
     }
 }
 
@@ -158,19 +157,12 @@ private struct WeatherAtmosphereView: View {
     }
 
     private func drawLight(in context: GraphicsContext, size: CGSize) {
-        let origin = CGPoint(x: size.width * 0.78, y: size.height * 0.13)
-        let radius = min(size.width * 0.48, 260)
         context.fill(
             Path(CGRect(origin: .zero, size: size)),
-            with: .radialGradient(
-                Gradient(stops: [
-                    .init(color: Color(red: 1, green: 0.93, blue: 0.82).opacity(0.82), location: 0),
-                    .init(color: Color(red: 0.81, green: 0.90, blue: 1).opacity(0.28), location: 0.25),
-                    .init(color: .clear, location: 1),
-                ]),
-                center: origin,
-                startRadius: 0,
-                endRadius: radius
+            with: .linearGradient(
+                Gradient(colors: [Color(red: 1, green: 0.93, blue: 0.82).opacity(0.28), .clear]),
+                startPoint: .zero,
+                endPoint: CGPoint(x: 0, y: size.height * 0.42)
             )
         )
     }

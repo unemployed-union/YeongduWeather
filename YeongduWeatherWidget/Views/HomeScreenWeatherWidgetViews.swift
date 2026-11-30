@@ -18,11 +18,10 @@ struct WidgetAtmosphericBackground: View {
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                RadialGradient(
+                LinearGradient(
                     colors: [theme.ambientAccent.opacity(0.20), .clear],
-                    center: UnitPoint(x: 0.88, y: 0.12),
-                    startRadius: 0,
-                    endRadius: 180
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.6)
                 )
                 LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.13)], startPoint: .top, endPoint: .bottom)
             }

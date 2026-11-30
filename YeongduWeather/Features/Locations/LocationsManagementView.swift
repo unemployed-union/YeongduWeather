@@ -338,8 +338,8 @@ private struct SavedLocationCardRow: View {
                 .fill(
                     LinearGradient(
                         colors: rowTheme.gradientStops,
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
                 )
         )
