@@ -71,7 +71,7 @@ struct SmallWeatherWidgetView: View {
                 font: .headline
             )
 
-            WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: 46)
+            WidgetCurrentTemperature(weather: weather, unit: entry.temperatureUnit, size: 49)
 
             Spacer(minLength: 4)
 
@@ -113,7 +113,7 @@ struct MediumWeatherWidgetView: View {
         switch entry.contentState {
         case .loaded(let weather):
             VStack(alignment: .leading, spacing: 6) {
-                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 34)
+                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 36)
 
                 WidgetForecastDivider()
 
@@ -156,7 +156,7 @@ struct LargeWeatherWidgetView: View {
         switch entry.contentState {
         case .loaded(let weather):
             VStack(alignment: .leading, spacing: 8) {
-                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 46)
+                WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 49)
 
                 WidgetForecastDivider()
 
@@ -302,7 +302,7 @@ private struct WidgetCurrentTemperature: View {
 
     var body: some View {
         Text(WeatherPresentationFormatter.degreeText(weather.temperatureCelsius, unit: unit))
-            .font(.system(size: size, weight: .regular))
+            .font(.system(size: size, weight: .light))
             .tracking(-size * 0.035)
             .contentTransition(.numericText())
             .foregroundStyle(.white)

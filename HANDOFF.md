@@ -93,3 +93,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WeatherBackdrop.swift`의 하늘·새벽/저녁·주간 광원, `SavedLocationCardRow`와 `WidgetAtmosphericBackground`의 배경을 위에서 아래로 흐르는 그라데이션으로 바꿨다. 위젯 틴트 모드는 시스템 배경을 사용한다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 시간대별 화면과 홈 화면 위젯 실표출은 미확인이다.
+
+### 6.14 현재 기온 크기와 굵기
+
+- `WeatherHeroHeaderView`의 현재 기온을 Light 100pt로 조정했다. 홈 위젯의 `WidgetCurrentTemperature`는 Light이며 Small·Large 49pt, Medium 36pt다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 변경 후 화면은 미확인이다.

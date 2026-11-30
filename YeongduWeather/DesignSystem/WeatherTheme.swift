@@ -8,7 +8,7 @@ public enum WeatherLayoutTokens {
     public static let cardPadding: CGFloat = 16
     public static let maxReadableColumnWidth: CGFloat = 680
     public static let metricTileMinHeight: CGFloat = 154
-    public static let heroTemperatureSize: CGFloat = 96
+    public static let heroTemperatureSize: CGFloat = 100
     public static let controlsSize: CGFloat = 44
     public static let secondaryText = Color.white.opacity(0.78)
 }
