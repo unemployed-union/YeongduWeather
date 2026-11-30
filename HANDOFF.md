@@ -128,3 +128,8 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 
 - `WidgetDailyForecastRows`에서 아이콘 중심을 요일 열 끝과 기온 막대 시작 사이의 중간보다 막대 쪽으로 3pt 이동했다. 요일·기온 열과 막대 폭은 유지했다.
 - iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면 실표시는 미확인이다.
+
+### 6.21 대형 위젯 일별 예보 간격
+
+- `WidgetDailyForecastRows`의 요일 열과 아이콘 열을 좁혀 아이콘과 최저기온을 요일 쪽으로 이동했다. 확보된 폭은 기온 막대에 사용한다.
+- iPhone 18 Pro Debug 앱·위젯 통합 빌드 성공. 홈 화면 실표시는 미확인이다.

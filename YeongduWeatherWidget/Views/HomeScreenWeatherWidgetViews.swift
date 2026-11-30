@@ -398,15 +398,15 @@ private struct WidgetDailyForecastRows: View {
                     Text(WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 28, alignment: .leading)
+                        .frame(width: 22, alignment: .leading)
 
                     WidgetAdaptiveWeatherSymbol(
                         condition: primaryCond,
                         isDaytime: true,
                         font: .caption
                     )
-                    .frame(width: 50)
-                    .offset(x: 24 * (layoutDirection == .rightToLeft ? -1 : 1))
+                    .frame(width: 40)
+                    .offset(x: 14 * (layoutDirection == .rightToLeft ? -1 : 1))
 
                     Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
                         .font(.system(size: 13, weight: .medium))
