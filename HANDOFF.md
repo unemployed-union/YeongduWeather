@@ -20,6 +20,11 @@ xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/p
 - `KMASetupView`에서 키 입력과 표시 버튼을 한 행에 모았다. 주요 버튼 하나가 연결 테스트, 진행 중, 저장 단계에 맞춰 바뀐다. 최초 실행에서는 검사 결과가 나온 뒤 API별 상태를 보여주고, 발급·활용신청 안내는 펼쳐서 볼 수 있다. [Apple 온보딩](https://developer.apple.com/design/human-interface-guidelines/onboarding), [Apple 버튼](https://developer.apple.com/design/human-interface-guidelines/buttons)
 - iPhone 18 Pro 로컬 서명 Debug 통합 빌드와 미등록 첫 화면 캡처를 확인했다. 이 변경 후 실제 키로 연결·저장하는 동작과 실기기 표시는 미검증이다.
 
+### 인증키 입력 행 높이와 붙여넣기
+
+- `KMASetupView`의 입력을 한 줄로 줄이고, 시스템 붙여넣기 버튼을 입력 카드 바깥의 섹션 푸터 오른쪽으로 이동했다.
+- iPhone 18 Pro 로컬 서명 Debug 통합 빌드 및 최초 실행 레이아웃 캡처를 확인했다. 실제 키 붙여넣기는 미검증이다.
+
 ## 6단계 디자인 개선
 
 2026-11-27 (KST). 저장소의 Xcode 27.2, Swift 6, iOS 17.0 최소 배포 버전을 사용한다. 앱과 위젯은 기존 기상청 게이트웨이, 스냅샷, App Group, 지역·단위 설정과 App Intents 구조를 공유한다. Codex와 Antigravity는 루트의 [AGENTS.md](AGENTS.md)를 작업 규칙으로 읽는다. [Google Antigravity 규칙](https://antigravity.google/docs/rules/)

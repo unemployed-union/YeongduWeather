@@ -295,14 +295,18 @@ struct KMASetupView: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel(isVisible ? "입력된 키 숨기기" : "입력된 키 표시")
                 }
-
-                PasteButton(payloadType: String.self) { values in
-                    if let first = values.first { input = first }
-                }
+                .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 6))
             } header: {
                 Text(settings.hasKey ? "새 인증키" : "공공데이터포털 인증키")
             } footer: {
-                Text("일반 인증키로 대한민국 기상청 날씨를 가져옵니다.")
+                VStack(alignment: .leading, spacing: 4) {
+                    PasteButton(payloadType: String.self) { values in
+                        if let first = values.first { input = first }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .trailing)
+
+                    Text("일반 인증키로 대한민국 기상청 날씨를 가져옵니다.")
+                }
             }
             .disabled(isChecking || settings.keychainUnavailable)
 
