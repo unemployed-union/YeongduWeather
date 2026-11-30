@@ -6,6 +6,7 @@ public struct WeatherSettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.kmaSettings) private var kmaSettings
     @State private var didClearCaches = false
 
     public init(viewModel: WeatherAppViewModel) {
@@ -82,11 +83,17 @@ public struct WeatherSettingsView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack {
-                        Text("데이터 모드")
-                        Spacer()
-                        Text(isUsingMockFixtures ? "Mock 픽스처 (API 키 미설정)" : "공개 게이트웨이")
-                            .foregroundStyle(.secondary)
+                    if let kmaSettings {
+                        NavigationLink {
+                            KMASetupView(settings: kmaSettings, isOnboarding: false)
+                        } label: {
+                            Label("기상청 API", systemImage: "key")
+                        }
+                        NavigationLink {
+                            KMAWarningsView()
+                        } label: {
+                            Label("전국 기상특보 발표 목록", systemImage: "exclamationmark.triangle")
+                        }
                     }
 
                     Button {
@@ -136,14 +143,312 @@ public struct WeatherSettingsView: View {
         }
     }
 
-    private var isUsingMockFixtures: Bool {
-        if case .mockFixtures = WeatherServiceFactory.defaultConfiguration() {
-            return true
-        }
-        return false
-    }
+
 }
 
 #Preview("설정 화면") {
     WeatherSettingsView(viewModel: WeatherPreviewFixtures.makeDashboardViewModel())
+}
+
+extension EnvironmentValues {
+    @Entry var kmaSettings: KMASettingsModel? = nil
+}
+
+@MainActor
+@Observable
+final class KMASettingsModel {
+    private let keychain = KMAKeychainStore()
+    private let defaults = UserDefaults.standard
+    private let reportKey = "kma-connection-report-v1"
+    private let widgetReloader = SystemWidgetReloadNotifier()
+
+    private(set) var hasKey = false
+    private(set) var keychainUnavailable = false
+    private(set) var report: KMAConnectionReport?
+    private(set) var revision = 0
+
+    init() {
+        reloadKeychainState()
+        if hasKey, let data = defaults.data(forKey: reportKey) {
+            report = try? JSONDecoder().decode(KMAConnectionReport.self, from: data)
+        }
+    }
+
+    func reloadKeychainState() {
+        do {
+            _ = try keychain.serviceKey()
+            hasKey = true
+            keychainUnavailable = false
+        } catch KMACredentialError.missingServiceKey {
+            hasKey = false
+            keychainUnavailable = false
+        } catch {
+            keychainUnavailable = true
+            return
+        }
+        publishWidgetState()
+    }
+
+    func currentKey() throws -> String {
+        try keychain.serviceKey()
+    }
+
+    func save(candidate: CandidateKMACredential, report: KMAConnectionReport) throws {
+        try keychain.save(candidate, validatedBy: report)
+        hasKey = true
+        keychainUnavailable = false
+        storeReport(report)
+        revision += 1
+        publishWidgetState(forceReload: true)
+    }
+
+    func storeReport(_ report: KMAConnectionReport) {
+        self.report = report
+        defaults.set(try? JSONEncoder().encode(report), forKey: reportKey)
+    }
+
+    func delete() throws {
+        try keychain.delete()
+        hasKey = false
+        report = nil
+        defaults.removeObject(forKey: reportKey)
+        revision += 1
+        publishWidgetState(forceReload: true)
+    }
+
+    private func publishWidgetState(forceReload: Bool = false) {
+        guard let shared = UserDefaults(suiteName: WeatherSnapshotStore.defaultAppGroupIdentifier) else { return }
+        let changed = shared.bool(forKey: KMAWidgetSetup.flag) != hasKey
+        if changed { shared.set(hasKey, forKey: KMAWidgetSetup.flag) }
+        if changed || forceReload { widgetReloader.notifyWeatherWidgetsNeedsReload() }
+    }
+}
+
+struct KMASetupView: View {
+    let settings: KMASettingsModel
+    let isOnboarding: Bool
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var input = ""
+    @State private var isVisible = false
+    @State private var showsRegisteredKey = false
+    @State private var registeredKey: String?
+    @State private var checkedCandidate: CandidateKMACredential?
+    @State private var candidateReport: KMAConnectionReport?
+    @State private var errorMessage: String?
+    @State private var isChecking = false
+    @State private var confirmsDelete = false
+
+    private var canSave: Bool {
+        !settings.keychainUnavailable && !isChecking && checkedCandidate != nil
+            && candidateReport?.statuses[.short] == .connected
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Label("대한민국 기상청 날씨 데이터", systemImage: "cloud.sun")
+                Text("공공데이터포털 일반 인증키로 기상청에 직접 연결합니다. 단기예보 활용신청이 필요하며 중기예보와 기상특보는 선택 사항입니다.")
+                    .foregroundStyle(.secondary)
+            }
+
+            if settings.hasKey {
+                Section("등록된 인증키") {
+                    Text(showsRegisteredKey ? registeredKey ?? "" : "••••••••••••")
+                        .font(.callout.monospaced())
+                        .privacySensitive()
+                        .accessibilityLabel(showsRegisteredKey ? "등록된 인증키 표시됨" : "등록된 인증키 숨김")
+                    Button(showsRegisteredKey ? "등록된 키 숨기기" : "등록된 키 표시",
+                           systemImage: showsRegisteredKey ? "eye.slash" : "eye") {
+                        if showsRegisteredKey {
+                            hideRegisteredKey()
+                        } else {
+                            do {
+                                registeredKey = try settings.currentKey()
+                                showsRegisteredKey = true
+                            } catch {
+                                errorMessage = "키체인에서 등록된 인증키를 읽을 수 없습니다."
+                            }
+                        }
+                    }
+                    Button("등록된 키 연결 테스트") { startCheck(useSavedKey: true) }
+                        .disabled(isChecking || settings.keychainUnavailable)
+                    Button("인증키 삭제", role: .destructive) { confirmsDelete = true }
+                        .disabled(isChecking || settings.keychainUnavailable)
+                }
+            }
+
+            Section(settings.hasKey ? "새 인증키" : "일반 인증키") {
+                Group {
+                    if isVisible {
+                        TextField("공공데이터포털 일반 인증키", text: $input)
+                    } else {
+                        SecureField("공공데이터포털 일반 인증키", text: $input)
+                    }
+                }
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .privacySensitive()
+                PasteButton(payloadType: String.self) { values in
+                    if let first = values.first { input = first }
+                }
+                Button(isVisible ? "입력된 키 숨기기" : "입력된 키 표시",
+                       systemImage: isVisible ? "eye.slash" : "eye") { isVisible.toggle() }
+                Button("연결 테스트") { startCheck(useSavedKey: false) }
+                    .disabled(isChecking || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button(isOnboarding ? "저장 및 시작하기" : "검증된 키로 변경") { save() }
+                    .disabled(!canSave)
+            }
+            .disabled(isChecking || settings.keychainUnavailable)
+
+            if settings.keychainUnavailable {
+                Section {
+                    Text("키체인에 접근할 수 없습니다. 기기를 잠금 해제한 뒤 다시 시도해 주세요.")
+                    Button("키체인 다시 확인") { settings.reloadKeychainState() }
+                }
+            }
+            if let errorMessage {
+                Section {
+                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.red)
+                }
+            }
+
+            Section(candidateReport != nil ? "입력한 키의 연결 상태" : "API 연결 상태") {
+                if isChecking { ProgressView("기상청에 연결 확인 중") }
+                ForEach(KMAPortalAPI.allCases) { api in
+                    let status: KMAConnectionStatus = isChecking ? .checking
+                        : (candidateReport ?? settings.report)?.statuses[api] ?? .unset
+                    LabeledContent(api.title, value: status.title)
+                }
+                if let report = candidateReport ?? settings.report {
+                    LabeledContent(
+                        "마지막 연결 테스트",
+                        value: "\(KMACalendar.baseDateString(for: report.checkedAt)) \(WeatherPresentationFormatter.clockHMStringKST(for: report.checkedAt)) KST"
+                    )
+                }
+            }
+
+            Section("발급 및 활용신청") {
+                Text("공공데이터포털에 로그인한 뒤 아래 서비스의 활용을 신청하세요. 마이페이지의 오픈API 활용신청 현황에서 일반 인증키를 복사해 입력하세요.")
+                ForEach(KMAPortalAPI.allCases) { api in
+                    Link(api.title + (api == .short ? " 활용신청 (필수)" : " 활용신청 (선택)"),
+                         destination: api.portalURL)
+                }
+            }
+        }
+        .navigationTitle(isOnboarding ? "날씨 데이터 설정" : "기상청 API")
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: input) { _, _ in
+            checkedCandidate = nil
+            candidateReport = nil
+            errorMessage = nil
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                isVisible = false
+                hideRegisteredKey()
+            }
+        }
+        .confirmationDialog("등록한 API 인증키를 삭제할까요?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("인증키 삭제", role: .destructive) {
+                do { try settings.delete() }
+                catch { errorMessage = "키체인에서 인증키를 삭제할 수 없습니다." }
+            }
+        }
+    }
+
+    private func hideRegisteredKey() {
+        showsRegisteredKey = false
+        registeredKey = nil
+    }
+
+    private func startCheck(useSavedKey: Bool) {
+        guard !isChecking else { return }
+        let candidate: CandidateKMACredential
+        do {
+            candidate = try CandidateKMACredential(useSavedKey ? settings.currentKey() : input)
+        } catch {
+            errorMessage = useSavedKey ? "등록된 키를 읽을 수 없습니다." : "공공데이터포털의 일반 인증키를 입력해 주세요."
+            return
+        }
+
+        checkedCandidate = nil
+        candidateReport = nil
+        errorMessage = nil
+        isChecking = true
+        let client = KMAUpstreamClient(credentialProvider: candidate, transport: URLSessionKMATransport())
+        Task {
+            let report = await KMAConnectionValidator(client: client).check(at: Date())
+            if useSavedKey {
+                settings.storeReport(report)
+            } else {
+                checkedCandidate = candidate
+                candidateReport = report
+            }
+            isChecking = false
+        }
+    }
+
+    private func save() {
+        guard canSave, let checkedCandidate, let candidateReport,
+              (try? CandidateKMACredential(input).value) == checkedCandidate.value else { return }
+        do {
+            try settings.save(candidate: checkedCandidate, report: candidateReport)
+            input = ""
+            isVisible = false
+            hideRegisteredKey()
+        } catch {
+            errorMessage = "키체인에 인증키를 저장할 수 없습니다."
+        }
+    }
+}
+
+private struct KMAWarningsView: View {
+    @State private var bulletins: [KMAWarningBulletin] = []
+    @State private var status = KMAConnectionStatus.unset
+
+    var body: some View {
+        List {
+            Section {
+                Text("최근 발표된 전국 기상특보 통보문입니다. 현재 발효 현황은 기상청에서 확인할 수 있습니다.")
+                Link("기상청 특보 발효 현황",
+                     destination: URL(string: "https://www.weather.go.kr/w/weather/warning/status.do")!)
+            }
+            if status == .checking {
+                ProgressView("발표 목록 불러오는 중")
+            } else if status != .connected && status != .unset {
+                Label(status.title, systemImage: "exclamationmark.circle")
+            } else if status == .connected && bulletins.isEmpty {
+                Text("조회 기간에 발표된 통보문이 없습니다.")
+            }
+            ForEach(bulletins) { bulletin in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(bulletin.title.value)
+                    Text("발표 \(bulletin.tmFc.value) KST")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("전국 기상특보 발표 목록")
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await reload() }
+        .refreshable { await reload() }
+    }
+
+    private func reload() async {
+        guard status != .checking else { return }
+        status = .checking
+        let client = KMAUpstreamClient(credentialProvider: KMAKeychainStore(), transport: URLSessionKMATransport())
+        do {
+            bulletins = try await client.fetchWarningBulletins(at: Date())
+            status = .connected
+        } catch KMAUpstreamError.noData {
+            bulletins = []
+            status = .connected
+        } catch {
+            status = KMAConnectionStatus(error: error)
+        }
+    }
 }

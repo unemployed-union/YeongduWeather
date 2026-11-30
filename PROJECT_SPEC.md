@@ -7,10 +7,14 @@
 대한민국의 현재 날씨와 예보를 기상청 자료로 보여주는 한국어 iPhone·iPad 앱이다. 사용자는 현재 위치 또는 저장 지역을 선택하고, 한 화면에서 지금의 날씨와 시간별·일별 전망을 본다. 홈 화면 위젯은 같은 지역의 핵심 값을 보여준다. Apple 날씨 앱의 정보 우선순위와 탐색 흐름을 참고한다. YeongduWeather의 색상, 카드 배치, 도형과 모션은 독자적으로 설계한다. [Apple 날씨 사용자 가이드](https://support.apple.com/guide/iphone/check-the-weather-iph1ac0b35f/ios), [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/#copycats)
 
 - **이번 단계** — 설계 문서, SwiftUI 앱 시작 화면, 소형·중형 WidgetKit 자리표시자, 공유 Xcode 스킴.
-- **첫 기능 단계** — 기상청 단기예보 조회 계약 확인, 무인증 픽스처 테스트, 격자 변환, 현재 위치와 수동 선택, 실황·시간별 기본 예보 화면까지 연결. 공개 배포용 실데이터 요청은 서버에서 인증 정보를 관리한다.
+- **첫 기능 단계** — 기상청 단기예보 조회 계약 확인, 무인증 픽스처 테스트, 격자 변환, 현재 위치와 수동 선택, 실황·시간별 기본 예보 화면까지 연결. 개인 인증키를 사용하는 직접 연결 경로는 위의 현재 설정을 따른다.
 - **후속 단계** — 지역 편집, 예보 상세 화면과 조건별 모션, App Groups 및 지역 선택형 위젯, 중기예보·특보 어댑터. 레이더, 대기질, 자외선, 일출·일몰과 앱 알림은 해당 데이터 및 권한을 검증한 뒤 추가한다.
 
 SwiftUI와 시스템 프레임워크만으로 시작한다. Xcode **27.2**, iOS SDK **27.2**, Swift 컴파일러 **6.4**의 Swift 6 언어 모드를 사용한다. 최소 배포 버전은 구성형 위젯과 기본 SwiftUI 화면의 공통 기반인 **iOS 17.0**으로 선택했다. 최신 시각 효과는 공개 API의 가용성을 확인하고 적용하며, 낮은 버전에는 시스템 기본 재질과 정적 배경을 제공한다. [Xcode 지원 표](https://developer.apple.com/xcode/system-requirements/), [Xcode 27.2 릴리스 노트](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_2-release-notes), [구성형 위젯](https://developer.apple.com/documentation/widgetkit/making-a-configurable-widget)
+
+## 개인 인증키로 실제 데이터 사용
+
+최초 실행에서 공공데이터포털 일반 인증키를 입력하고 단기예보 연결을 검증한다. 중기예보와 기상특보는 개별 활용신청이 필요한 선택 서비스다. 앱은 HTTPS로 직접 요청하고 기기의 Keychain에 키를 보관한다. 위젯은 앱이 작성한 공용 스냅샷을 읽는다. 세 서비스의 포털 페이지는 개발계정 신청 가능 트래픽을 각각 10,000으로 안내하며 승인 한도는 계정에서 확인한다. [단기예보](https://www.data.go.kr/data/15084084/openapi.do), [중기예보](https://www.data.go.kr/data/15059468/openapi.do), [기상특보](https://www.data.go.kr/data/15000415/openapi.do?lang=ko)
 
 ## 기상청 데이터 제품
 
@@ -21,7 +25,7 @@ SwiftUI와 시스템 프레임워크만으로 시작한다. Xcode **27.2**, iOS 
 | 초단기실황 `getUltraSrtNcst` | 대표 AWS 기온·습도·바람·강수량·강수형태 | 공공데이터포털은 매시 정시 `base_time`. API허브 격자 실황은 10분 간격. 값은 사용자 위치의 직접 관측 대신 격자에 대응하는 대표 관측이다. [단기예보 조회서비스](https://www.data.go.kr/data/15084084/openapi.do), [API허브 예특보](https://apihub.kma.go.kr/apiList.do?seqApi=10) |
 | 초단기예보 `getUltraSrtFcst` | 기온·하늘상태·강수형태·1시간 강수량·낙뢰·습도·바람 | 지점 조회의 기본 회차는 매시 30분으로 두고 포털 배포 시각을 실측한다. 유효시각은 1시간 단위, 약 6시간 범위. 10분 간격으로 생산하는 API허브 격자 제품에는 2026-06-23 12 KST 이후 강수확률(`POP`)이 문서화돼 있다. 날씨누리는 11월 2일부터 초단기 1시간 신적설을 제공한다. 선택한 지점 API에서 두 항목을 사용하려면 실제 필드를 확인한다. [단기예보 조회서비스](https://www.data.go.kr/data/15084084/openapi.do), [API허브 예특보](https://apihub.kma.go.kr/apiList.do?seqApi=10), [기상청 2026-11-26 보도자료](https://www.kma.go.kr/kma/servlet/NeoboardProcess?bid=press&fno=3&k=ATC202611260821023_89e8f89e-d2da-48ab-a91d-329598126fae.pdf&mode=download&num=1194778&ses=USERSESSION) |
 | 단기예보 `getVilageFcst` 및 버전 `getFcstVersion` | 시간대별 기온·하늘상태·강수형태·확률·양·신적설·습도·바람, 일 최고·최저 기온, 예보판 식별 보조 | 02·05·08·11·14·17·20·23시 발표. 5 km 격자. 기본 구간은 1시간 간격이다. 확대 공지와 자료 설명에 따르면 02~14시 회차의 글피, 17~23시 회차의 그글피는 3시간 간격이며 강수량·신적설·풍속에 정성 코드가 들어간다. 종단 날짜와 간격은 수신 시각 목록으로 판정한다. [단기예보 조회서비스](https://www.data.go.kr/data/15084084/openapi.do), [API 변경 공지](https://apihub.kma.go.kr/notice.do?seqNotice=33), [자료 설명](https://data.kma.go.kr/data/rmt/rmtList.do?code=420&pgmNo=572) |
-| 기존 중기예보 `getMidLandFcst`, `getMidTa`, `getMidFcst` | 광역 육상 하늘상태·강수확률, 도시별 최고·최저, 별도 전망문 | 공공데이터포털의 기존 문서는 06·18시 회차, 최근 24시간 조회, 광역·도시별 `regId`, 오전·오후 또는 일별 필드를 안내한다. 설명의 예보 종료일과 개별 필드가 다를 수 있어 날짜 범위와 가용성은 실제 응답 검증 후 확정한다. [중기예보 조회서비스](https://www.data.go.kr/data/15059468/openapi.do) |
+| 기존 중기예보 `getMidLandFcst`, `getMidTa`, `getMidFcst` | 광역 육상 하늘상태·강수확률, 도시별 최고·최저, 별도 전망문 | 11월 26일까지 06·18시, 11월 27일부터 18시 한 회차를 조회한다. 최근 24시간 조회, 광역·도시별 `regId`, 오전·오후 또는 일별 필드를 사용한다. 설명의 예보 종료일과 개별 필드가 다를 수 있어 날짜 범위와 가용성은 실제 응답 검증 후 확정한다. [중기예보 조회서비스](https://www.data.go.kr/data/15059468/openapi.do) |
 | 상세 디지털 중기예보 | 5 km 육상 격자 예보와 강수 가능성 단계·변화 경향 | 기상청은 2026-11-26 시행을 발표했다. 매일 18시, 발표일 기준 5~7일 후 3~6시간·8~10일 후 6시간 간격이다. 날씨누리·날씨알리미 제공이 확인됐으며 앱에서 연동할 공개 엔드포인트, 스키마와 권한은 확인이 필요하다. [기상청 시행 발표](https://www.kma.go.kr/kma/servlet/NeoboardProcess?bid=press&fno=3&k=ATC202611260821023_89e8f89e-d2da-48ab-a91d-329598126fae.pdf&mode=download&num=1194778&ses=USERSESSION) |
 | 기상특보 조회서비스 | 주의보·경보, 특보 통보문·발효 현황·예비특보 | 수시 발표를 조회한다. 격자와 별도의 특보 구역 코드와 발표·발효·해제 시각이 필요하다. 특보 카드에는 원문과 출처를 연결한다. [기상특보 조회서비스](https://www.data.go.kr/data/15000415/openapi.do) |
 | 기상청 레이더 초단기 강수예측 | 강수량 공역의 관측·예측 프레임 | MOTION 자료는 10분 간격으로 최대 6시간 예측한다. API허브 PNG와 별도 신청 BIN 경로가 문서화돼 있다. 지도 구현은 프레임 투영·범례·권리·트래픽 확인이 필요하다. [기상청 기상기후데이터 안내서, 레이더](https://www.kma.go.kr/weatherclimate_data/2026_data_wc.pdf) |

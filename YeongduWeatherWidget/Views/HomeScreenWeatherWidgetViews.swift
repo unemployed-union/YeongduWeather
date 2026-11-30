@@ -50,6 +50,14 @@ struct SmallWeatherWidgetView: View {
                 message: message,
                 isCompact: true
             )
+        case .needsAPIKey:
+            HomeWidgetFallbackStateView(
+                title: entry.locationTitle,
+                isCurrentLocation: false,
+                icon: "key",
+                message: "앱에서 API 키를 등록해 주세요.",
+                isCompact: true
+            )
         case .unavailable(let message):
             HomeWidgetFallbackStateView(
                 title: entry.locationTitle,
@@ -135,6 +143,14 @@ struct MediumWeatherWidgetView: View {
                 isCompact: false
             )
 
+        case .needsAPIKey:
+            HomeWidgetFallbackStateView(
+                title: entry.locationTitle,
+                isCurrentLocation: false,
+                icon: "key",
+                message: "앱에서 API 키를 등록해 주세요.",
+                isCompact: false
+            )
         case .unavailable(let message):
             HomeWidgetFallbackStateView(
                 title: entry.locationTitle,
@@ -187,6 +203,14 @@ struct LargeWeatherWidgetView: View {
                 isCompact: false
             )
 
+        case .needsAPIKey:
+            HomeWidgetFallbackStateView(
+                title: entry.locationTitle,
+                isCurrentLocation: false,
+                icon: "key",
+                message: "앱에서 API 키를 등록해 주세요.",
+                isCompact: false
+            )
         case .unavailable(let message):
             HomeWidgetFallbackStateView(
                 title: entry.locationTitle,

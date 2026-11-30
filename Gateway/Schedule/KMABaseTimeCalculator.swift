@@ -40,7 +40,7 @@ public struct KMADeliveryDelayPolicy: Codable, Hashable, Sendable {
     public let ultraShortForecastDelaySeconds: TimeInterval
     /// 단기예보: `02, 05, 08, 11, 14, 17, 20, 23`시 발표 후 지연(초). 기본 10분(`HH:10`).
     public let shortTermForecastDelaySeconds: TimeInterval
-    /// 중기예보: `06, 18`시 발표 후 지연(초). 기본 10분(`06:10`, `18:10`).
+    /// 중기예보 발표 후 조회 여유 시간. 2026-11-27부터 18시 회차만 사용한다.
     public let midTermForecastDelaySeconds: TimeInterval
 
     public init(
@@ -74,7 +74,7 @@ public struct KMADeliveryDelayPolicy: Codable, Hashable, Sendable {
 /// KST 기준 기상청 상품별 발표 슬롯 및 실제 조회 가능 시각 계산기
 public struct KMABaseTimeCalculator: Sendable {
     private static let shortTermHours = [2, 5, 8, 11, 14, 17, 20, 23]
-    private static let midTermHours = [6, 18]
+    private static let midTermEveningOnlyFrom = KMACalendar.parseKST(dateString: "20261127", timeString: "0000")!
 
     public let delayPolicy: KMADeliveryDelayPolicy
 
@@ -87,7 +87,6 @@ public struct KMABaseTimeCalculator: Sendable {
     public func latestAvailableSlot(for product: WeatherProduct, at referenceDate: Date) -> KMABaseSlot {
         let dayStart = KMACalendar.startOfDayKST(for: referenceDate)
         let delay = delayPolicy.delaySeconds(for: product)
-        let schedule = dailySlotSchedule(for: product)
 
         var bestIssuedAt: Date?
         for dayOffset in [-2, -1, 0] {
@@ -96,7 +95,7 @@ public struct KMABaseTimeCalculator: Sendable {
             guard let year = dayComps.year, let month = dayComps.month, let day = dayComps.day else {
                 continue
             }
-            for (hour, minute) in schedule {
+            for (hour, minute) in dailySlotSchedule(for: product, on: baseDay) {
                 guard let issuedAt = KMACalendar.makeDateKST(
                     year: year,
                     month: month,
@@ -132,7 +131,7 @@ public struct KMABaseTimeCalculator: Sendable {
         case .shortTermForecast:
             stepHours = -3
         case .midTermLandForecast, .midTermTemperatureForecast, .midTermOutlook:
-            stepHours = -12
+            return latestAvailableSlot(for: slot.product, at: slot.availableAt.addingTimeInterval(-1))
         }
         let prevIssued = KMACalendar.addingHoursKST(stepHours, to: slot.issuedAt)
         return makeSlot(product: slot.product, issuedAt: prevIssued)
@@ -142,7 +141,6 @@ public struct KMABaseTimeCalculator: Sendable {
     public func nextAvailableDate(for product: WeatherProduct, after referenceDate: Date) -> Date {
         let dayStart = KMACalendar.startOfDayKST(for: referenceDate)
         let delay = delayPolicy.delaySeconds(for: product)
-        let schedule = dailySlotSchedule(for: product)
 
         for dayOffset in [-1, 0, 1, 2] {
             let baseDay = KMACalendar.addingDaysKST(dayOffset, to: dayStart)
@@ -150,7 +148,7 @@ public struct KMABaseTimeCalculator: Sendable {
             guard let year = dayComps.year, let month = dayComps.month, let day = dayComps.day else {
                 continue
             }
-            for (hour, minute) in schedule {
+            for (hour, minute) in dailySlotSchedule(for: product, on: baseDay) {
                 guard let issuedAt = KMACalendar.makeDateKST(
                     year: year,
                     month: month,
@@ -181,7 +179,7 @@ public struct KMABaseTimeCalculator: Sendable {
         )
     }
 
-    private func dailySlotSchedule(for product: WeatherProduct) -> [(hour: Int, minute: Int)] {
+    private func dailySlotSchedule(for product: WeatherProduct, on day: Date) -> [(hour: Int, minute: Int)] {
         switch product {
         case .ultraShortNowcast:
             return (0..<24).map { ($0, 0) }
@@ -190,7 +188,7 @@ public struct KMABaseTimeCalculator: Sendable {
         case .shortTermForecast:
             return Self.shortTermHours.map { ($0, 0) }
         case .midTermLandForecast, .midTermTemperatureForecast, .midTermOutlook:
-            return Self.midTermHours.map { ($0, 0) }
+            return day >= Self.midTermEveningOnlyFrom ? [(18, 0)] : [(6, 0), (18, 0)]
         }
     }
 }

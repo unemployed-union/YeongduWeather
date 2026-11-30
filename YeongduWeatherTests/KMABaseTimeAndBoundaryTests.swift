@@ -38,6 +38,33 @@ struct KMABaseTimeAndBoundaryTests {
         #expect(calculator.latestAvailableSlot(for: .midTermLandForecast, at: at0610).tmFcString == "202611260600")
     }
 
+    @Test("중기예보 정책 변경 후 06시 회차를 건너뛴다")
+    func midTermEveningOnlyTransition() throws {
+        let before = try #require(KMACalendar.parseKST(dateString: "20261127", timeString: "1809"))
+        let after = try #require(KMACalendar.parseKST(dateString: "20261127", timeString: "1810"))
+        let product = WeatherProduct.midTermLandForecast
+        #expect(calculator.latestAvailableSlot(for: product, at: before).tmFcString == "202611261800")
+        #expect(calculator.nextAvailableDate(for: product, after: before) == after)
+        let current = calculator.latestAvailableSlot(for: product, at: after)
+        #expect(current.tmFcString == "202611271800")
+        #expect(calculator.previousSlot(before: current).tmFcString == "202611261800")
+    }
+
+    @Test("단기예보 검증과 선택 API의 권한·호출량 오류를 개별 처리한다")
+    func portalValidationDistinguishesAPIs() async throws {
+        let now = try #require(KMACalendar.parseKST(dateString: "20261130", timeString: "1910"))
+        let client = KMAUpstreamClient(
+            credentialProvider: MockKMACredentialProvider(),
+            transport: SlotRequestRecorder(mode: .optionalRestrictions)
+        )
+        let report = await KMAConnectionValidator(client: client).check(at: now)
+        #expect(report.statuses[.short] == .connected)
+        #expect(report.statuses[.mid] == .forbidden)
+        #expect(report.statuses[.warnings] == .rateLimited)
+        #expect(KMAConnectionStatus(error: KMAUpstreamError.timeout) == .offline)
+        #expect(KMAConnectionStatus(error: KMAUpstreamError.authOrConfigurationFailure(code: "30", message: "")) == .invalidKey)
+    }
+
     @Test("자정, 월말, 연말·연초 경계에서 전일 날짜로 정확히 이월된다")
     func midnightMonthEndAndYearEndBoundaries() throws {
         // 연초 자정 직후: 2027-01-01 00:05 KST
@@ -116,6 +143,7 @@ private actor SlotRequestRecorder: KMAUpstreamTransport {
     enum Mode: Sendable {
         case latestNoDataPreviousSuccess
         case alwaysAuthFailure
+        case optionalRestrictions
     }
 
     nonisolated let isMockTransport: Bool = true
@@ -151,6 +179,15 @@ private actor SlotRequestRecorder: KMAUpstreamTransport {
             """.data(using: .utf8)!
             let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
             return (xml, http)
+
+        case .optionalRestrictions:
+            if op == "getMidLandFcst" || op == "getWthrWrnList" {
+                let code = op == "getMidLandFcst" ? "20" : "22"
+                let xml = "<OpenAPI_ServiceResponse><cmmMsgHeader><returnReasonCode>\(code)</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>"
+                let http = HTTPURLResponse(url: url, statusCode: 403, httpVersion: nil, headerFields: nil)!
+                return (Data(xml.utf8), http)
+            }
+            return try await mockFallback.send(request)
 
         case .latestNoDataPreviousSuccess:
             if op == "getVilageFcst", query["base_date"] == "20261126", query["base_time"] == "0200" {

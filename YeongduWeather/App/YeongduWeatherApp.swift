@@ -8,6 +8,7 @@ struct YeongduWeatherApp: App {
     private let repository: WeatherRepository
     private let locationsStore: SavedLocationsStore
     @State private var viewModel: WeatherAppViewModel
+    @State private var kmaSettings = KMASettingsModel()
 
     init() {
         let repo = WeatherServiceFactory.makeRepository(accessMode: .readWrite)
@@ -27,16 +28,34 @@ struct YeongduWeatherApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WeatherDashboardView(viewModel: viewModel)
+            Group {
+                if kmaSettings.hasKey {
+                    WeatherDashboardView(viewModel: viewModel)
+                } else {
+                    NavigationStack {
+                        KMASetupView(settings: kmaSettings, isOnboarding: true)
+                    }
+                }
+            }
+                .environment(\.kmaSettings, kmaSettings)
                 .onOpenURL { url in
+                    guard kmaSettings.hasKey else { return }
                     Task { await viewModel.handleDeepLink(url) }
+                }
+                .onChange(of: kmaSettings.revision) { _, _ in
+                    guard kmaSettings.hasKey else { return }
+                    Task {
+                        await repository.resetRateLimitCooldown()
+                        await viewModel.refreshPage(viewModel.selectedPage, forceRefresh: true)
+                    }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:
-                        Task { await viewModel.handleSceneBecameActive() }
+                        kmaSettings.reloadKeychainState()
+                        if kmaSettings.hasKey { Task { await viewModel.handleSceneBecameActive() } }
                     case .background:
-                        WeatherBackgroundRefreshManager.scheduleNextRefresh()
+                        if kmaSettings.hasKey { WeatherBackgroundRefreshManager.scheduleNextRefresh() }
                     case .inactive:
                         break
                     @unknown default:
@@ -45,6 +64,7 @@ struct YeongduWeatherApp: App {
                 }
         }
         .backgroundTask(.appRefresh(WeatherBackgroundRefreshManager.taskIdentifier)) {
+            guard (try? KMAKeychainStore().serviceKey()) != nil else { return }
             WeatherBackgroundRefreshManager.scheduleNextRefresh()
             _ = await WeatherBackgroundRefreshManager.performRefresh(
                 repository: repository,

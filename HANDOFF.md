@@ -1,5 +1,20 @@
 # YeongduWeather 인수인계
 
+## 7단계 기상청 직접 연결과 개인 키 관리
+
+2026-11-30 (KST). 실제 앱은 공공데이터포털에 HTTPS로 직접 연결한다. 키 미등록 상태는 초기 설정을 표시하며, 단기예보 연결을 성공한 후보 키만 저장한다. 중기·특보는 선택 서비스다. Mock은 프리뷰와 테스트 전용이며 이전 Mock 캐시를 실데이터로 읽거나 병합하지 않는다.
+
+- `YeongduWeatherApp.swift`와 `WeatherSettingsView.swift`에서 초기 설정, 기존 설정의 키 관리, API별 검증 상태·시각 및 전국 기상특보 발표 목록을 제공한다. 삭제 확인 뒤 초기 설정으로 전환한다.
+- `KMAAuthAndRedaction.swift`의 앱 전용 Keychain 항목은 최초 잠금 해제 후 해당 기기에서만 접근 가능하며 동기화하지 않는다. `KMAWeatherGatewayEngine.swift`는 비영구 전송, 후보 키 검사 및 전국 특보 발표 목록 요청을 구현한다. 위젯은 `WeatherWidgetTimelineAssembler`에서 App Group의 등록 여부와 실제 스냅샷만 읽는다. 키 변경·삭제 후 위젯 리로드를 요청한다.
+- 실황·초단기·단기는 기존 KST 회차와 배포 여유 시간을 사용한다. 중기는 11월 27일부터 18시 회차만 조회하며 최근 24시간 범위를 넘는 재요청을 건너뛴다. 포털의 개발계정 신청 가능 트래픽은 세 서비스 각각 10,000이다. 계정 승인 한도와 실제 배포 지연은 라이브 응답으로 확인해야 한다. [단기예보](https://www.data.go.kr/data/15084084/openapi.do), [중기예보](https://www.data.go.kr/data/15059468/openapi.do), [기상특보](https://www.data.go.kr/data/15000415/openapi.do?lang=ko)
+- 시뮬레이터의 로컬 서명된 앱에서 키 미등록 초기 설정 화면을 확인했다. 회귀 테스트 38개와 서명 없는 기기용 Release 통합 빌드가 통과했다. 독립 저장소를 쓴 앱 호스트 테스트에서 Keychain 등록·재조회·잘못된 후보 거부·교체·삭제를 확인했다. 호스트 없는 테스트는 Keychain 접근 권한이 없어 앱 호스트로 검증했다.
+- 다음 검증 범위는 사용자 키를 넣어 실제 응답과 API별 활용신청 상태를 확인하는 것이다. 실기기 서명, 홈·잠금 화면 위젯과 백그라운드 OS 스케줄링은 미검증이다. 특보는 전국 발표 목록이며 지역별 발효 판정은 미구현이다. 상세 디지털 중기 격자 데이터는 현재 개인 키 경로의 광역 중기 서비스와 별도다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 6단계 디자인 개선
 
 2026-11-27 (KST). 저장소의 Xcode 27.2, Swift 6, iOS 17.0 최소 배포 버전을 사용한다. 앱과 위젯은 기존 기상청 게이트웨이, 스냅샷, App Group, 지역·단위 설정과 App Intents 구조를 공유한다. Codex와 Antigravity는 루트의 [AGENTS.md](AGENTS.md)를 작업 규칙으로 읽는다. [Google Antigravity 규칙](https://antigravity.google/docs/rules/)
@@ -38,7 +53,7 @@
 
 ## 남은 검증과 다음 범위
 
-- 시뮬레이터 빌드 및 테스트는 아래 명령을 사용한다. 실제 API 응답에는 승인된 HTTPS 게이트웨이 구성이 필요하다. 기본 앱은 Mock 픽스처를 사용한다.
+- 시뮬레이터 빌드 및 테스트는 아래 명령을 사용한다. 이 항목은 6단계 당시의 디자인 검증 기록이다. 현행 실행 경로는 위 7단계를 따른다.
 - 다음 단계는 서명된 실기기에서 홈·잠금 화면 위젯 6종, App Group, 위젯 리로드·배경 갱신, 틴트·투명 모드, VoiceOver와 큰 글자 및 iOS 17의 소재 대체를 확인하는 범위다.
 - 구름·비·눈·KST 전환의 움직임, 저전력·동작 줄이기에서의 전환, 프레임 시간·에너지 사용량은 실기기 미검증이다. 실제 일출·일몰, 기상특보 및 안개 관측은 현재 데이터 계약에 없다.
 

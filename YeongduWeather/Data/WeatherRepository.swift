@@ -40,6 +40,7 @@ public actor WeatherRepository {
     private let baseTimeCalculator: KMABaseTimeCalculator
     private let clock: any WeatherClock
     private let defaultRateLimitCooldownSeconds: TimeInterval
+    private let allowsMockData: Bool
 
     private var memoryCache: [GridCoordinate: StoredWeatherEnvelope] = [:]
     private var inFlightTasks: [GridCoordinate: Task<StoredWeatherEnvelope, Error>] = [:]
@@ -52,7 +53,8 @@ public actor WeatherRepository {
         cachePolicy: WeatherCachePolicy = .standard,
         baseTimeCalculator: KMABaseTimeCalculator = KMABaseTimeCalculator(),
         clock: any WeatherClock = SystemWeatherClock(),
-        defaultRateLimitCooldownSeconds: TimeInterval = 60
+        defaultRateLimitCooldownSeconds: TimeInterval = 60,
+        allowsMockData: Bool = true
     ) {
         self.client = client
         self.store = store
@@ -60,6 +62,7 @@ public actor WeatherRepository {
         self.baseTimeCalculator = baseTimeCalculator
         self.clock = clock
         self.defaultRateLimitCooldownSeconds = defaultRateLimitCooldownSeconds
+        self.allowsMockData = allowsMockData
     }
 
     /// `WeatherLocation` 기준 조회. 같은 `grid`의 지역들은 동일한 캐시·요청을 공유하며 표시 이름은 `WeatherLocation`이 개별 유지한다.
@@ -166,6 +169,11 @@ public actor WeatherRepository {
         store.remove(for: grid)
     }
 
+    public func resetRateLimitCooldown() {
+        rateLimitCooldownUntil = nil
+        lastRateLimitRetryAfterSeconds = nil
+    }
+
     public func pruneDiskSnapshots() {
         store.prune(referenceDate: clock.now)
     }
@@ -176,7 +184,7 @@ public actor WeatherRepository {
         if let inMemory = memoryCache[grid] {
             return (inMemory, .memoryCache)
         }
-        if let onDisk = store.load(for: grid) {
+        if let onDisk = store.load(for: grid), allowsMockData || !onDisk.snapshot.containsMockData {
             memoryCache[grid] = onDisk
             return (onDisk, .diskCache)
         }
@@ -196,6 +204,7 @@ public actor WeatherRepository {
         let storeRef = store
         let clockRef = clock
         let etag = existingEnvelope?.etag
+        let permitsMock = allowsMockData
 
         // 지역 이동 등으로 호출자가 취소되더라도 완료된 격자 요청은 오직 자신의 `grid` 캐시에만 저장한다.
         let task = Task<StoredWeatherEnvelope, Error> {
@@ -220,6 +229,9 @@ public actor WeatherRepository {
                 return (try? storeRef.save(refreshed)) ?? refreshed
 
             case .updated(let gatewayResponse):
+                guard permitsMock || !gatewayResponse.snapshot.containsMockData else {
+                    throw WeatherServiceError.invalidResponse("Mock response is unavailable in live mode")
+                }
                 let incoming = StoredWeatherEnvelope(
                     schemaVersion: gatewayResponse.schemaVersion,
                     savedAt: fetchedAt,
@@ -275,17 +287,16 @@ public actor WeatherRepository {
     }
 }
 
-/// 앱과 위젯 타깃에서 공통으로 `WeatherRepository`를 생성하는 팩토리.
-/// - 공개 게이트웨이 URL이 지정되면 `GatewayHTTPWeatherClient`를 사용한다 (인증키 불포함).
-/// - 미지정 시 API 키 없이 동작하는 `KMAMockUpstreamTransport` 기반 게이트웨이 엔진을 사용한다 (`containsMockData == true`).
+/// 앱·프리뷰의 날씨 공급 경로. 위젯은 앱의 공유 캐시를 읽는다.
 public enum WeatherServiceConfiguration: Sendable, Equatable {
     case publicGateway(baseURL: URL)
+    case directKMA
     case mockFixtures
 }
 
 public enum WeatherServiceFactory {
     public static func makeRepository(
-        configuration: WeatherServiceConfiguration = defaultConfiguration(),
+        configuration: WeatherServiceConfiguration = .directKMA,
         accessMode: WeatherSnapshotStore.AccessMode,
         rootDirectoryURL: URL? = nil,
         appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
@@ -301,6 +312,12 @@ public enum WeatherServiceFactory {
         switch configuration {
         case .publicGateway(let baseURL):
             client = GatewayHTTPWeatherClient(gatewayBaseURL: baseURL)
+        case .directKMA:
+            let upstream = KMAUpstreamClient(
+                credentialProvider: KMAKeychainStore(),
+                transport: URLSessionKMATransport()
+            )
+            client = EmbeddedGatewayWeatherClient(engine: KMAWeatherGatewayEngine(upstreamClient: upstream, clock: clock))
         case .mockFixtures:
             let upstream = KMAUpstreamClient(
                 credentialProvider: MockKMACredentialProvider(),
@@ -316,18 +333,8 @@ public enum WeatherServiceFactory {
         return WeatherRepository(
             client: client,
             store: store,
-            clock: clock
+            clock: clock,
+            allowsMockData: configuration == .mockFixtures
         )
-    }
-
-    public static func defaultConfiguration(
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> WeatherServiceConfiguration {
-        if let urlString = environment["YEONGDU_WEATHER_GATEWAY_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !urlString.isEmpty,
-           let url = URL(string: urlString) {
-            return .publicGateway(baseURL: url)
-        }
-        return .mockFixtures
     }
 }

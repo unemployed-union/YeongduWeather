@@ -11,9 +11,19 @@ public struct URLSessionKMATransport: KMAUpstreamTransport {
     private let session: URLSession
     public var isMockTransport: Bool { false }
 
-    public init(session: URLSession = .shared) {
+    public init(session: URLSession = URLSessionKMATransport.directSession) {
         self.session = session
     }
+
+    public static let directSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForResource = 30
+        return URLSession(configuration: configuration, delegate: NoKMARedirects(), delegateQueue: nil)
+    }()
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
@@ -27,15 +37,36 @@ public struct URLSessionKMATransport: KMAUpstreamTransport {
             case .timedOut:
                 throw KMAUpstreamError.timeout
             case .notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-                throw KMAUpstreamError.networkUnavailable(SensitiveDataRedactor.redactMessage(urlError.localizedDescription))
+                throw KMAUpstreamError.networkUnavailable("KMA transport failed")
             default:
                 throw KMAUpstreamError.temporaryUpstreamFailure(
                     code: "URL_\(urlError.errorCode)",
-                    message: SensitiveDataRedactor.redactMessage(urlError.localizedDescription)
+                    message: "KMA transport failed"
                 )
             }
         }
     }
+}
+
+private final class NoKMARedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+struct KMAWarningBulletin: Decodable, Sendable, Identifiable {
+    let title: FlexibleString
+    let tmFc: FlexibleString
+    let stnId: FlexibleString?
+    let tmSeq: FlexibleString?
+
+    var id: String { "\(stnId?.value ?? "")-\(tmFc.value)-\(tmSeq?.value ?? title.value)" }
 }
 
 /// 기상청 공식 공공데이터포털 엔드포인트 클라이언트 (게이트웨이 전용).
@@ -175,6 +206,22 @@ public struct KMAUpstreamClient: Sendable {
         return first
     }
 
+    /// 전국의 최근 발표 통보문 목록. 발효 중 특보로 재해석하지 않는다.
+    func fetchWarningBulletins(at now: Date) async throws -> [KMAWarningBulletin] {
+        let from = KMACalendar.addingDaysKST(-1, to: now)
+        let items: [KMAWarningBulletin] = try await fetchAllPages(
+            baseURL: URL(string: "https://apis.data.go.kr/1360000/WthrWrnInfoService")!,
+            operation: "getWthrWrnList",
+            extraQuery: [
+                ("fromTmFc", KMACalendar.baseDateString(for: from)),
+                ("toTmFc", KMACalendar.baseDateString(for: now)),
+            ]
+        )
+        var seen = Set<String>()
+        return items.sorted { $0.tmFc.value > $1.tmFc.value }
+            .filter { seen.insert($0.id).inserted }
+    }
+
     // MARK: - 페이지 순회 및 상태 검사
 
     private func fetchAllPages<Item: Decodable & Sendable>(
@@ -209,7 +256,15 @@ public struct KMAUpstreamClient: Sendable {
             request.timeoutInterval = 15
 
             let (data, http) = try await transport.send(request)
-            try validateHTTPStatus(http: http, data: data)
+            if http.statusCode == 401 || http.statusCode == 403 {
+                do {
+                    let _: KMAPageResponse<Item> = try KMAResponseParser.parsePage(from: data)
+                } catch let error as KMAUpstreamError {
+                    if case .authOrConfigurationFailure = error { throw error }
+                    if case .rateLimited = error { throw error }
+                }
+            }
+            try validateHTTPStatus(http: http)
 
             let page: KMAPageResponse<Item> = try KMAResponseParser.parsePage(from: data)
             if expectedTotalCount == nil {
@@ -240,7 +295,7 @@ public struct KMAUpstreamClient: Sendable {
         return accumulated
     }
 
-    private func validateHTTPStatus(http: HTTPURLResponse, data: Data) throws {
+    private func validateHTTPStatus(http: HTTPURLResponse) throws {
         switch http.statusCode {
         case 200...299:
             return
@@ -475,6 +530,10 @@ public actor KMAWeatherGatewayEngine {
                 return .failure(error)
             }
             let fallbackSlot = baseTimeCalculator.previousSlot(before: primarySlot)
+            if [.midTermLandForecast, .midTermTemperatureForecast, .midTermOutlook].contains(product),
+               referenceDate.timeIntervalSince(fallbackSlot.issuedAt) > 24 * 3600 {
+                return .failure(error)
+            }
             return await fetchSlotCached(
                 slot: fallbackSlot,
                 targetKey: targetKey,
@@ -560,5 +619,119 @@ public actor KMAWeatherGatewayEngine {
         let digest = SHA256.hash(data: encoded)
         let prefixHex = digest.prefix(12).map { String(format: "%02x", $0) }.joined()
         return "\"v\(snapshot.schemaVersion)-\(prefixHex)\""
+    }
+}
+
+enum KMAPortalAPI: String, CaseIterable, Identifiable, Codable, Sendable {
+    case short, mid, warnings
+
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .short: "단기예보"
+        case .mid: "중기예보"
+        case .warnings: "기상특보"
+        }
+    }
+
+    var portalURL: URL {
+        let id = switch self {
+        case .short: "15084084"
+        case .mid: "15059468"
+        case .warnings: "15000415"
+        }
+        return URL(string: "https://www.data.go.kr/data/\(id)/openapi.do")!
+    }
+}
+
+enum KMAConnectionStatus: String, Codable, Sendable {
+    case unset, checking, connected, invalidKey, forbidden, rateLimited, serverError, offline
+
+    var title: String {
+        switch self {
+        case .unset: "미설정"
+        case .checking: "연결 확인 중"
+        case .connected: "연결 성공"
+        case .invalidKey: "인증 실패"
+        case .forbidden: "API 활용 권한 없음"
+        case .rateLimited: "호출량 초과"
+        case .serverError: "일시적인 서버 오류"
+        case .offline: "네트워크 연결 실패"
+        }
+    }
+
+    init(error: Error) {
+        guard let error = error as? KMAUpstreamError else {
+            self = .serverError
+            return
+        }
+        switch error {
+        case .authOrConfigurationFailure(let code, _):
+            self = ["20", "21", "HTTP_403"].contains(code) ? .forbidden : .invalidKey
+        case .networkUnavailable, .timeout:
+            self = .offline
+        case .rateLimited:
+            self = .rateLimited
+        default:
+            self = .serverError
+        }
+    }
+}
+
+struct KMAConnectionReport: Codable, Sendable {
+    let checkedAt: Date
+    let statuses: [KMAPortalAPI: KMAConnectionStatus]
+}
+
+struct KMAConnectionValidator: Sendable {
+    let client: KMAUpstreamClient
+    var calculator = KMABaseTimeCalculator()
+
+    func check(at now: Date) async -> KMAConnectionReport {
+        async let short = checkShort(at: now)
+        async let mid = checkMid(at: now)
+        async let warnings = checkWarnings(at: now)
+        return await KMAConnectionReport(checkedAt: now, statuses: [
+            .short: short, .mid: mid, .warnings: warnings,
+        ])
+    }
+
+    private func checkShort(at now: Date) async -> KMAConnectionStatus {
+        let grid = DomesticLocationCatalog.defaultLocation.grid
+        let slot = calculator.latestAvailableSlot(for: .shortTermForecast, at: now)
+        do {
+            let rows: [KMAForecastRawItem]
+            do {
+                rows = try await client.fetchShortTermForecast(grid: grid, slot: slot)
+            } catch KMAUpstreamError.noData {
+                rows = try await client.fetchShortTermForecast(grid: grid, slot: calculator.previousSlot(before: slot))
+            }
+            return rows.isEmpty ? .serverError : .connected
+        } catch {
+            return KMAConnectionStatus(error: error)
+        }
+    }
+
+    private func checkMid(at now: Date) async -> KMAConnectionStatus {
+        let slot = calculator.latestAvailableSlot(for: .midTermLandForecast, at: now)
+        do {
+            _ = try await client.fetchMidLandForecast(regId: "11B00000", slot: slot)
+            return .connected
+        } catch KMAUpstreamError.noData {
+            return .connected
+        } catch {
+            return KMAConnectionStatus(error: error)
+        }
+    }
+
+    private func checkWarnings(at now: Date) async -> KMAConnectionStatus {
+        do {
+            _ = try await client.fetchWarningBulletins(at: now)
+            return .connected
+        } catch KMAUpstreamError.noData {
+            return .connected
+        } catch {
+            return KMAConnectionStatus(error: error)
+        }
     }
 }

@@ -53,6 +53,7 @@ public struct ProjectedWidgetWeather: Equatable, Sendable {
 public struct WeatherWidgetEntry: TimelineEntry, Equatable, Sendable {
     public enum ContentState: Equatable, Sendable {
         case loaded(ProjectedWidgetWeather)
+        case needsAPIKey
         case needsLocationAuthorization(message: String)
         case unavailable(message: String)
     }

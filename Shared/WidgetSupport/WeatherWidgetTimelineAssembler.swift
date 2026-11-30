@@ -85,6 +85,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
     public let clock: any WeatherClock
     public let networkTimeoutSeconds: TimeInterval
     public let projectedHourCount: Int
+    private let hasAPIKey: @Sendable () -> Bool
 
     public init(
         repository: WeatherRepository,
@@ -93,7 +94,8 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         widgetLocationProvider: any WidgetLocationSnapshotProviding = SystemWidgetLocationSnapshotProvider(),
         clock: any WeatherClock = SystemWeatherClock(),
         networkTimeoutSeconds: TimeInterval = 8.0,
-        projectedHourCount: Int = 5
+        projectedHourCount: Int = 5,
+        hasAPIKey: @escaping @Sendable () -> Bool = { true }
     ) {
         self.repository = repository
         self.locationsStore = locationsStore
@@ -102,6 +104,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         self.clock = clock
         self.networkTimeoutSeconds = networkTimeoutSeconds
         self.projectedHourCount = max(0, projectedHourCount)
+        self.hasAPIKey = hasAPIKey
     }
 
     public static func makeDefault(
@@ -125,36 +128,31 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             accessMode: .readOnly
         )
 
-        let config = WeatherServiceFactory.defaultConfiguration()
-        let client: any WeatherGatewayFetching
-        switch config {
-        case .publicGateway(let baseURL):
-            client = GatewayHTTPWeatherClient(
-                gatewayBaseURL: baseURL,
-                retryPolicy: WeatherRetryPolicy(maxRetryCount: 1, baseDelaySeconds: 0.4, maxDelaySeconds: 1.5),
-                requestTimeoutSeconds: 8
-            )
-        case .mockFixtures:
-            let upstream = KMAUpstreamClient(
-                credentialProvider: MockKMACredentialProvider(),
-                transport: KMAMockUpstreamTransport()
-            )
-            let engine = KMAWeatherGatewayEngine(upstreamClient: upstream, clock: clock)
-            client = EmbeddedGatewayWeatherClient(engine: engine)
-        }
-
         let repository = WeatherRepository(
-            client: client,
+            client: WidgetCacheOnlyClient(),
             store: snapshotStore,
             cachePolicy: widgetConservativeCachePolicy,
-            clock: clock
+            clock: clock,
+            allowsMockData: false
         )
 
         return WeatherWidgetTimelineAssembler(
             repository: repository,
             locationsStore: locationsStore,
             preferencesStore: preferencesStore,
-            clock: clock
+            clock: clock,
+            hasAPIKey: { KMAWidgetSetup.isConfigured(appGroupIdentifier: appGroupIdentifier) }
+        )
+    }
+
+    private func setupEntry(at now: Date) -> WeatherWidgetEntry {
+        WeatherWidgetEntry(
+            date: now,
+            locationTitle: "날씨",
+            isCurrentLocation: false,
+            isReducedAccuracy: false,
+            deepLinkURL: WeatherDeepLink.location(DomesticLocationCatalog.defaultLocation.id).url,
+            contentState: .needsAPIKey
         )
     }
 
@@ -164,6 +162,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         isPreview: Bool
     ) async -> WeatherWidgetEntry {
         let now = clock.now
+        guard isPreview || hasAPIKey() else { return setupEntry(at: now) }
         let resolved = resolveTargetLocation(for: configuration, at: now)
 
         switch resolved {
@@ -208,13 +207,19 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             }
 
             let plan = await buildTimelinePlan(for: configuration)
-            return plan.entries.first ?? WeatherWidgetEntry.placeholder(at: now)
+            return plan.entries.first ?? setupEntry(at: now)
         }
     }
 
     /// 설정된 위치에 대한 타임라인 엔트리 목록과 다음 재조회 요청 시각(`.after`)을 생성한다.
     public func buildTimelinePlan(for configuration: SelectWeatherLocationIntent) async -> WeatherWidgetTimelinePlan {
         let now = clock.now
+        guard hasAPIKey() else {
+            return WeatherWidgetTimelinePlan(
+                entries: [setupEntry(at: now)],
+                suggestedNextReloadAt: now.addingTimeInterval(30 * 60)
+            )
+        }
         let resolved = resolveTargetLocation(for: configuration, at: now)
 
         switch resolved {
@@ -559,5 +564,13 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         }
 
         return nil
+    }
+}
+
+
+/// 프로덕션 위젯은 앱에서 작성한 공유 스냅샷만 소비한다.
+private struct WidgetCacheOnlyClient: WeatherGatewayFetching {
+    func fetchWeather(grid: GridCoordinate, midTermRegion: MidTermRegionCode?, ifNoneMatch etag: String?) async throws -> WeatherFetchOutcome {
+        throw WeatherServiceError.networkUnavailable
     }
 }

@@ -10,6 +10,18 @@ struct WeatherWidgetTests {
         return dir
     }
 
+    @Test("키 미등록 위젯은 위치 권한 확인보다 먼저 앱 설정을 안내한다")
+    func productionWidgetRequiresSetup() async {
+        let assembler = WeatherWidgetTimelineAssembler.makeDefault(appGroupIdentifier: nil)
+        let intent = SelectWeatherLocationIntent()
+        let plan = await assembler.buildTimelinePlan(for: intent)
+        #expect(plan.entries.first?.contentState == .needsAPIKey)
+        let snapshot = await assembler.buildSnapshotEntry(for: intent, isPreview: false)
+        #expect(snapshot.contentState == .needsAPIKey)
+        let preview = await assembler.buildSnapshotEntry(for: intent, isPreview: true)
+        #expect(preview.projectedWeather?.isMockData == true)
+    }
+
     @Test("딥 링크 URL 생성·파싱 및 잘못된 스킴·빈 ID 거부 검증")
     func deepLinkRoundTripAndValidation() {
         let currentURL = WeatherDeepLink.currentLocation.url

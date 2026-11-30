@@ -237,6 +237,27 @@ struct WeatherRepositoryAndCacheTests {
         #expect(mockLoaded.snapshot.current != nil)
         #expect(mockLoaded.snapshot.hourly.isEmpty == false)
         #expect(mockLoaded.snapshot.daily.count >= 7)
+
+        let liveRepo = WeatherRepository(
+            client: ControlledGatewayClient(delayNanoseconds: 0, outcomes: []),
+            store: store,
+            clock: FixedWeatherClock(now: tNewer),
+            allowsMockData: false
+        )
+        #expect(await liveRepo.cachedWeather(for: grid) == nil)
+        let realEnvelope = StoredWeatherEnvelope(
+            savedAt: tOlder,
+            etag: nil,
+            snapshot: WeatherSnapshot(
+                grid: grid, midTermRegion: nil, generatedAt: tOlder, current: nil,
+                hourly: [], daily: [], midTermOutlook: nil,
+                sectionStatuses: mockLoaded.snapshot.sectionStatuses
+            )
+        )
+        let saved = try store.save(realEnvelope)
+        #expect(!saved.snapshot.containsMockData)
+        #expect(saved.snapshot.hourly.isEmpty)
+
     }
 
     private func makeSampleSnapshot(grid: GridCoordinate, at now: Date) async throws -> WeatherSnapshot {

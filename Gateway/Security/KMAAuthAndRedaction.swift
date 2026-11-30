@@ -1,8 +1,7 @@
 import Foundation
+import Security
 
-/// 게이트웨이 런타임 인증 키 공급 프로토콜.
-/// Phase 1 아키텍처에 따라 배포용 앱·위젯에는 키를 포함하지 않으며,
-/// 서버/로컬 게이트웨이 프로세스에서만 환경변수 또는 비밀 저장소에서 읽는다.
+/// 기상청 요청 시점에 읽는 인증키 공급자.
 public protocol KMACredentialProviding: Sendable {
     func serviceKey() throws -> String
 }
@@ -50,16 +49,8 @@ public enum KMAKeyPercentEncoder {
 
     public static func encodeOnce(_ key: String) -> String {
         let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isAlreadyPercentEncoded(trimmed) {
-            return trimmed
-        }
-        return trimmed.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? trimmed
-    }
-
-    private static func isAlreadyPercentEncoded(_ value: String) -> Bool {
-        guard value.contains("%") else { return false }
-        guard let decoded = value.removingPercentEncoding else { return false }
-        return decoded != value
+        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        return decoded.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) ?? ""
     }
 }
 
@@ -140,4 +131,84 @@ public enum SensitiveDataRedactor {
 
         return result
     }
+}
+
+/// 앱 전용 Keychain 항목. Access Group을 지정하지 않아 위젯에는 접근 권한이 없다.
+struct KMAKeychainStore: KMACredentialProviding {
+    enum StoreError: Error, Equatable { case unavailable, unverifiedKey }
+
+    private let service: String
+
+    init(service: String = "xyz.yeongdu.yeongduweather.kma") {
+        self.service = service
+    }
+
+    private var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "public-data-portal",
+            kSecAttrSynchronizable as String: false,
+        ]
+    }
+
+    func serviceKey() throws -> String {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { throw KMACredentialError.missingServiceKey }
+        guard status == errSecSuccess, let data = result as? Data,
+              let key = String(data: data, encoding: .utf8), !key.isEmpty else {
+            throw StoreError.unavailable
+        }
+        return key
+    }
+
+    func save(_ candidate: CandidateKMACredential, validatedBy report: KMAConnectionReport) throws {
+        guard report.statuses[.short] == .connected else { throw StoreError.unverifiedKey }
+        let data = Data(candidate.value.utf8)
+        let update = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw StoreError.unavailable }
+        var item = query
+        item[kSecValueData as String] = data
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw StoreError.unavailable }
+    }
+
+    func delete() throws {
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw StoreError.unavailable }
+    }
+}
+
+struct CandidateKMACredential: KMACredentialProviding {
+    let value: String
+
+    init(_ input: String) throws {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=_-")
+        guard !decoded.isEmpty, decoded.utf8.count <= 512,
+              decoded.unicodeScalars.allSatisfy(allowed.contains) else {
+            throw KMACredentialError.emptyServiceKey
+        }
+        value = decoded
+    }
+
+    func serviceKey() throws -> String { value }
+}
+
+/// 위젯에는 Keychain 인증키 대신 등록 여부만 전달한다.
+enum KMAWidgetSetup {
+    static let flag = "kma-key-configured-v1"
+
+    static func isConfigured(appGroupIdentifier: String?) -> Bool {
+        guard let appGroupIdentifier else { return false }
+        return UserDefaults(suiteName: appGroupIdentifier)?.bool(forKey: flag) ?? false
+    }
+
 }

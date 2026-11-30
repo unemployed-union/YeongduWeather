@@ -87,7 +87,8 @@ public struct WeatherSnapshotStore: Sendable {
 
         let grid = incoming.snapshot.grid
         let mergedEnvelope: StoredWeatherEnvelope
-        if let existing = load(for: grid) {
+        if let existing = load(for: grid),
+           existing.snapshot.containsMockData == incoming.snapshot.containsMockData {
             mergedEnvelope = Self.mergeProtectingNewerSections(incoming: incoming, existing: existing)
         } else {
             mergedEnvelope = incoming

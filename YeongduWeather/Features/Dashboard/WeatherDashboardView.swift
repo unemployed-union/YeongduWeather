@@ -323,7 +323,7 @@ public struct LocationWeatherPageView: View {
             case .unsupportedGrid:
                 return "선택한 격자는 기상청 육상 관측·예보 지원 대상이 아닙니다."
             case .authOrConfigurationFailure:
-                return "날씨 게이트웨이 구성 확인이 필요합니다."
+                return "설정에서 기상청 API 인증키와 활용 권한을 확인해 주세요."
             case .noData, .temporaryServerFailure, .invalidResponse:
                 return "일시적인 장애로 날씨 정보를 불러오지 못했습니다."
             }

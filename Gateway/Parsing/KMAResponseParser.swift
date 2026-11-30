@@ -555,14 +555,14 @@ public enum KMAResponseParser {
             return .noData
         case "22":
             return .rateLimited(retryAfterSeconds: nil)
-        case "20", "30", "31", "32", "33":
-            return .authOrConfigurationFailure(code: normalizedCode, message: SensitiveDataRedactor.redactMessage(message))
-        case "10", "11", "12", "21":
-            return .unsupportedOrInvalidParameter(code: normalizedCode, message: SensitiveDataRedactor.redactMessage(message))
+        case "20", "21", "30", "31", "32", "33":
+            return .authOrConfigurationFailure(code: normalizedCode, message: "KMA result error")
+        case "10", "11", "12":
+            return .unsupportedOrInvalidParameter(code: normalizedCode, message: "KMA result error")
         case "01", "02", "04", "05":
-            return .temporaryUpstreamFailure(code: normalizedCode, message: SensitiveDataRedactor.redactMessage(message))
+            return .temporaryUpstreamFailure(code: normalizedCode, message: "KMA result error")
         default:
-            return .temporaryUpstreamFailure(code: normalizedCode, message: SensitiveDataRedactor.redactMessage(message))
+            return .temporaryUpstreamFailure(code: normalizedCode, message: "KMA result error")
         }
     }
 

@@ -185,6 +185,16 @@ struct KMAResponseParsingTests {
         }
     }
 
+    @Test("단기예보 연결이 실패한 후보는 키체인 교체 전에 거부한다")
+    func rejectsUnverifiedReplacement() throws {
+        let candidate = try CandidateKMACredential(MockKMACredentialProvider().serviceKey())
+        let failedReport = KMAConnectionReport(checkedAt: Date(), statuses: [.short: .invalidKey])
+        let store = KMAKeychainStore(service: "kma-keychain-test.\(UUID().uuidString)")
+        #expect(throws: KMAKeychainStore.StoreError.unverifiedKey) {
+            try store.save(candidate, validatedBy: failedReport)
+        }
+    }
+
     @Test("서비스 키 단일 URL 인코딩 및 로그 민감 정보 마스킹 검증")
     func serviceKeySingleEncodingAndRedaction() throws {
         let rawDecodedKey = "abc+def/ghi=="
@@ -192,6 +202,10 @@ struct KMAResponseParsingTests {
         #expect(encodedOnce == "abc%2Bdef%2Fghi%3D%3D")
         // 이미 인코딩된 키는 이중 인코딩하지 않는다
         #expect(KMAKeyPercentEncoder.encodeOnce(encodedOnce) == encodedOnce)
+        #expect(try CandidateKMACredential("  " + encodedOnce + "\n").value == rawDecodedKey)
+        #expect(throws: KMACredentialError.emptyServiceKey) {
+            try CandidateKMACredential("abc%2Bxyz&extra=value")
+        }
 
         let url = try #require(URL(string: "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=abc%2Bdef%2Fghi%3D%3D&nx=60&ny=127"))
         let redactedURL = SensitiveDataRedactor.redactURL(url)

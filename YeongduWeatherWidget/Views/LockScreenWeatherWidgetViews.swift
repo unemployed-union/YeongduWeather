@@ -23,6 +23,9 @@ struct InlineAccessoryWeatherView: View {
         case .needsLocationAuthorization:
             Label("날씨 · 위치 확인 필요", systemImage: "location.slash")
 
+        case .needsAPIKey:
+            Label("날씨 · API 키 설정", systemImage: "key")
+
         case .unavailable:
             Label("\(shortLocationName) · 데이터 없음", systemImage: "cloud")
         }
@@ -101,6 +104,16 @@ struct CircularAccessoryWeatherView: View {
                         .font(.caption2.weight(.semibold))
                 }
             }
+
+        case .needsAPIKey:
+            ZStack {
+                AccessoryWidgetBackground()
+                VStack(spacing: 2) {
+                    Image(systemName: "key")
+                    Text("키 설정").font(.caption2)
+                }
+            }
+            .accessibilityLabel("앱에서 기상청 API 키 등록")
 
         case .unavailable:
             ZStack {
@@ -187,6 +200,10 @@ struct RectangularAccessoryWeatherView: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+
+        case .needsAPIKey:
+            Label("앱에서 기상청 API 키를 등록해 주세요.", systemImage: "key")
+                .font(.caption)
 
         case .unavailable(let message):
             VStack(alignment: .leading, spacing: 2) {
