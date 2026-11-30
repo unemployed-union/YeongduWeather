@@ -3,6 +3,8 @@ import Foundation
 /// A local projection of one existing load result. Selecting dates never starts a request.
 struct ForecastDetailData {
     let referenceDate: Date
+    let updatedAt: Date
+    let outlook: MidTermOutlook?
     let dateOptions: [Date]
     private let forecasts: [Date: [HourlyForecast]]
     private let daily: [Date: DailyForecast]
@@ -15,6 +17,8 @@ struct ForecastDetailData {
 
     init(result: WeatherLoadResult) {
         referenceDate = result.freshness.evaluatedAt
+        updatedAt = result.snapshot.generatedAt
+        outlook = result.snapshot.midTermOutlook
         let today = KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt)
         visibleCurrent = result.freshness.visibleCurrentConditions.flatMap {
             KMACalendar.startOfDayKST(for: $0.observedAt) == today && $0.observedAt <= result.freshness.evaluatedAt
@@ -38,6 +42,24 @@ struct ForecastDetailData {
         let current = observation.flatMap { KMACalendar.startOfDayKST(for: $0.observedAt) == start ? $0 : nil }
         return ForecastDetailDay(start: start, daily: daily[start], hourly: forecasts[start] ?? [], observation: current)
     }
+
+    var temperatureSpan: (min: Double, max: Double)? {
+        guard let low = daily.values.compactMap({ $0.minTemperature?.valueCelsius }).min(),
+              let high = daily.values.compactMap({ $0.maxTemperature?.valueCelsius }).max(), low <= high else { return nil }
+        return (low == high ? low - 1 : low, low == high ? high + 1 : high)
+    }
+
+    func supports(_ topic: ForecastDetailTopic, preferences: WeatherPreferences) -> Bool {
+        switch topic {
+        case .conditions, .temperature, .warnings: return true
+        case .outlook: return outlook != nil
+        case .sunrise: return false
+        case .lightning: return forecasts.values.contains { $0.contains { $0.condition.lightning?.forecastText != nil } }
+        default:
+            guard let metric = topic.primaryMetric else { return false }
+            return dateOptions.contains { day(at: $0).availability(for: metric, preferences: preferences) != .unavailable }
+        }
+    }
 }
 
 struct ForecastDetailDay {
@@ -48,6 +70,35 @@ struct ForecastDetailDay {
 
     var end: Date { KMACalendar.addingDaysKST(1, to: start) }
     var hasData: Bool { daily != nil || !hourly.isEmpty || observation != nil }
+
+    func availability(for metric: ForecastDetailMetric, preferences: WeatherPreferences) -> WeatherMetricAvailability {
+        if hourly.contains(where: { metric.numericValue(in: .forecast($0), preferences: preferences) != nil }) {
+            return .hourly
+        }
+        if let observation, metric.numericValue(in: .observed(observation), preferences: preferences) != nil {
+            return .hourly
+        }
+        switch metric {
+        case .temperature:
+            if daily?.minTemperature != nil || daily?.maxTemperature != nil { return .daily }
+        case .probability:
+            if daily?.maxPrecipitationProbabilityPercent != nil
+                || daily?.morning?.precipitationProbabilityPercent != nil
+                || daily?.afternoon?.precipitationProbabilityPercent != nil { return .daily }
+        case .precipitation:
+            if observation?.hourlyPrecipitation.isAvailable == true || hourly.contains(where: { $0.hourlyPrecipitation.isAvailable }) {
+                return .reported
+            }
+        case .wind:
+            if observation?.wind.hasReportedValue == true || hourly.contains(where: { $0.wind.hasReportedValue }) {
+                return .reported
+            }
+        case .snow:
+            if hourly.contains(where: { $0.hourlySnowfall.isAvailable }) { return .reported }
+        default: break
+        }
+        return .unavailable
+    }
 
     func samples(for metric: ForecastDetailMetric, preferences: WeatherPreferences) -> [ForecastDetailSample] {
         var samples: [Date: ForecastDetailSample] = [:]
@@ -90,6 +141,13 @@ enum ForecastDetailReading {
         return false
     }
 
+    func sourceLabel(for metric: ForecastDetailMetric) -> String {
+        if metric == .apparent, case .calculated = apparent {
+            return isObserved ? String(localized: "관측 기반 계산") : String(localized: "예보 기반 계산")
+        }
+        return isObserved ? String(localized: "관측") : String(localized: "예보")
+    }
+
     var condition: WeatherCondition {
         switch self {
         case .observed(let value): value.condition
@@ -117,6 +175,87 @@ enum ForecastDetailReading {
         case .forecast(let value): value.wind
         }
     }
+
+    func provenance(for metric: ForecastDetailMetric) -> DataProvenance {
+        switch self {
+        case .observed(let current): return current.provenance
+        case .forecast(let slot):
+            let field: SupplementedFieldProvenance.Field? = switch metric {
+            case .temperature: .temperature
+            case .apparent: nil // Calculated from multiple fields. The section credits the formula and input products.
+            case .probability: .precipitationProbability
+            case .precipitation: .hourlyPrecipitation
+            case .wind: .wind
+            case .humidity: .humidity
+            case .snow: .hourlySnowfall
+            case .wave: .waveHeight
+            }
+            return slot.supplementedFields.first { $0.field == field }?.provenance ?? slot.primaryProvenance
+        }
+    }
+
+    func sources(for metric: ForecastDetailMetric) -> [DataProvenance] {
+        guard metric == .apparent, case .forecast(let slot) = self else { return [provenance(for: metric)] }
+        switch slot.apparentTemperature {
+        case .calculated(_, .kmaSummerWetBulbStull):
+            return [provenance(for: .temperature), provenance(for: .humidity)]
+        case .calculated(_, .kmaWinterWindChillJAGTI):
+            return [provenance(for: .temperature), provenance(for: .wind)]
+        default: return [slot.primaryProvenance]
+        }
+    }
+}
+
+enum WeatherMetricAvailability: Equatable {
+    case hourly, daily, reported, unavailable
+}
+
+/// Shared dashboard destinations and detail menu. The numeric definitions also drive the chart.
+enum ForecastDetailTopic: String, CaseIterable, Identifiable {
+    case conditions, temperature, apparent, probability, precipitation, wind, humidity, snow, wave
+    case lightning, sunrise, outlook, warnings
+
+    var id: Self { self }
+    var primaryMetric: ForecastDetailMetric? { self == .conditions ? .temperature : ForecastDetailMetric(rawValue: rawValue) }
+    var metrics: [ForecastDetailMetric] {
+        if self == .conditions { return [.temperature, .probability, .precipitation, .wind, .humidity, .snow, .wave] }
+        return primaryMetric.map { [$0] } ?? []
+    }
+
+    var hasDates: Bool { primaryMetric != nil || self == .lightning }
+
+    var title: String {
+        switch self {
+        case .conditions: String(localized: "기상 상태")
+        case .lightning: String(localized: "낙뢰 예보")
+        case .sunrise: String(localized: "일출 · 일몰")
+        case .outlook: String(localized: "중기 기상전망")
+        case .warnings: String(localized: "전국 기상특보")
+        default: primaryMetric?.title ?? ""
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .conditions: "cloud.sun"
+        case .lightning: "bolt.fill"
+        case .sunrise: "sunrise.fill"
+        case .outlook: "doc.text"
+        case .warnings: "exclamationmark.triangle"
+        default: primaryMetric?.icon ?? "cloud"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .conditions: String(localized: "기상청 초단기실황과 초단기·단기예보를 시간별로 보여 줍니다. 중기에는 일별 또는 오전·오후 예보가 제공됩니다.")
+        case .lightning: String(localized: "초단기예보의 낙뢰 자료입니다. 값이 제공된 유효 시각만 표시합니다.")
+        case .sunrise: String(localized: "일출·일몰 시각은 위치별 천문 자료가 필요합니다. 현재 연결된 기상청 예보에는 제공되지 않습니다.")
+        case .outlook: String(localized: "기상청 관할 예보구역의 중기 전망 전문입니다.")
+        case .warnings: String(localized: "기상청이 최근 발표한 전국 기상특보 통보문입니다.")
+        default: primaryMetric?.explanation ?? ""
+        }
+    }
 }
 
 enum ForecastDetailMetric: String, CaseIterable, Identifiable {
@@ -126,14 +265,14 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .temperature: "기온"
-        case .apparent: "체감온도"
-        case .probability: "강수확률"
-        case .precipitation: "1시간 강수량"
-        case .wind: "바람"
-        case .humidity: "습도"
-        case .snow: "1시간 신적설"
-        case .wave: "유의파고"
+        case .temperature: String(localized: "기온")
+        case .apparent: String(localized: "체감온도")
+        case .probability: String(localized: "강수확률")
+        case .precipitation: String(localized: "1시간 강수량")
+        case .wind: String(localized: "바람")
+        case .humidity: String(localized: "습도")
+        case .snow: String(localized: "1시간 신적설")
+        case .wave: String(localized: "유의파고")
         }
     }
 
@@ -152,6 +291,19 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
     var isTemperature: Bool { self == .temperature || self == .apparent }
     var isPercentage: Bool { self == .probability || self == .humidity }
     var usesBars: Bool { self == .precipitation || self == .snow }
+
+    var explanation: String {
+        switch self {
+        case .temperature: String(localized: "실황 관측과 예보 기온입니다. 시간 자료가 없는 중기에는 일 최고·최저 기온을 표시합니다.")
+        case .apparent: String(localized: "기상청 산출식으로 기온과 습도 또는 풍속을 사용해 계산합니다. 입력이 부족하거나 적용 범위를 벗어난 시각은 비워 둡니다.")
+        case .probability: String(localized: "강수가 내릴 가능성입니다. 시간별 예보와 일별 최대값, 중기의 오전·오후 값을 구분합니다.")
+        case .precipitation: String(localized: "표시 시각에 해당하는 1시간 강수량입니다. 막대는 각 구간의 수치이며, 범위·미만 예보는 따로 표시합니다.")
+        case .wind: String(localized: "풍속과 바람이 불어오는 방향을 표시합니다. 정확한 풍속만 그래프에 사용합니다.")
+        case .humidity: String(localized: "현재 기온에서 공기가 포함할 수 있는 수증기량을 기준으로 한 상대습도입니다.")
+        case .snow: String(localized: "한 시간 동안 새로 쌓일 것으로 예보된 눈의 깊이입니다. 범위·미만 예보는 따로 표시합니다.")
+        case .wave: String(localized: "파도가 높은 상위 3분의 1의 평균 높이입니다. 제공되는 해안·해상 격자 예보에 한해 표시합니다.")
+        }
+    }
 
     func unit(in preferences: WeatherPreferences) -> String {
         switch self {
@@ -201,6 +353,35 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
             value = forecast?.waveHeightMeters
         }
         return value.flatMap { $0.isFinite ? $0 : nil }
+    }
+}
+
+extension WindVector {
+    var hasReportedValue: Bool {
+        speed != .unavailable || directionDegrees != nil || eastWestComponent != nil || northSouthComponent != nil
+    }
+}
+
+extension LightningStatus {
+    var forecastText: String? {
+        switch self {
+        case .none: String(localized: "낙뢰 없음")
+        case .strikes(let value): value.formatted(.number.precision(.fractionLength(0...1))) + " kA/km²"
+        case .unknown: nil
+        }
+    }
+}
+
+extension WeatherProduct {
+    var detailTitle: String {
+        switch self {
+        case .ultraShortNowcast: String(localized: "초단기실황")
+        case .ultraShortForecast: String(localized: "초단기예보")
+        case .shortTermForecast: String(localized: "단기예보")
+        case .midTermLandForecast: String(localized: "중기육상예보")
+        case .midTermTemperatureForecast: String(localized: "중기기온예보")
+        case .midTermOutlook: String(localized: "중기전망")
+        }
     }
 }
 

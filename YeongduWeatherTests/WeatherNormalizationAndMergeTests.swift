@@ -260,6 +260,14 @@ extension WeatherNormalizationAndMergeTests {
         #expect(data.day(at: tomorrow).samples(for: .precipitation, preferences: WeatherPreferences()).isEmpty)
         #expect(data.day(at: tomorrow).samples(for: .probability, preferences: WeatherPreferences()).first?.value == 20)
         #expect(data.isSaved)
+        #expect(data.updatedAt == snapshot.generatedAt)
+        #expect(data.day(at: future).availability(for: .probability, preferences: .default) == .daily)
+        #expect(data.day(at: future).availability(for: .humidity, preferences: .default) == .unavailable)
+        #expect(data.day(at: tomorrow).availability(for: .precipitation, preferences: .default) == .reported)
+        #expect(data.supports(.probability, preferences: .default))
+        #expect(data.supports(.precipitation, preferences: .default))
+        #expect(!data.supports(.humidity, preferences: .default))
+        #expect(!data.supports(.sunrise, preferences: .default))
     }
 
     @Test("상세 차트는 시간 공백을 이어 그리지 않고 관측과 예보를 분리한다")
@@ -294,5 +302,36 @@ extension WeatherNormalizationAndMergeTests {
         #expect(ForecastDetailSample.nearest(to: now, in: samples)?.id == observedAt)
         #expect(ForecastDetailSeries.gaps(in: day..<end, samples: samples).contains { $0.contains(day.addingTimeInterval(19 * 3600)) })
         #expect(KMACalendar.isoDateStringKST(for: detail.end) == "2027-01-01")
+    }
+
+    @Test("상세 지표는 보완 필드의 출처와 체감온도 산출의 입력 출처를 유지한다")
+    func forecastDetailsAttributeSupplementedFields() {
+        let date = Date(timeIntervalSince1970: 100_000)
+        let ultra = DataProvenance(product: .ultraShortForecast, issuedAt: date, fetchedAt: date)
+        let short = DataProvenance(product: .shortTermForecast, issuedAt: date, fetchedAt: date)
+        let slot = HourlyForecast(
+            validAt: date, temperatureCelsius: 29,
+            apparentTemperature: .calculated(celsius: 31, formula: .kmaSummerWetBulbStull),
+            condition: WeatherCondition(sky: .overcast, lightning: LightningStatus.none),
+            precipitationProbabilityPercent: 20, hourlyPrecipitation: .unavailable,
+            hourlySnowfall: .unavailable, humidityPercent: 79,
+            wind: WindVector(directionDegrees: 180), primaryProvenance: ultra,
+            supplementedFields: [
+                .init(field: .precipitationProbability, provenance: short),
+                .init(field: .humidity, provenance: short)
+            ]
+        )
+        let reading = ForecastDetailReading.forecast(slot)
+        let day = ForecastDetailDay(start: KMACalendar.startOfDayKST(for: date), daily: nil,
+                                    hourly: [slot], observation: nil)
+        #expect(reading.provenance(for: .probability).product == .shortTermForecast)
+        #expect(reading.sources(for: .apparent).map(\.product) == [.ultraShortForecast, .shortTermForecast])
+        #expect(day.availability(for: .wind, preferences: .default) == .reported)
+        #expect(day.samples(for: .wind, preferences: .default).isEmpty)
+        #expect(day.availability(for: .precipitation, preferences: .default) == .unavailable)
+        #expect(LightningStatus.none.forecastText != nil)
+        #expect(LightningStatus.unknown(rawValue: "-").forecastText == nil)
+        #expect(ForecastDetailTopic.probability.primaryMetric == .probability)
+        #expect(!ForecastDetailTopic.warnings.hasDates)
     }
 }

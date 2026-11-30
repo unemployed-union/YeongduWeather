@@ -381,29 +381,38 @@ public struct WeatherWeatherContentStack: View {
 
             HourlyForecastStripView(
                 forecasts: result.freshness.upcomingHourlyForecasts,
-                referenceDate: result.freshness.evaluatedAt
+                referenceDate: result.freshness.evaluatedAt,
+                onSelect: { time in
+                    openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
+                }
             )
 
             DailyForecastCardView(
                 forecasts: result.freshness.upcomingDailyForecasts,
                 currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
                 referenceDate: result.freshness.evaluatedAt,
-                onSelectDate: { date in
-                    detailRequest = ForecastDetailRequest(
-                        locationName: locationName,
-                        initialDay: date,
-                        data: ForecastDetailData(result: result)
-                    )
-                }
+                onSelectDate: { date in openDetail(.conditions, date: date) }
             )
 
-            WeatherMetricsGridView(result: result)
+            WeatherMetricsGridView(result: result) { topic, time in
+                openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
+            }
         }
         .environment(\.weatherCardTint, cardTint)
         .sheet(item: $detailRequest) { request in
             ForecastDetailView(request: request)
                 .environment(\.weatherPreferences, preferences)
         }
+    }
+
+    private func openDetail(_ topic: ForecastDetailTopic, date: Date, time: Date? = nil) {
+        detailRequest = ForecastDetailRequest(
+            locationName: locationName,
+            initialDay: KMACalendar.startOfDayKST(for: date),
+            data: ForecastDetailData(result: result),
+            initialTopic: topic,
+            initialTime: time
+        )
     }
 
     private var cardTint: Color {
@@ -421,12 +430,20 @@ public struct WeatherWeatherContentStack: View {
 
     @ViewBuilder
     private var hero: some View {
-        let header = WeatherHeroHeaderView(
-            locationName: locationName,
-            isCurrentLocation: isCurrentLocation,
-            isReducedAccuracy: isReducedAccuracy,
-            result: result
-        )
+        let header = Button {
+            openDetail(.conditions, date: result.freshness.evaluatedAt)
+        } label: {
+            WeatherHeroHeaderView(
+                locationName: locationName,
+                isCurrentLocation: isCurrentLocation,
+                isReducedAccuracy: isReducedAccuracy,
+                result: result
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("기상 상태 상세 열기")
+        .accessibilityIdentifier("weather-metric-conditions")
         if let onHeroScroll {
             header.onGeometryChange(for: Bool.self) { geometry in
                 geometry.frame(in: .named(WeatherPageScrollSpace.viewport)).maxY < 38

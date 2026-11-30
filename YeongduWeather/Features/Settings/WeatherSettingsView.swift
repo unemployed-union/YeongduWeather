@@ -449,8 +449,18 @@ struct KMASetupView: View {
 }
 
 private struct KMAWarningsView: View {
-    @State private var bulletins: [KMAWarningBulletin] = []
-    @State private var status = KMAConnectionStatus.unset
+    @State private var state = KMAWarningsState()
+
+    var body: some View {
+        KMAWarningsContent(state: state)
+            .navigationTitle("전국 기상특보 발표 목록")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await state.loadIfNeeded() }
+    }
+}
+
+struct KMAWarningsContent: View {
+    let state: KMAWarningsState
 
     var body: some View {
         List {
@@ -458,15 +468,20 @@ private struct KMAWarningsView: View {
                 Text("최근 발표된 전국 기상특보 통보문입니다. 현재 발효 현황은 기상청에서 확인할 수 있습니다.")
                 Link("기상청 특보 발효 현황",
                      destination: URL(string: "https://www.weather.go.kr/w/weather/warning/status.do")!)
+                if let date = state.updatedAt {
+                    LabeledContent("마지막 조회", value: "\(KMACalendar.isoDateStringKST(for: date)) \(WeatherPresentationFormatter.clockHMStringKST(for: date)) KST")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
-            if status == .checking {
+            if state.status == .checking {
                 ProgressView("발표 목록 불러오는 중")
-            } else if status != .connected && status != .unset {
-                Label(status.title, systemImage: "exclamationmark.circle")
-            } else if status == .connected && bulletins.isEmpty {
+            } else if state.status != .connected && state.status != .unset {
+                Label(state.status.title, systemImage: "exclamationmark.circle")
+            } else if state.status == .connected && state.bulletins.isEmpty {
                 Text("조회 기간에 발표된 통보문이 없습니다.")
             }
-            ForEach(bulletins) { bulletin in
+            ForEach(state.bulletins) { bulletin in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(bulletin.title.value)
                     Text("발표 \(bulletin.tmFc.value) KST")
@@ -475,24 +490,40 @@ private struct KMAWarningsView: View {
                 }
             }
         }
-        .navigationTitle("전국 기상특보 발표 목록")
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await reload() }
-        .refreshable { await reload() }
+        .refreshable { await state.reload() }
+    }
+}
+
+@MainActor @Observable
+final class KMAWarningsState {
+    private(set) var bulletins: [KMAWarningBulletin] = []
+    private(set) var status = KMAConnectionStatus.unset
+    private(set) var updatedAt: Date?
+
+    func loadIfNeeded() async {
+        if status == .unset { await reload() }
     }
 
-    private func reload() async {
+    func reload() async {
         guard status != .checking else { return }
+        let previousStatus = status
         status = .checking
         let client = KMAUpstreamClient(credentialProvider: KMAKeychainStore(), transport: URLSessionKMATransport())
         do {
-            bulletins = try await client.fetchWarningBulletins(at: Date())
-            status = .connected
+            let results = try await client.fetchWarningBulletins(at: Date())
+            try Task.checkCancellation()
+            finish(with: results)
         } catch KMAUpstreamError.noData {
-            bulletins = []
-            status = .connected
+            if Task.isCancelled { status = previousStatus }
+            else { finish(with: []) }
         } catch {
-            status = KMAConnectionStatus(error: error)
+            status = Task.isCancelled ? previousStatus : KMAConnectionStatus(error: error)
         }
+    }
+
+    private func finish(with results: [KMAWarningBulletin]) {
+        bulletins = results
+        updatedAt = Date()
+        status = .connected
     }
 }

@@ -1,5 +1,23 @@
 # YeongduWeather 인수인계
 
+## 9단계 공통 기상 정보 카드와 상세
+
+2026-11-30 (KST). 메인 요약, 시간별 카드의 제목·시각, 일별 예보 행과 개별 기상 카드에서 기존 대형 시트를 연다. 지역과 KST 날짜를 전달하며 시트 안에서 지표를 전환해도 날짜가 유지된다. 눈·파고·낙뢰 카드는 표시된 예보의 날짜로 연다. 일출·일몰은 현재 자료 미제공 상세로 연결한다.
+
+- `WeatherDashboardView.swift`의 `openDetail`, `HourlyForecastStripView.swift`와 `WeatherMetricsGridView.swift`가 진입점이다. `WeatherCardAndBackdrop.swift`는 가로 스크롤을 유지하며 제목에서 상세로 이동할 수 있는 선택적 버튼을 제공한다.
+- `ForecastDetailData.swift`의 `ForecastDetailTopic`, `ForecastDetailMetric`, `WeatherMetricAvailability`가 상세 종류·단위·설명·시각화와 자료 가용성을 연결한다. `ForecastDetailView.swift`의 공통 시트에 지표별 요약, 바람 방위판, 수치·정성 강수 표현, 중기 일별 기온 범위·반일 확률, 전망 전문을 추가했다. `ForecastDetailChart.swift`는 기존 시간축과 선택 인터랙션을 재사용하며 관측·예보·체감온도 계산과 결측을 구분한다. 바람 상세의 SwiftUI Preview는 Debug 빌드에 포함된다.
+- 일반 상세는 표시 중인 스냅샷으로 구성하므로 날짜·지표 전환에서 네트워크 요청이 없다. `WeatherSettingsView.swift`의 `KMAWarningsContent`와 `KMAWarningsState`는 기존 선택적 API를 재사용한다. 시트에서 처음 해당 항목을 열 때 전국 통보문을 조회하고 시트 세션 동안 결과를 보존한다. 자료 갱신은 당겨서 새로고침으로 요청할 수 있다.
+- 출처, 단위, 발표 주기, 제공 해상도, 미지원 항목과 추가 데이터 후보는 [WEATHER_METRICS.md](WEATHER_METRICS.md)에 있다. 다음 단계에서 실제 API와 접근성을 검증하고 필요 시 관측 이력, 지역별 발효 특보, 천문·대기질 자료 또는 카드 개인화 범위를 별도 진행한다.
+
+**검증.** iPhone 18 Pro(iOS 27.0) 회귀 테스트 41개와 서명 없는 기기용 Release 앱·위젯 빌드가 통과했다. 격리 픽스처 UI 테스트 4건에서 일별·시간별 진입, 시간별 가로 스크롤, 차트 탭·드래그, 날짜·지표 전환, 중기 일별 표시, 카드 11종 진입을 확인했다. UI 검증 중 세로 스크롤 좌표를 수정했고 신적설·파고가 들어 있는 픽스처는 별도 캐시로 실행했다. 바람·강수확률·중기 화면을 캡처에서 확인했다.
+
+이번 검증의 실제 기상청 응답, 전국 특보 조회 실패 복구, 실기기 위젯 표출, VoiceOver 음성, 확대 글꼴과 다크 모드는 미검증이다. UI 결과는 `/tmp/yeongdu-weather-metrics-ui.xcresult`의 통과한 3건과 `/tmp/yeongdu-weather-metrics-ui-isolated.xcresult`의 카드 검증 1건에 있다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 8단계 날짜별 상세 날씨
 
 2026-11-30 (KST). 메인 일별 예보 행은 지역명, 선택 날짜와 현재 `WeatherLoadResult`를 네이티브 대형 시트에 전달한다. 상세 내부에서 날짜·지표·선택 시각을 바꾸며 조회 화면의 스크롤과 지역을 유지한다.

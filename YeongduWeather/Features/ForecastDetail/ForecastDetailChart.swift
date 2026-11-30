@@ -140,11 +140,11 @@ struct ForecastDetailChart: View {
 
     @ViewBuilder
     private func legend(gaps: Bool) -> some View {
-        if samples.contains(where: { $0.reading.isObserved }) {
-            Label("관측", systemImage: "diamond.fill")
+        if let reading = samples.first(where: { $0.reading.isObserved })?.reading {
+            Label(reading.sourceLabel(for: metric), systemImage: "diamond.fill")
         }
-        if samples.contains(where: { !$0.reading.isObserved }) {
-            Label("예보", systemImage: "circle")
+        if let reading = samples.first(where: { !$0.reading.isObserved })?.reading {
+            Label(reading.sourceLabel(for: metric), systemImage: "circle")
         }
         if day.start <= now && now < day.end {
             Label("현재 시각", systemImage: "line.vertical")
@@ -190,7 +190,7 @@ struct ForecastDetailChart: View {
     private func marks(for sample: ForecastDetailSample, series: ForecastDetailSeries, lowerBound: Double) -> some ChartContent {
         let time = PlottableValue.value("시각", sample.id)
         let value = PlottableValue.value(metric.title, sample.value)
-        let color = metric.isTemperature ? temperatureColor(sample.value) : .teal
+        let color = metric.isTemperature ? temperatureColor(sample.value) : metricColor
         let opacity = series.isPastForecast ? 0.48 : 1.0
         let group = PlottableValue.value("자료 구간", series.id.timeIntervalSinceReferenceDate)
 
@@ -215,6 +215,8 @@ struct ForecastDetailChart: View {
             .symbol(sample.reading.isObserved ? .diamond : .circle)
             .symbolSize(sample.reading.isObserved ? 48 : 15)
             .foregroundStyle(color.opacity(opacity))
+            .accessibilityLabel(sample.reading.sourceLabel(for: metric))
+            .accessibilityValue("\(WeatherPresentationFormatter.clockHMStringKST(for: sample.id)) \(axisLabel(sample.value))")
     }
 
     private func extremaMark(_ point: ForecastDetailSample, label: String, position: AnnotationPosition) -> some ChartContent {
@@ -231,8 +233,20 @@ struct ForecastDetailChart: View {
         let high = yDomain.upperBound
         let colors = metric.isTemperature
             ? [temperatureColor(high), temperatureColor((high + low) / 2), temperatureColor(low)]
-            : [.teal, .teal]
+            : [metricColor, metricColor]
         return LinearGradient(colors: colors.map { $0.opacity(opacity) }, startPoint: .top, endPoint: .bottom)
+    }
+
+    private var metricColor: Color {
+        switch metric {
+        case .probability: .cyan
+        case .precipitation: .blue
+        case .wind: .teal
+        case .humidity: .purple
+        case .snow: .indigo
+        case .wave: .blue
+        case .temperature, .apparent: .teal
+        }
     }
 
     private func temperatureColor(_ value: Double) -> Color {
@@ -253,7 +267,7 @@ struct ForecastDetailChart: View {
 
     private func accessibilityValue(_ selected: ForecastDetailSample?) -> String {
         guard let selected else { return "조절하여 제공 시각을 선택하세요" }
-        let label = selected.reading.isObserved ? "관측" : "예보"
+        let label = selected.reading.sourceLabel(for: metric)
         return "\(WeatherPresentationFormatter.clockHMStringKST(for: selected.id)) \(label), \(axisLabel(selected.value))"
     }
 }

@@ -4,12 +4,19 @@ import SwiftUI
 /// 큰 글자(접근성 Dynamic Type)에서는 1열로 접고, 기상청이 제공하지 않는 정밀 수치는 임의 생성하지 않는다.
 public struct WeatherMetricsGridView: View {
     public let result: WeatherLoadResult
+    private let onSelect: ((ForecastDetailTopic, Date?) -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.weatherPreferences) private var preferences
 
     public init(result: WeatherLoadResult) {
         self.result = result
+        onSelect = nil
+    }
+
+    init(result: WeatherLoadResult, onSelect: @escaping (ForecastDetailTopic, Date?) -> Void) {
+        self.result = result
+        self.onSelect = onSelect
     }
 
     private var columns: [GridItem] {
@@ -33,45 +40,74 @@ public struct WeatherMetricsGridView: View {
     private var todayDaily: DailyForecast? {
         let todayStart = KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt)
         return result.snapshot.daily.first(where: { $0.startOfDayKST == todayStart })
-            ?? result.freshness.upcomingDailyForecasts.first
     }
 
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
             LazyVGrid(columns: columns, spacing: WeatherLayoutTokens.cardSpacing) {
-                windTile
-                humidityTile
-                precipitationProbabilityTile
-                precipitationAmountTile
+                metricButton(.wind) { windTile }
+                metricButton(.humidity) { humidityTile }
+                metricButton(.probability) { precipitationProbabilityTile }
+                metricButton(.precipitation) { precipitationAmountTile }
                 if let apparentTileData {
-                    apparentTemperatureTile(apparentTileData)
+                    metricButton(.apparent) { apparentTemperatureTile(apparentTileData) }
                 }
-                sunriseSunsetPlaceholderTile
+                metricButton(.sunrise) { sunriseSunsetPlaceholderTile }
                 if let snowTileData {
-                    snowfallTile(snowTileData)
+                    metricButton(.snow, time: snowTileData.validAt) { snowfallTile(snowTileData) }
                 }
                 if let lightningTileData {
-                    lightningTile(lightningTileData)
+                    metricButton(.lightning, time: lightningTileData.validAt) { lightningTile(lightningTileData) }
                 }
                 if let waveTileData {
-                    waveHeightTile(waveTileData)
+                    metricButton(.wave, time: waveTileData.validAt) { waveHeightTile(waveTileData) }
                 }
             }
 
             if let outlook = result.snapshot.midTermOutlook {
-                WeatherCardContainer(
-                    systemImage: "doc.text",
-                    title: "중기 기상전망",
-                    trailingBadge: "\(WeatherPresentationFormatter.shortMonthDayKST(for: outlook.provenance.issuedAt)) 발표"
-                ) {
-                    Text(outlook.summaryText)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.92))
-                        .fixedSize(horizontal: false, vertical: true)
+                metricButton(.outlook) {
+                    WeatherCardContainer(
+                        systemImage: ForecastDetailTopic.outlook.icon,
+                        title: ForecastDetailTopic.outlook.title,
+                        trailingBadge: "\(WeatherPresentationFormatter.shortMonthDayKST(for: outlook.provenance.issuedAt)) 발표"
+                    ) {
+                        Text(outlook.summaryText)
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.92))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            if onSelect != nil {
+                metricButton(.warnings) {
+                    WeatherCardContainer(systemImage: ForecastDetailTopic.warnings.icon,
+                                         title: ForecastDetailTopic.warnings.title, showsDivider: false) {
+                        Text("최근 발표 통보문")
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.92))
+                    }
                 }
             }
 
             WeatherAttributionFooterView(result: result)
+        }
+    }
+
+    @ViewBuilder
+    private func metricButton<Content: View>(
+        _ topic: ForecastDetailTopic, time: Date? = nil, @ViewBuilder content: () -> Content
+    ) -> some View {
+        if let onSelect {
+            Button { onSelect(topic, time) } label: {
+                content()
+                    .contentShape(RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("상세 정보 열기")
+            .accessibilityIdentifier("weather-metric-\(topic.rawValue)")
+        } else {
+            content()
         }
     }
 
@@ -86,8 +122,8 @@ public struct WeatherMetricsGridView: View {
             if let todayMaxPop {
                 return "오늘 최대 강수확률 \(todayMaxPop)%"
             }
-            if nextHourly != nil {
-                return "초단기 구간 강수확률 미제공"
+            if let nextHourly, nearestPop != nil {
+                return "\(WeatherPresentationFormatter.clockHMStringKST(for: nextHourly.validAt)) 시간별 예보"
             }
             return "강수확률 예보 정보 없음"
         }()
@@ -118,7 +154,10 @@ public struct WeatherMetricsGridView: View {
             subtitle = nil
         }
 
-        let nextRainSlot = result.freshness.upcomingHourlyForecasts.prefix(12).first {
+        let forecastWindow = result.freshness.upcomingHourlyForecasts.prefix {
+            $0.validAt <= result.freshness.evaluatedAt.addingTimeInterval(12 * 3600)
+        }
+        let nextRainSlot = forecastWindow.first {
             switch $0.hourlyPrecipitation {
             case .none, .unavailable: return false
             default: return true
@@ -132,7 +171,10 @@ public struct WeatherMetricsGridView: View {
                 )
                 return "\(timeLabel) \(WeatherPresentationFormatter.precipitationText(slot.hourlyPrecipitation)) 예보"
             }
-            return "향후 12시간 내 유의미한 강수량 예보 없음"
+            if forecastWindow.contains(where: { $0.hourlyPrecipitation == PrecipitationAmount.none }) {
+                return "제공된 1시간 강수량 예보에서 강수 없음"
+            }
+            return "향후 12시간 강수량 예보 자료 없음"
         }()
 
         return MetricTileView(
@@ -145,7 +187,8 @@ public struct WeatherMetricsGridView: View {
     }
 
     private var windTile: some View {
-        let activeWind = visibleCurrent?.wind ?? nextHourly?.wind
+        let observedWind = visibleCurrent.flatMap { $0.wind.hasReportedValue ? $0.wind : nil }
+        let activeWind = observedWind ?? nextHourly.flatMap { $0.wind.hasReportedValue ? $0.wind : nil }
         let speedText = activeWind.map {
             WeatherPresentationFormatter.windSpeedText($0.speed, unit: preferences.windSpeedUnit)
         } ?? "데이터 없음"
@@ -153,7 +196,7 @@ public struct WeatherMetricsGridView: View {
         let vectorText = activeWind.flatMap {
             WeatherPresentationFormatter.windVectorComponentSummary($0, unit: preferences.windSpeedUnit)
         }
-            ?? (visibleCurrent != nil ? "초단기실황 관측 기준" : "단기·초단기예보 기준")
+            ?? (observedWind != nil ? "초단기실황 관측 기준" : (activeWind == nil ? "풍향·풍속 자료 없음" : "단기·초단기예보 기준"))
 
         return MetricTileView(
             systemImage: "wind",
@@ -228,8 +271,12 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var snowTileData: (headline: String, footnote: String)? {
-        let nextSnow = result.freshness.upcomingHourlyForecasts.prefix(24).first {
+    private typealias ForecastTile = (headline: String, footnote: String, validAt: Date)
+
+    private var snowTileData: ForecastTile? {
+        let nextSnow = result.freshness.upcomingHourlyForecasts.prefix {
+            $0.validAt <= result.freshness.evaluatedAt.addingTimeInterval(24 * 3600)
+        }.first {
             switch $0.hourlySnowfall {
             case .none, .unavailable: return false
             default: return true
@@ -239,13 +286,14 @@ public struct WeatherMetricsGridView: View {
             let time = WeatherPresentationFormatter.hourSlotLabelKST(for: nextSnow.validAt, now: result.freshness.evaluatedAt)
             return (
                 WeatherPresentationFormatter.snowfallText(nextSnow.hourlySnowfall),
-                "\(time) 1시간 신적설 예보"
+                "\(time) 1시간 신적설 예보",
+                nextSnow.validAt
             )
         }
         return nil
     }
 
-    private func snowfallTile(_ data: (headline: String, footnote: String)) -> some View {
+    private func snowfallTile(_ data: ForecastTile) -> some View {
         MetricTileView(
             systemImage: "snowflake",
             title: "1시간 신적설",
@@ -255,38 +303,38 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var lightningTileData: (headline: String, footnote: String)? {
-        let ultraSlots = result.freshness.upcomingHourlyForecasts.prefix(6)
+    private var lightningTileData: ForecastTile? {
+        let ultraSlots = result.freshness.upcomingHourlyForecasts.filter { $0.primaryProvenance.product == .ultraShortForecast }
         if let strikeSlot = ultraSlots.first(where: { $0.condition.lightning?.isPresent == true }),
-           case .strikes(let ka) = strikeSlot.condition.lightning {
+           let headline = strikeSlot.condition.lightning?.forecastText {
             let time = WeatherPresentationFormatter.hourSlotLabelKST(for: strikeSlot.validAt, now: result.freshness.evaluatedAt)
-            return (String(format: "%.1f kA/km²", ka), "\(time) 초단기 낙뢰 예보")
+            return (headline, "\(time) 초단기 낙뢰 예보", strikeSlot.validAt)
         }
-        if ultraSlots.contains(where: { $0.condition.lightning == LightningStatus.none }) {
-            return ("낙뢰 없음", "향후 6시간 초단기예보 기준")
+        if let slot = ultraSlots.first(where: { $0.condition.lightning == LightningStatus.none }) {
+            return ("낙뢰 없음", "제공된 초단기예보 시각 기준", slot.validAt)
         }
         return nil
     }
 
-    private func lightningTile(_ data: (headline: String, footnote: String)) -> some View {
+    private func lightningTile(_ data: ForecastTile) -> some View {
         MetricTileView(
             systemImage: "bolt.fill",
-            title: "낙뢰",
+            title: ForecastDetailTopic.lightning.title,
             primaryValue: data.headline,
             subtitle: nil,
             footnote: data.footnote
         )
     }
 
-    private var waveTileData: (headline: String, footnote: String)? {
+    private var waveTileData: ForecastTile? {
         if let slot = result.freshness.upcomingHourlyForecasts.first(where: { $0.waveHeightMeters != nil }),
            let wav = slot.waveHeightMeters {
-            return (String(format: "%.1fm", wav), "해안·해상 격자 유의파고 예보")
+            return (String(format: "%.1fm", wav), "해안·해상 격자 유의파고 예보", slot.validAt)
         }
         return nil
     }
 
-    private func waveHeightTile(_ data: (headline: String, footnote: String)) -> some View {
+    private func waveHeightTile(_ data: ForecastTile) -> some View {
         MetricTileView(
             systemImage: "water.waves",
             title: "유의파고",
@@ -343,19 +391,21 @@ private struct MetricTileView: View {
     }
 }
 
-private struct WindDirectionDial: View {
+struct WindDirectionDial: View {
     let degrees: Double
+    var tint: Color = .white
+    var size: CGFloat = 39
 
     var body: some View {
         ZStack {
             Circle()
-                .strokeBorder(.white.opacity(0.43), style: StrokeStyle(lineWidth: 2, dash: [1, 3]))
+                .strokeBorder(tint.opacity(0.43), style: StrokeStyle(lineWidth: 2, dash: [1, 3]))
             Image(systemName: "location.north.fill")
                 .font(.callout.weight(.semibold))
                 .rotationEffect(.degrees(degrees + 180))
-                .foregroundStyle(.white)
+                .foregroundStyle(tint)
         }
-        .frame(width: 39, height: 39)
+        .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }

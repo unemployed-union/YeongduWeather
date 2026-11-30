@@ -19,6 +19,7 @@ public struct WeatherCardContainer<Content: View>: View {
     public let title: String
     public let trailingBadge: String?
     public let showsDivider: Bool
+    private let onSelectHeader: (() -> Void)?
     @ViewBuilder public let content: () -> Content
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -31,12 +32,14 @@ public struct WeatherCardContainer<Content: View>: View {
         title: String,
         trailingBadge: String? = nil,
         showsDivider: Bool = true,
+        onSelectHeader: (() -> Void)? = nil,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.systemImage = systemImage
         self.title = title
         self.trailingBadge = trailingBadge
         self.showsDivider = showsDivider
+        self.onSelectHeader = onSelectHeader
         self.content = content
     }
 
@@ -44,22 +47,15 @@ public struct WeatherCardContainer<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: systemImage)
-                    .font(.subheadline.weight(.semibold))
-                    .accessibilityHidden(true)
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                Spacer(minLength: 8)
-                if let trailingBadge {
-                    Text(trailingBadge)
-                        .font(.caption2.weight(.medium))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.white.opacity(0.16)))
+            if let onSelectHeader {
+                Button(action: onSelectHeader) {
+                    header.contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("상세 정보 열기")
+            } else {
+                header
             }
-            .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.86))
 
             if showsDivider {
                 Rectangle()
@@ -97,6 +93,25 @@ public struct WeatherCardContainer<Content: View>: View {
                 lineWidth: contrast == .increased ? 1 : 0.5
             )
         }
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.caption.weight(.semibold))
+            Spacer(minLength: 8)
+            if let trailingBadge {
+                Text(trailingBadge)
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.16)))
+            }
+        }
+        .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.86))
     }
 }
 

@@ -4,13 +4,16 @@ import SwiftUI
 public struct HourlyForecastStripView: View {
     public let forecasts: [HourlyForecast]
     public let referenceDate: Date
+    private let onSelect: ((Date?) -> Void)?
 
     public init(
         forecasts: [HourlyForecast],
-        referenceDate: Date
+        referenceDate: Date,
+        onSelect: ((Date?) -> Void)? = nil
     ) {
         self.forecasts = forecasts
         self.referenceDate = referenceDate
+        self.onSelect = onSelect
     }
 
     private var displayedSlots: [HourlyForecast] {
@@ -18,7 +21,9 @@ public struct HourlyForecastStripView: View {
     }
 
     public var body: some View {
-        WeatherCardContainer(systemImage: "clock", title: "시간별 예보") {
+        WeatherCardContainer(systemImage: "clock", title: "시간별 예보", onSelectHeader: onSelect.map { select in
+            { select(nil) }
+        }) {
             if displayedSlots.isEmpty {
                 Text("표시할 유효 시간별 예보가 없습니다.")
                     .font(.subheadline)
@@ -28,7 +33,17 @@ public struct HourlyForecastStripView: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(displayedSlots) { slot in
-                            HourlySlotColumnView(slot: slot, referenceDate: referenceDate)
+                            if let onSelect {
+                                Button { onSelect(slot.validAt) } label: {
+                                    HourlySlotColumnView(slot: slot, referenceDate: referenceDate)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("이 시각의 상세 정보 열기")
+                                .accessibilityIdentifier("weather-hourly-slot")
+                            } else {
+                                HourlySlotColumnView(slot: slot, referenceDate: referenceDate)
+                            }
                         }
                     }
                     .padding(.vertical, 6)
