@@ -207,45 +207,24 @@ struct RectangularAccessoryWeatherView: View {
             : (weather.todayForecast?.minTemperature?.valueCelsius ?? weather.lowTemperatureCelsius)
         let highLowText = "최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))"
 
-        ViewThatFits(in: .vertical) {
-            weatherRows(symbolName: symbol.systemName, temperatureText: currentTemp, conditionText: conditionText,
-                        highLowText: highLowText, headlineSize: 19, conditionSize: 16, rangeSize: 15, rowSpacing: 2)
-
-            weatherRows(symbolName: symbol.systemName, temperatureText: currentTemp, conditionText: conditionText,
-                        highLowText: highLowText, headlineSize: 17, conditionSize: 14, rangeSize: 13, rowSpacing: 1)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilitySummary(for: weather, high: high, low: low))
-    }
-
-    private func weatherRows(
-        symbolName: String,
-        temperatureText: String,
-        conditionText: String,
-        highLowText: String,
-        headlineSize: CGFloat,
-        conditionSize: CGFloat,
-        rangeSize: CGFloat,
-        rowSpacing: CGFloat
-    ) -> some View {
-        VStack(alignment: .leading, spacing: rowSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: symbolName)
-                    .font(.system(size: headlineSize - 2, weight: .semibold))
+                Image(systemName: symbol.systemName)
+                    .font(.system(size: 17, weight: .semibold))
                     .symbolRenderingMode(.monochrome)
 
-                Text(temperatureText)
-                    .font(.system(size: headlineSize, weight: .semibold))
+                Text(currentTemp)
+                    .font(.system(size: 17, weight: .semibold))
                     .monospacedDigit()
             }
             .widgetAccentable()
 
             Text(conditionText)
-                .font(.system(size: conditionSize))
+                .font(.system(size: 17))
                 .minimumScaleFactor(0.8)
 
             Text(highLowText)
-                .font(.system(size: rangeSize))
+                .font(.system(size: 17))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .minimumScaleFactor(0.75)
@@ -253,6 +232,8 @@ struct RectangularAccessoryWeatherView: View {
         .lineLimit(1)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary(for: weather, high: high, low: low))
     }
 
     private func statusRows(
