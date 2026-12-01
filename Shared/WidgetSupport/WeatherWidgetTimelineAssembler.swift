@@ -67,20 +67,21 @@ public struct WeatherWidgetTimelinePlan: Equatable, Sendable {
 }
 
 /// 앱과 위젯 타임라인 테스트에서 공통 검증 가능한 위젯 타임라인 조립기.
-/// - 공유 `SavedLocationsStore(.readOnly)`와 `WeatherSnapshotStore(.readOnly)`를 최우선 참조한다.
-/// - 캐시 미스·만료 시에만 제한 시간(기본 8초)과 보수적 주기(최소 30분)로 게이트웨이를 조회하여 API 호출량을 절약한다.
+/// - 공유 `SavedLocationsStore(.readOnly)`와 `WeatherSnapshotStore(.readWrite)`를 우선 참조한다.
+/// - 캐시가 유효하면 네트워크 호출 없이 재사용하고, 만료되었거나 새로운 기상청 공식 발표 회차가 도래하면 제한 시간 내에 직접 기상청 API를 조회하여 공유 캐시를 갱신한다.
 /// - 단일 스냅샷으로부터 향후 최대 6개 정시 슬롯 엔트리를 투영하여 OS 갱신 지연 시에도 시각별 예보가 자연스럽게 전환되게 한다.
 public struct WeatherWidgetTimelineAssembler: Sendable {
-    /// API 호출량 보호를 위한 위젯 전용 보수적 캐시 정책 (최소 30분 유지, 최대 60분)
+    /// API 호출량 보호와 발표 시각 기반 갱신을 병행하는 위젯 캐시 정책 (최소 10분 유지, 최대 30분 후 재조회)
     public static let widgetConservativeCachePolicy = WeatherCachePolicy(
-        minimumFreshIntervalSeconds: 30 * 60,
-        maximumCacheAgeSeconds: 60 * 60,
-        partialFailureRetryIntervalSeconds: 15 * 60
+        minimumFreshIntervalSeconds: 10 * 60,
+        maximumCacheAgeSeconds: 30 * 60,
+        partialFailureRetryIntervalSeconds: 10 * 60
     )
 
     public let repository: WeatherRepository
     public let locationsStore: SavedLocationsStore
     public let preferencesStore: WeatherPreferencesStore
+    public let diagnosticsStore: WeatherRefreshDiagnosticsStore
     public let widgetLocationProvider: any WidgetLocationSnapshotProviding
     public let clock: any WeatherClock
     public let networkTimeoutSeconds: TimeInterval
@@ -91,15 +92,17 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         repository: WeatherRepository,
         locationsStore: SavedLocationsStore,
         preferencesStore: WeatherPreferencesStore = WeatherPreferencesStore(accessMode: .readOnly),
+        diagnosticsStore: WeatherRefreshDiagnosticsStore = WeatherRefreshDiagnosticsStore(appGroupIdentifier: nil),
         widgetLocationProvider: any WidgetLocationSnapshotProviding = SystemWidgetLocationSnapshotProvider(),
         clock: any WeatherClock = SystemWeatherClock(),
-        networkTimeoutSeconds: TimeInterval = 8.0,
+        networkTimeoutSeconds: TimeInterval = 10.0,
         projectedHourCount: Int = 5,
         hasAPIKey: @escaping @Sendable () -> Bool = { true }
     ) {
         self.repository = repository
         self.locationsStore = locationsStore
         self.preferencesStore = preferencesStore
+        self.diagnosticsStore = diagnosticsStore
         self.widgetLocationProvider = widgetLocationProvider
         self.clock = clock
         self.networkTimeoutSeconds = networkTimeoutSeconds
@@ -115,7 +118,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         let snapshotStore = WeatherSnapshotStore(
             rootDirectoryURL: rootDirectoryURL,
             appGroupIdentifier: appGroupIdentifier,
-            accessMode: .readOnly
+            accessMode: .readWrite
         )
         let locationsStore = SavedLocationsStore(
             rootDirectoryURL: rootDirectoryURL,
@@ -127,9 +130,23 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             appGroupIdentifier: appGroupIdentifier,
             accessMode: .readOnly
         )
+        let diagnosticsStore = WeatherRefreshDiagnosticsStore(
+            rootDirectoryURL: rootDirectoryURL,
+            appGroupIdentifier: appGroupIdentifier
+        )
+
+        let upstream = KMAUpstreamClient(
+            credentialProvider: KMAKeychainStore(),
+            transport: URLSessionKMATransport(session: URLSessionKMATransport.widgetSession)
+        )
+        let engine = KMAWeatherGatewayEngine(
+            upstreamClient: upstream,
+            clock: clock
+        )
+        let client = EmbeddedGatewayWeatherClient(engine: engine)
 
         let repository = WeatherRepository(
-            client: WidgetCacheOnlyClient(),
+            client: client,
             store: snapshotStore,
             cachePolicy: widgetConservativeCachePolicy,
             clock: clock,
@@ -140,8 +157,15 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             repository: repository,
             locationsStore: locationsStore,
             preferencesStore: preferencesStore,
+            diagnosticsStore: diagnosticsStore,
             clock: clock,
-            hasAPIKey: { KMAWidgetSetup.isConfigured(appGroupIdentifier: appGroupIdentifier) }
+            hasAPIKey: {
+                guard let appGroupIdentifier else { return false }
+                if KMAWidgetSetup.isConfigured(appGroupIdentifier: appGroupIdentifier) {
+                    return true
+                }
+                return (try? KMAKeychainStore().serviceKey()) != nil
+            }
         )
     }
 
@@ -263,6 +287,23 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                     return true
                 }()
 
+                // API 호출량 및 OS 타임라인 예산을 고려하여 최소 30분~최대 60분 간격으로 다음 갱신 기회 요청
+                let floorReload = now.addingTimeInterval(30 * 60)
+                let ceilingReload = now.addingTimeInterval(60 * 60)
+                let suggested = min(max(loadResult.nextSuggestedRefreshAt, floorReload), ceilingReload)
+
+                diagnosticsStore.recordWidgetTimelineGenerated(at: clock.now, nextReloadAt: suggested)
+                switch loadResult.source {
+                case .network:
+                    if !loadResult.snapshot.containsMockData {
+                        diagnosticsStore.recordAPISuccess(actor: .widgetExtension, at: clock.now)
+                    }
+                case .cachedFallbackAfterFailure(let serviceError):
+                    diagnosticsStore.recordServiceError(serviceError, actor: .widgetExtension, at: clock.now)
+                case .memoryCache, .diskCache:
+                    break
+                }
+
                 let entries = Self.buildProjectedEntries(
                     from: loadResult.snapshot,
                     now: now,
@@ -272,17 +313,25 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                     temperatureUnit: unit
                 )
 
-                // API 호출량 및 OS 타임라인 예산을 고려하여 최소 30분~최대 60분 간격으로 다음 갱신 기회 요청
-                let floorReload = now.addingTimeInterval(30 * 60)
-                let ceilingReload = now.addingTimeInterval(60 * 60)
-                let suggested = min(max(loadResult.nextSuggestedRefreshAt, floorReload), ceilingReload)
-
                 return WeatherWidgetTimelinePlan(
                     entries: entries,
                     suggestedNextReloadAt: suggested
                 )
 
-            case .failure:
+            case .failure(let error):
+                let nextRetry = now.addingTimeInterval(30 * 60)
+                diagnosticsStore.recordWidgetTimelineGenerated(at: clock.now, nextReloadAt: nextRetry)
+                if let serviceError = error as? WeatherServiceError {
+                    diagnosticsStore.recordServiceError(serviceError, actor: .widgetExtension, at: clock.now)
+                } else {
+                    diagnosticsStore.recordFailure(
+                        actor: .widgetExtension,
+                        code: "WIDGET_FETCH_ERR",
+                        reason: "위젯 날씨 조회 실패",
+                        at: clock.now
+                    )
+                }
+
                 if let cached = await repository.cachedWeather(for: target.location.grid) {
                     let entries = Self.buildProjectedEntries(
                         from: cached.snapshot,
@@ -294,7 +343,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                     )
                     return WeatherWidgetTimelinePlan(
                         entries: entries,
-                        suggestedNextReloadAt: now.addingTimeInterval(30 * 60)
+                        suggestedNextReloadAt: nextRetry
                     )
                 }
 
@@ -309,7 +358,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                 )
                 return WeatherWidgetTimelinePlan(
                     entries: [errorEntry],
-                    suggestedNextReloadAt: now.addingTimeInterval(30 * 60)
+                    suggestedNextReloadAt: nextRetry
                 )
             }
         }
@@ -568,13 +617,5 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
         }
 
         return nil
-    }
-}
-
-
-/// 프로덕션 위젯은 앱에서 작성한 공유 스냅샷만 소비한다.
-private struct WidgetCacheOnlyClient: WeatherGatewayFetching {
-    func fetchWeather(grid: GridCoordinate, midTermRegion: MidTermRegionCode?, ifNoneMatch etag: String?) async throws -> WeatherFetchOutcome {
-        throw WeatherServiceError.networkUnavailable
     }
 }

@@ -20,8 +20,9 @@ public struct StoredWeatherEnvelope: Codable, Hashable, Sendable {
     }
 }
 
-/// 앱(읽기·쓰기)과 위젯(읽기 전용)이 공유하는 격자별 스냅샷 저장소 (`Caches/Weather/v1/`).
+/// 앱과 위젯이 공유하는 격자별 스냅샷 저장소 (`Caches/Weather/v1/`).
 /// - 임시 파일 기록 후 원자적 교체하여 읽기 중 부분 손상을 방지한다.
+/// - 첫 잠금 해제 이후 잠금 상태에서도 백그라운드·위젯 프로세스가 읽고 쓸 수 있도록 파일 보호 수준을 지정한다.
 /// - 스키마 버전 불일치 또는 손상된 파일은 크래시 없이 캐시 미스로 복구한다.
 /// - 슬롯별 오래된 응답이 이미 저장된 더 최신 섹션을 덮어쓰지 않도록 보호한다.
 public struct WeatherSnapshotStore: Sendable {
@@ -32,6 +33,7 @@ public struct WeatherSnapshotStore: Sendable {
 
     public static let defaultAppGroupIdentifier = "group.xyz.yeongdu.yeongduweather"
     public static let relativeSubpath = "Caches/Weather/v1"
+    private static let writeLock = NSLock()
 
     public let directoryURL: URL
     public let accessMode: AccessMode
@@ -76,51 +78,67 @@ public struct WeatherSnapshotStore: Sendable {
         return envelope
     }
 
+    public func fileModificationDate(for grid: GridCoordinate) -> Date? {
+        try? fileURL(for: grid)
+            .resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+    }
+
     @discardableResult
     public func save(_ incoming: StoredWeatherEnvelope) throws -> StoredWeatherEnvelope {
         guard accessMode == .readWrite else {
             return incoming
         }
 
-        let fm = FileManager.default
-        try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        return try Self.writeLock.withLock {
+            let fm = FileManager.default
+            try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
 
-        let grid = incoming.snapshot.grid
-        let mergedEnvelope: StoredWeatherEnvelope
-        if let existing = load(for: grid),
-           existing.snapshot.containsMockData == incoming.snapshot.containsMockData {
-            mergedEnvelope = Self.mergeProtectingNewerSections(incoming: incoming, existing: existing)
-        } else {
-            mergedEnvelope = incoming
-        }
-
-        let data = try KMAJSONCoding.makeEncoder().encode(mergedEnvelope)
-        let targetURL = fileURL(for: grid)
-        let tempURL = directoryURL.appendingPathComponent(".tmp_\(grid.nx)_\(grid.ny)_\(UUID().uuidString).json")
-
-        try data.write(to: tempURL, options: .atomic)
-        do {
-            if fm.fileExists(atPath: targetURL.path) {
-                _ = try fm.replaceItemAt(targetURL, withItemAt: tempURL)
+            let grid = incoming.snapshot.grid
+            let mergedEnvelope: StoredWeatherEnvelope
+            if let existing = load(for: grid),
+               existing.snapshot.containsMockData == incoming.snapshot.containsMockData {
+                mergedEnvelope = Self.mergeProtectingNewerSections(incoming: incoming, existing: existing)
             } else {
-                try fm.moveItem(at: tempURL, to: targetURL)
+                mergedEnvelope = incoming
             }
-        } catch {
-            try? fm.removeItem(at: tempURL)
-            throw error
-        }
 
-        return mergedEnvelope
+            let data = try KMAJSONCoding.makeEncoder().encode(mergedEnvelope)
+            let targetURL = fileURL(for: grid)
+            let tempURL = directoryURL.appendingPathComponent(".tmp_\(grid.nx)_\(grid.ny)_\(UUID().uuidString).json")
+
+            try data.write(to: tempURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            do {
+                if fm.fileExists(atPath: targetURL.path) {
+                    _ = try fm.replaceItemAt(targetURL, withItemAt: tempURL)
+                } else {
+                    try fm.moveItem(at: tempURL, to: targetURL)
+                }
+                try? fm.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: targetURL.path
+                )
+            } catch {
+                try? fm.removeItem(at: tempURL)
+                throw error
+            }
+
+            return mergedEnvelope
+        }
     }
 
     public func remove(for grid: GridCoordinate) {
         guard accessMode == .readWrite else { return }
-        try? FileManager.default.removeItem(at: fileURL(for: grid))
+        Self.writeLock.withLock {
+            try? FileManager.default.removeItem(at: fileURL(for: grid))
+        }
     }
 
     public func removeAll() {
         guard accessMode == .readWrite else { return }
-        try? FileManager.default.removeItem(at: directoryURL)
+        Self.writeLock.withLock {
+            try? FileManager.default.removeItem(at: directoryURL)
+        }
     }
 
     /// 보관 기간·최대 개수 기준으로 오래된 스냅샷 파일을 정리한다.
@@ -273,5 +291,251 @@ public struct WeatherSnapshotStore: Sendable {
             etag: incoming.etag ?? existing.etag,
             snapshot: mergedSnapshot
         )
+    }
+}
+
+// MARK: - 앱·백그라운드·위젯 공통 갱신 진단 기록 저장소
+
+public enum WeatherRefreshActor: String, Codable, Equatable, Sendable {
+    case app = "앱"
+    case backgroundTask = "백그라운드 작업"
+    case widgetExtension = "Widget Extension"
+}
+
+public struct WeatherRefreshFailureRecord: Codable, Equatable, Sendable {
+    public let occurredAt: Date
+    public let actor: WeatherRefreshActor
+    public let code: String
+    public let reason: String
+
+    public init(occurredAt: Date, actor: WeatherRefreshActor, code: String, reason: String) {
+        self.occurredAt = occurredAt
+        self.actor = actor
+        self.code = code
+        self.reason = reason
+    }
+}
+
+/// API 설정 화면에서 확인 가능한 최소한의 공유 갱신 진단 상태.
+/// 인증키, 민감한 URL 쿼리 및 정밀 위치 좌표·지역명은 일절 기록하지 않는다.
+public struct WeatherRefreshDiagnostics: Codable, Equatable, Sendable {
+    public static let currentSchemaVersion = 1
+
+    public var schemaVersion: Int
+    public var lastAPISuccessAt: Date?
+    public var lastAPISuccessActor: WeatherRefreshActor?
+    public var lastSharedCacheUpdatedAt: Date?
+    public var lastSharedCacheActor: WeatherRefreshActor?
+
+    /// 포그라운드 앱 갱신과 별도로 보존되는 백그라운드·위젯 실행 및 API 성공 시각
+    public var lastBackgroundTaskExecutedAt: Date?
+    public var lastBackgroundTaskAPISuccessAt: Date?
+    public var lastWidgetTimelineGeneratedAt: Date?
+    public var lastWidgetAPISuccessAt: Date?
+
+    /// 백그라운드 작업 예약(`BGTaskScheduler.submit`) 결과
+    public var lastBackgroundScheduleAttemptAt: Date?
+    public var lastBackgroundScheduleSucceeded: Bool?
+    public var lastBackgroundScheduleErrorCode: String?
+    public var nextRequestedBackgroundRefreshAt: Date?
+
+    /// 위젯 다음 타임라인 리로드 요청 시각(`.after`)
+    public var nextRequestedWidgetReloadAt: Date?
+
+    public var lastFailure: WeatherRefreshFailureRecord?
+
+    public init(
+        schemaVersion: Int = WeatherRefreshDiagnostics.currentSchemaVersion,
+        lastAPISuccessAt: Date? = nil,
+        lastAPISuccessActor: WeatherRefreshActor? = nil,
+        lastSharedCacheUpdatedAt: Date? = nil,
+        lastSharedCacheActor: WeatherRefreshActor? = nil,
+        lastBackgroundTaskExecutedAt: Date? = nil,
+        lastBackgroundTaskAPISuccessAt: Date? = nil,
+        lastWidgetTimelineGeneratedAt: Date? = nil,
+        lastWidgetAPISuccessAt: Date? = nil,
+        lastBackgroundScheduleAttemptAt: Date? = nil,
+        lastBackgroundScheduleSucceeded: Bool? = nil,
+        lastBackgroundScheduleErrorCode: String? = nil,
+        nextRequestedBackgroundRefreshAt: Date? = nil,
+        nextRequestedWidgetReloadAt: Date? = nil,
+        lastFailure: WeatherRefreshFailureRecord? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.lastAPISuccessAt = lastAPISuccessAt
+        self.lastAPISuccessActor = lastAPISuccessActor
+        self.lastSharedCacheUpdatedAt = lastSharedCacheUpdatedAt
+        self.lastSharedCacheActor = lastSharedCacheActor
+        self.lastBackgroundTaskExecutedAt = lastBackgroundTaskExecutedAt
+        self.lastBackgroundTaskAPISuccessAt = lastBackgroundTaskAPISuccessAt
+        self.lastWidgetTimelineGeneratedAt = lastWidgetTimelineGeneratedAt
+        self.lastWidgetAPISuccessAt = lastWidgetAPISuccessAt
+        self.lastBackgroundScheduleAttemptAt = lastBackgroundScheduleAttemptAt
+        self.lastBackgroundScheduleSucceeded = lastBackgroundScheduleSucceeded
+        self.lastBackgroundScheduleErrorCode = lastBackgroundScheduleErrorCode
+        self.nextRequestedBackgroundRefreshAt = nextRequestedBackgroundRefreshAt
+        self.nextRequestedWidgetReloadAt = nextRequestedWidgetReloadAt
+        self.lastFailure = lastFailure
+    }
+}
+
+public struct WeatherRefreshDiagnosticsStore: Sendable {
+    public static let relativePath = "Application Support/Diagnostics/v1/refresh_diagnostics.json"
+    private static let writeLock = NSLock()
+
+    public let fileURL: URL?
+
+    public init(
+        rootDirectoryURL: URL? = nil,
+        appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier
+    ) {
+        if let rootDirectoryURL {
+            self.fileURL = rootDirectoryURL.appendingPathComponent(Self.relativePath, isDirectory: false)
+        } else if let appGroupIdentifier,
+                  let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
+            self.fileURL = groupURL.appendingPathComponent(Self.relativePath, isDirectory: false)
+        } else if appGroupIdentifier == nil {
+            self.fileURL = nil
+        } else {
+            let fallback = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            self.fileURL = fallback?.appendingPathComponent(Self.relativePath, isDirectory: false)
+        }
+    }
+
+    public static let shared = WeatherRefreshDiagnosticsStore()
+
+    public func load() -> WeatherRefreshDiagnostics {
+        guard let fileURL,
+              let data = try? Data(contentsOf: fileURL),
+              let decoded = try? KMAJSONCoding.makeDecoder().decode(WeatherRefreshDiagnostics.self, from: data),
+              decoded.schemaVersion == WeatherRefreshDiagnostics.currentSchemaVersion else {
+            return WeatherRefreshDiagnostics()
+        }
+        return decoded
+    }
+
+    public func update(_ transform: (inout WeatherRefreshDiagnostics) -> Void) {
+        guard let fileURL else { return }
+        Self.writeLock.withLock {
+            var current = load()
+            transform(&current)
+
+            let directory = fileURL.deletingLastPathComponent()
+            let fm = FileManager.default
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard let data = try? KMAJSONCoding.makeEncoder().encode(current) else { return }
+
+            let tempURL = directory.appendingPathComponent(".tmp_diag_\(UUID().uuidString).json")
+            do {
+                try data.write(to: tempURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                if fm.fileExists(atPath: fileURL.path) {
+                    _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
+                } else {
+                    try fm.moveItem(at: tempURL, to: fileURL)
+                }
+                try? fm.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: fileURL.path
+                )
+            } catch {
+                try? fm.removeItem(at: tempURL)
+            }
+        }
+    }
+
+    public func recordAPISuccess(actor: WeatherRefreshActor, at date: Date) {
+        update { state in
+            state.lastAPISuccessAt = date
+            state.lastAPISuccessActor = actor
+            state.lastSharedCacheUpdatedAt = date
+            state.lastSharedCacheActor = actor
+            switch actor {
+            case .app:
+                break
+            case .backgroundTask:
+                state.lastBackgroundTaskAPISuccessAt = date
+            case .widgetExtension:
+                state.lastWidgetAPISuccessAt = date
+            }
+        }
+    }
+
+    public func recordBackgroundTaskExecuted(at date: Date) {
+        update { state in
+            state.lastBackgroundTaskExecutedAt = date
+        }
+    }
+
+    public func recordBackgroundScheduleResult(
+        attemptedAt: Date,
+        succeeded: Bool,
+        earliestBeginDate: Date?,
+        errorCode: String?,
+        failureReason: String?
+    ) {
+        update { state in
+            state.lastBackgroundScheduleAttemptAt = attemptedAt
+            state.lastBackgroundScheduleSucceeded = succeeded
+            state.lastBackgroundScheduleErrorCode = errorCode
+            if succeeded, let earliestBeginDate {
+                state.nextRequestedBackgroundRefreshAt = earliestBeginDate
+            }
+            if !succeeded, let errorCode, let failureReason {
+                state.lastFailure = WeatherRefreshFailureRecord(
+                    occurredAt: attemptedAt,
+                    actor: .backgroundTask,
+                    code: errorCode,
+                    reason: failureReason
+                )
+            }
+        }
+    }
+
+    public func recordWidgetTimelineGenerated(at date: Date, nextReloadAt: Date) {
+        update { state in
+            state.lastWidgetTimelineGeneratedAt = date
+            state.nextRequestedWidgetReloadAt = nextReloadAt
+        }
+    }
+
+    public func recordFailure(actor: WeatherRefreshActor, code: String, reason: String, at date: Date) {
+        update { state in
+            state.lastFailure = WeatherRefreshFailureRecord(
+                occurredAt: date,
+                actor: actor,
+                code: code,
+                reason: reason
+            )
+        }
+    }
+
+    public func recordServiceError(_ error: WeatherServiceError, actor: WeatherRefreshActor, at date: Date) {
+        let mapped = Self.describe(serviceError: error)
+        recordFailure(actor: actor, code: mapped.code, reason: mapped.reason, at: date)
+    }
+
+    public static func describe(serviceError: WeatherServiceError) -> (code: String, reason: String) {
+        switch serviceError {
+        case .networkUnavailable:
+            return ("NETWORK_OFFLINE", "네트워크 연결 실패")
+        case .timeout:
+            return ("TIMEOUT", "API 요청 시간 초과")
+        case .rateLimited(let seconds):
+            let suffix = seconds.map { " (\($0)초 대기)" } ?? ""
+            return ("HTTP_429", "기상청 API 호출량 제한\(suffix)")
+        case .authOrConfigurationFailure:
+            return ("AUTH_CONFIG", "API 인증키 또는 활용 권한 오류")
+        case .unsupportedGrid:
+            return ("UNSUPPORTED_GRID", "지원하지 않는 격자 좌표")
+        case .noData:
+            return ("KMA_NO_DATA", "해당 발표 시각 기상 자료 없음")
+        case .temporaryServerFailure(let statusCode):
+            if let statusCode {
+                return ("HTTP_\(statusCode)", "일시적인 기상청 서버 오류")
+            }
+            return ("UPSTREAM_TEMP", "일시적인 조회 오류 또는 기기 잠금 대기")
+        case .invalidResponse:
+            return ("INVALID_RESPONSE", "응답 데이터 형식 오류")
+        }
     }
 }

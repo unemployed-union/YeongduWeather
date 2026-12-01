@@ -22,6 +22,7 @@ struct YeongduWeatherApp: App {
             repository: repo,
             locationsStore: locStore,
             preferencesStore: prefStore,
+            diagnosticsStore: .shared,
             locationProvider: locProvider
         ))
     }
@@ -44,6 +45,7 @@ struct YeongduWeatherApp: App {
                 }
                 .onChange(of: kmaSettings.revision) { _, _ in
                     guard kmaSettings.hasKey else { return }
+                    WeatherBackgroundRefreshManager.scheduleNextRefresh(preserveExistingRequest: true)
                     Task {
                         await repository.resetRateLimitCooldown()
                         await viewModel.refreshPage(viewModel.selectedPage, forceRefresh: true)
@@ -53,9 +55,14 @@ struct YeongduWeatherApp: App {
                     switch newPhase {
                     case .active:
                         kmaSettings.reloadKeychainState()
-                        if kmaSettings.hasKey { Task { await viewModel.handleSceneBecameActive() } }
+                        if kmaSettings.hasKey {
+                            WeatherBackgroundRefreshManager.scheduleNextRefresh(preserveExistingRequest: true)
+                            Task { await viewModel.handleSceneBecameActive() }
+                        }
                     case .background:
-                        if kmaSettings.hasKey { WeatherBackgroundRefreshManager.scheduleNextRefresh() }
+                        if kmaSettings.hasKey {
+                            WeatherBackgroundRefreshManager.scheduleNextRefresh(preserveExistingRequest: true)
+                        }
                     case .inactive:
                         break
                     @unknown default:
@@ -64,8 +71,47 @@ struct YeongduWeatherApp: App {
                 }
         }
         .backgroundTask(.appRefresh(WeatherBackgroundRefreshManager.taskIdentifier)) {
-            guard (try? KMAKeychainStore().serviceKey()) != nil else { return }
-            WeatherBackgroundRefreshManager.scheduleNextRefresh()
+            let now = Date()
+            do {
+                _ = try KMAKeychainStore().serviceKey()
+            } catch KMACredentialError.missingServiceKey, KMACredentialError.emptyServiceKey {
+                return
+            } catch let credError as KMACredentialError {
+                _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+                    after: now,
+                    preserveExistingRequest: false,
+                    scheduler: SystemBackgroundTaskScheduler(),
+                    diagnosticsStore: .shared
+                )
+                WeatherRefreshDiagnosticsStore.shared.recordFailure(
+                    actor: .backgroundTask,
+                    code: credError.diagnosticCode,
+                    reason: credError.diagnosticReason,
+                    at: now
+                )
+                return
+            } catch {
+                _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+                    after: now,
+                    preserveExistingRequest: false,
+                    scheduler: SystemBackgroundTaskScheduler(),
+                    diagnosticsStore: .shared
+                )
+                WeatherRefreshDiagnosticsStore.shared.recordFailure(
+                    actor: .backgroundTask,
+                    code: "KEYCHAIN_UNAVAILABLE",
+                    reason: "기기 잠금 상태 등으로 인증키 접근 실패",
+                    at: now
+                )
+                return
+            }
+
+            _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+                after: now,
+                preserveExistingRequest: false,
+                scheduler: SystemBackgroundTaskScheduler(),
+                diagnosticsStore: .shared
+            )
             _ = await WeatherBackgroundRefreshManager.performRefresh(
                 repository: repository,
                 locationsStore: locationsStore

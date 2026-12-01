@@ -1,5 +1,32 @@
 # YeongduWeather 인수인계
 
+## 백그라운드 앱 새로고침 설정 복구 및 위젯 독립 기상 갱신 구현
+
+2026-12-01 (KST). 메인 앱 번들의 `UIBackgroundModes`(`fetch`) 누락을 수정하고, 백그라운드 작업 중복 예약 방지·만료 취소 처리, 앱-위젯 간 Keychain 공유 기반 위젯 독립 기상청 API 갱신, 선택적 API 호출 최적화 및 API 설정 화면 갱신 진단 표시를 구현했다.
+
+- **주요 설계 결정**
+  - **백그라운드 실행 설정 및 스케줄링 보완**: `YeongduWeather/Info.plist`에 `UIBackgroundModes = [fetch]`를 추가하고 기존 `BGTaskSchedulerPermittedIdentifiers`(`xyz.yeongdu.yeongduweather.refresh`)와 `CFBundleDisplayName`(`영두날씨`)을 유지했다. `WeatherBackgroundRefreshManager`는 대기 중인 요청이 이미 있을 때 반복 제출로 `earliestBeginDate`(45분)가 계속 뒤로 밀리지 않도록 기존 요청을 보존하며, `BGTaskScheduler.Error`(`notPermitted` 등)와 작업 만료(`Task.isCancelled`) 시 비동기 네트워크 취소를 처리한다.
+  - **Keychain 공유 및 잠금 해제 후 접근성 마이그레이션**: 앱과 위젯 엔타이틀먼트에 `keychain-access-groups`(`$(AppIdentifierPrefix)xyz.yeongdu.yeongduweather`)를 추가해 기존 앱 저장 인증키를 재입력 없이 위젯에서 읽도록 구성했다. `KMAKeychainStore`는 `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`가 아닌 기존 항목만 안전하게 마이그레이션하며, 재부팅 직후 최초 잠금 해제 전(`errSecInteractionNotAllowed`, `-25308`)에는 키 미등록으로 오인하지 않고 마지막 정상 캐시를 유지한다.
+  - **위젯 독립 갱신 및 API 호출량 최적화**: `WeatherWidgetTimelineAssembler.makeDefault`에서 기존의 캐시 전용 스텁(`WidgetCacheOnlyClient`)을 제거하고 10초 제한 세션 기반 `EmbeddedGatewayWeatherClient`와 읽기·쓰기 `WeatherSnapshotStore`를 연결했다(최소 10분 유지·최대 30분 주기, `.after` 30~60분 정책). `KMAWeatherGatewayEngine`은 공유 디스크 스냅샷의 초단기·단기·중기 발표 회차가 이미 최신이면 초단기실황(`getUltraSrtNcst`) 1건만 호출하고 중기예보(06·18시) 중복 호출을 생략한다. `WeatherRepository`는 타 프로세스가 갱신한 디스크 스냅샷을 즉시 감지해 중복 네트워크 호출을 방지한다.
+  - **공유 갱신 진단 상태**: App Group 내 `WeatherRefreshDiagnosticsStore`에 실제 API 성공 시각, 공유 캐시 갱신 시각, 백그라운드 실행·API 성공 시각, 위젯 Timeline 생성·API 성공 시각, 예약 성공 여부, 다음 요청 시각, 정제된 오류 코드(인증키·URL·좌표 미포함)를 분리 기록하고 `KMASetupView`에서 확인할 수 있게 했다.
+- **변경 파일 및 핵심 위치**
+  - `YeongduWeather/Info.plist`, `YeongduWeather/YeongduWeather.entitlements`, `YeongduWeatherWidget/YeongduWeatherWidget.entitlements`
+  - `YeongduWeather/Data/WeatherBackgroundRefreshManager.swift`, `YeongduWeather/App/YeongduWeatherApp.swift`
+  - `Gateway/Security/KMAAuthAndRedaction.swift` (`KMACredentialError`, `KMAKeychainStore.migrateAccessibilityIfNeeded`)
+  - `Gateway/Client/KMAWeatherGatewayEngine.swift`, `Gateway/Normalization/KMAWeatherNormalizer.swift` (`normalizeNowcastOnly`, `preservingFreshMidTerm`, 취소 전파)
+  - `YeongduWeather/Data/WeatherGatewayClient.swift`, `YeongduWeather/Data/WeatherRepository.swift`, `Shared/Storage/WeatherSnapshotStore.swift` (`WeatherRefreshDiagnosticsStore`, 파일 보호 수준 및 프로세스 간 디스크 최신본 동기화)
+  - `Shared/WidgetSupport/WeatherWidgetTimelineAssembler.swift`, `YeongduWeather/Features/Dashboard/WeatherAppViewModel.swift`, `YeongduWeather/Features/Settings/WeatherSettingsView.swift`
+  - `YeongduWeatherTests/WeatherWidgetTests.swift` (번들 `Info.plist`, 예약 보존·오류 기록, 위젯 독립 갱신·선택적 1건 호출·프로세스 동기화, 잠금 Keychain 폴백·마이그레이션 테스트 추가)
+- **빌드 및 검증 결과**
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` (7개 스위트 47개 테스트 전체 통과)
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+  - 로컬 Release Archive(`xcodebuild ... archive`) 산출 `YeongduWeather.app/Info.plist`에서 `UIBackgroundModes = [fetch]`, `BGTaskSchedulerPermittedIdentifiers = [xyz.yeongdu.yeongduweather.refresh]`, `CFBundleDisplayName = 영두날씨` 반영 확인.
+- **미해결 문제 및 실기기 미검증 항목**
+  - 코드상 미해결 문제는 없으나, Keychain Sharing 엔타이틀먼트가 추가되었으므로 실기기·Archive 서명 시 Xcode Automatic Signing으로 프로비저닝 프로파일 갱신이 필요하다.
+  - 실기기에서 iOS의 실제 `BGAppRefreshTask` 자동 스케줄링 실행 시점, 기기 잠금 상태에서의 실제 Keychain 공유 조회 및 기상청 실시간 API 호출, WidgetKit 타임라인 예산에 따른 실제 백그라운드 위젯 갱신 주기는 실기기 검증이 필요하다(개발 검증 시 Xcode 디버거에서 `_simulateLaunchForTaskWithIdentifier:` 사용 가능).
+- **다음 단계 작업 범위**
+  - 실기기 서명 빌드 설치 후 잠금 상태 위젯 독립 갱신 및 `기상청 API` 설정 화면의 갱신 상태 진단 기록 확인, 사용자 승인 후 TestFlight 아카이브 배포 검증.
+
 ## 잠금 화면 직사각형 현재 날씨 위젯(`accessoryRectangular`) 디자인 개선
 
 2026-12-01 (KST). Apple 기본 날씨 잠금 화면 직사각형 현재 날씨 위젯을 기준으로 `RectangularAccessoryWeatherView`의 정보 배치, 타이포그래피, 정렬 및 잘림 문제를 수정했다.

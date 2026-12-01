@@ -25,6 +25,18 @@ public struct URLSessionKMATransport: KMAUpstreamTransport {
         return URLSession(configuration: configuration, delegate: NoKMARedirects(), delegateQueue: nil)
     }()
 
+    /// Widget Extension의 짧은 실행 시간 예산에 맞춘 경량 세션
+    public static let widgetSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 10
+        return URLSession(configuration: configuration, delegate: NoKMARedirects(), delegateQueue: nil)
+    }()
+
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         do {
             let (data, response) = try await session.data(for: request)
@@ -232,6 +244,13 @@ public struct KMAUpstreamClient: Sendable {
         let rawKey: String
         do {
             rawKey = try credentialProvider.serviceKey()
+        } catch let credError as KMACredentialError {
+            switch credError {
+            case .missingServiceKey, .emptyServiceKey:
+                throw KMAUpstreamError.authOrConfigurationFailure(code: "MISSING_KEY", message: "Service key unavailable")
+            case .keychainLocked(let status), .keychainFailure(let status):
+                throw KMAUpstreamError.temporaryUpstreamFailure(code: "KEYCHAIN_\(status)", message: "Keychain unavailable")
+            }
         } catch {
             throw KMAUpstreamError.authOrConfigurationFailure(code: "MISSING_KEY", message: "Service key unavailable")
         }
@@ -386,6 +405,8 @@ public actor KMAWeatherGatewayEngine {
     private var slotCache: [SlotCacheKey: CachedSlotEntry] = [:]
     private var negativeNoDataUntil: [SlotCacheKey: Date] = [:]
     private var inFlightTasks: [SlotCacheKey: Any] = [:]
+    private var inFlightWaiters: [SlotCacheKey: Set<UUID>] = [:]
+    private var inFlightCancellers: [SlotCacheKey: @Sendable () -> Void] = [:]
 
     public init(
         upstreamClient: KMAUpstreamClient,
@@ -401,7 +422,8 @@ public actor KMAWeatherGatewayEngine {
 
     public func fetchNormalizedWeather(
         grid: GridCoordinate,
-        midTermRegion: MidTermRegionCode? = nil
+        midTermRegion: MidTermRegionCode? = nil,
+        existingSnapshot: WeatherSnapshot? = nil
     ) async -> WeatherGatewayResponse {
         let now = clock.now
         let validatedRegion: MidTermRegionCode? = {
@@ -411,7 +433,53 @@ public actor KMAWeatherGatewayEngine {
             return MidTermRegionCatalog.regionCode(forExactGrid: grid)
         }()
 
+        let reusableExisting: WeatherSnapshot? = {
+            guard let existingSnapshot,
+                  existingSnapshot.grid == grid,
+                  existingSnapshot.containsMockData == upstreamClient.transport.isMockTransport else {
+                return nil
+            }
+            return existingSnapshot
+        }()
+
+        let isMidTermFresh = reusableExisting.map {
+            Self.hasFreshMidTerm(in: $0, region: validatedRegion, at: now, calculator: baseTimeCalculator)
+        } ?? false
+
+        let canRefreshNowcastOnly = reusableExisting.map {
+            Self.hasFreshForecastsForNowcastOnlyRefresh(
+                in: $0,
+                isMidTermFresh: validatedRegion == nil || isMidTermFresh,
+                at: now,
+                calculator: baseTimeCalculator
+            )
+        } ?? false
+
         let gridKey = "\(grid.nx),\(grid.ny)"
+
+        // 초단기예보·단기예보·중기예보가 모두 최신 회차이면 초단기실황 1건만 조회해 불필요한 중복 호출을 방지한다.
+        if canRefreshNowcastOnly, let existing = reusableExisting {
+            let nowcastOnlyOutcome = await fetchWithSingleRewind(
+                product: .ultraShortNowcast,
+                targetKey: gridKey,
+                at: now,
+                ttlSeconds: 15 * 60
+            ) { [upstreamClient] slot in
+                try await upstreamClient.fetchNowcast(grid: grid, slot: slot)
+            }
+
+            let snapshot = KMAWeatherNormalizer.normalizeNowcastOnly(
+                nowcastResult: nowcastOnlyOutcome,
+                existingSnapshot: existing,
+                generatedAt: now
+            )
+            let etag = Self.computeETag(for: snapshot)
+            return WeatherGatewayResponse(
+                schemaVersion: WeatherSnapshot.currentSchemaVersion,
+                snapshot: snapshot,
+                etag: etag
+            )
+        }
 
         async let nowcastOutcome = fetchWithSingleRewind(
             product: .ultraShortNowcast,
@@ -444,7 +512,7 @@ public actor KMAWeatherGatewayEngine {
         let midTempOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>?
         let midOutlookOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidOutlookRawItem>, KMAUpstreamError>?
 
-        if let region = validatedRegion {
+        if let region = validatedRegion, !isMidTermFresh {
             async let landTask = fetchWithSingleRewind(
                 product: .midTermLandForecast,
                 targetKey: region.landRegId,
@@ -493,13 +561,77 @@ public actor KMAWeatherGatewayEngine {
             midOutlook: midOutlookOutcome
         )
 
-        let snapshot = KMAWeatherNormalizer.normalize(collected)
+        let normalized = KMAWeatherNormalizer.normalize(collected)
+        let snapshot: WeatherSnapshot
+        if isMidTermFresh, let existing = reusableExisting {
+            snapshot = KMAWeatherNormalizer.preservingFreshMidTerm(into: normalized, from: existing)
+        } else {
+            snapshot = normalized
+        }
         let etag = Self.computeETag(for: snapshot)
         return WeatherGatewayResponse(
             schemaVersion: WeatherSnapshot.currentSchemaVersion,
             snapshot: snapshot,
             etag: etag
         )
+    }
+
+    private static func hasFreshMidTerm(
+        in snapshot: WeatherSnapshot,
+        region: MidTermRegionCode?,
+        at now: Date,
+        calculator: KMABaseTimeCalculator
+    ) -> Bool {
+        guard let region, snapshot.midTermRegion == region else {
+            return false
+        }
+        let expectedLand = calculator.latestAvailableSlot(for: .midTermLandForecast, at: now).issuedAt
+        let expectedTemp = calculator.latestAvailableSlot(for: .midTermTemperatureForecast, at: now).issuedAt
+        let expectedOutlook = calculator.latestAvailableSlot(for: .midTermOutlook, at: now).issuedAt
+
+        let allMidProvenances = snapshot.daily.flatMap(\.provenances)
+        guard let latestLand = allMidProvenances.filter({ $0.product == .midTermLandForecast }).map(\.issuedAt).max(),
+              let latestTemp = allMidProvenances.filter({ $0.product == .midTermTemperatureForecast }).map(\.issuedAt).max(),
+              latestLand >= expectedLand,
+              latestTemp >= expectedTemp else {
+            return false
+        }
+
+        if let outlookIssued = snapshot.midTermOutlook?.provenance.issuedAt {
+            return outlookIssued >= expectedOutlook
+        }
+        return false
+    }
+
+    private static func hasFreshForecastsForNowcastOnlyRefresh(
+        in snapshot: WeatherSnapshot,
+        isMidTermFresh: Bool,
+        at now: Date,
+        calculator: KMABaseTimeCalculator
+    ) -> Bool {
+        guard isMidTermFresh,
+              snapshot.sectionStatuses.hourly == .available,
+              snapshot.sectionStatuses.daily == .available,
+              !snapshot.hourly.isEmpty,
+              !snapshot.daily.isEmpty else {
+            return false
+        }
+
+        let expectedUltra = calculator.latestAvailableSlot(for: .ultraShortForecast, at: now).issuedAt
+        let expectedShort = calculator.latestAvailableSlot(for: .shortTermForecast, at: now).issuedAt
+
+        guard let latestUltra = snapshot.hourly
+            .filter({ $0.primaryProvenance.product == .ultraShortForecast })
+            .map(\.primaryProvenance.issuedAt)
+            .max(),
+              let latestShort = snapshot.hourly
+            .filter({ $0.primaryProvenance.product == .shortTermForecast })
+            .map(\.primaryProvenance.issuedAt)
+            .max() else {
+            return false
+        }
+
+        return latestUltra >= expectedUltra && latestShort >= expectedShort
     }
 
     // MARK: - 회차 선택, 1회 되감기, 슬롯 캐시 및 중복 요청 합치기
@@ -569,13 +701,22 @@ public actor KMAWeatherGatewayEngine {
         }
 
         if let existingTask = inFlightTasks[key] as? Task<Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError>, Never> {
-            return await existingTask.value
+            let waiterID = UUID()
+            inFlightWaiters[key, default: []].insert(waiterID)
+            return await withTaskCancellationHandler {
+                let result = await existingTask.value
+                removeSlotWaiter(waiterID, for: key)
+                return result
+            } onCancel: {
+                Task { await self.cancelSlotWaiterIfOrphaned(waiterID, for: key) }
+            }
         }
 
         let isMock = upstreamClient.transport.isMockTransport
         let clockRef = clock
         let task = Task<Result<KMACollectedPayloads.TimedPayload<Value>, KMAUpstreamError>, Never> {
             do {
+                try Task.checkCancellation()
                 let value = try await operation(slot)
                 let fetchedAt = clockRef.now
                 return .success(KMACollectedPayloads.TimedPayload(
@@ -584,6 +725,8 @@ public actor KMAWeatherGatewayEngine {
                     isMockData: isMock,
                     value: value
                 ))
+            } catch is CancellationError {
+                return .failure(.timeout)
             } catch let kmaError as KMAUpstreamError {
                 return .failure(kmaError)
             } catch {
@@ -591,9 +734,21 @@ public actor KMAWeatherGatewayEngine {
             }
         }
 
+        let waiterID = UUID()
         inFlightTasks[key] = task
-        let outcome = await task.value
+        inFlightWaiters[key] = [waiterID]
+        inFlightCancellers[key] = { task.cancel() }
+
+        let outcome = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            Task { await self.cancelSlotWaiterIfOrphaned(waiterID, for: key) }
+        }
+
+        removeSlotWaiter(waiterID, for: key)
         inFlightTasks[key] = nil
+        inFlightWaiters[key] = nil
+        inFlightCancellers[key] = nil
 
         switch outcome {
         case .success(let payload):
@@ -603,13 +758,27 @@ public actor KMAWeatherGatewayEngine {
                 valueBox: payload
             )
         case .failure(let error):
-            // 최신 회차 미등록(`noData`)만 짧게 캐시하고, 인증 실패 등은 정상 자료처럼 캐시하지 않는다.
+            // 최신 회차 미등록(`noData`)만 짧게 캐시하고, 인증 실패·취소 등은 정상 자료처럼 캐시하지 않는다.
             if case .noData = error {
                 negativeNoDataUntil[key] = clock.now.addingTimeInterval(negativeNoDataCacheTTL)
             }
         }
 
         return outcome
+    }
+
+    private func removeSlotWaiter(_ waiterID: UUID, for key: SlotCacheKey) {
+        inFlightWaiters[key]?.remove(waiterID)
+    }
+
+    private func cancelSlotWaiterIfOrphaned(_ waiterID: UUID, for key: SlotCacheKey) {
+        inFlightWaiters[key]?.remove(waiterID)
+        if inFlightWaiters[key]?.isEmpty == true {
+            inFlightCancellers[key]?()
+            inFlightTasks[key] = nil
+            inFlightWaiters[key] = nil
+            inFlightCancellers[key] = nil
+        }
     }
 
     private static func computeETag(for snapshot: WeatherSnapshot) -> String? {

@@ -9,6 +9,32 @@ public protocol KMACredentialProviding: Sendable {
 public enum KMACredentialError: Error, Equatable, Sendable {
     case missingServiceKey
     case emptyServiceKey
+    case keychainLocked(status: OSStatus)
+    case keychainFailure(status: OSStatus)
+
+    public var diagnosticCode: String {
+        switch self {
+        case .missingServiceKey:
+            return "MISSING_KEY"
+        case .emptyServiceKey:
+            return "EMPTY_KEY"
+        case .keychainLocked(let status):
+            return "KEYCHAIN_\(status)"
+        case .keychainFailure(let status):
+            return "KEYCHAIN_\(status)"
+        }
+    }
+
+    public var diagnosticReason: String {
+        switch self {
+        case .missingServiceKey, .emptyServiceKey:
+            return "등록된 기상청 API 인증키 없음"
+        case .keychainLocked:
+            return "기기 재부팅 후 최초 잠금 해제 이전 등 잠금 상태로 인증키 접근 대기"
+        case .keychainFailure:
+            return "키체인 인증키 조회 실패"
+        }
+    }
 }
 
 /// 프로세스 환경변수에서 기상청 `serviceKey`를 읽는 공급자.
@@ -133,9 +159,13 @@ public enum SensitiveDataRedactor {
     }
 }
 
-/// 앱 전용 Keychain 항목. Access Group을 지정하지 않아 위젯에는 접근 권한이 없다.
+/// 앱과 Widget Extension이 Keychain Sharing 그룹(`$(AppIdentifierPrefix)xyz.yeongdu.yeongduweather`)으로 공유하는 인증키 저장소.
+/// 첫 잠금 해제 이후 잠금 상태에서도 백그라운드 작업과 위젯이 접근할 수 있도록 `AfterFirstUnlockThisDeviceOnly`를 사용한다.
 struct KMAKeychainStore: KMACredentialProviding {
-    enum StoreError: Error, Equatable { case unavailable, unverifiedKey }
+    enum StoreError: Error, Equatable {
+        case unavailable(status: OSStatus)
+        case unverifiedKey
+    }
 
     private let service: String
 
@@ -158,30 +188,71 @@ struct KMAKeychainStore: KMACredentialProviding {
         request[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
         let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { throw KMACredentialError.missingServiceKey }
-        guard status == errSecSuccess, let data = result as? Data,
-              let key = String(data: data, encoding: .utf8), !key.isEmpty else {
-            throw StoreError.unavailable
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data,
+                  let key = String(data: data, encoding: .utf8),
+                  !key.isEmpty else {
+                throw KMACredentialError.emptyServiceKey
+            }
+            return key
+        case errSecItemNotFound:
+            throw KMACredentialError.missingServiceKey
+        case errSecInteractionNotAllowed:
+            throw KMACredentialError.keychainLocked(status: status)
+        default:
+            throw KMACredentialError.keychainFailure(status: status)
         }
-        return key
+    }
+
+    /// 기존 저장된 인증키의 접근성이 `AfterFirstUnlockThisDeviceOnly`가 아닌 경우에만 안전하게 마이그레이션한다.
+    /// 이미 정책이 일치하거나 항목이 없으면 아무 변경도 수행하지 않는다.
+    @discardableResult
+    func migrateAccessibilityIfNeeded() -> Bool {
+        var attrQuery = query
+        attrQuery[kSecReturnAttributes as String] = true
+        attrQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(attrQuery as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let attrs = result as? [String: Any] else {
+            return false
+        }
+
+        let targetAccessible = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String
+        if let currentAccessible = attrs[kSecAttrAccessible as String] as? String,
+           currentAccessible == targetAccessible {
+            return false
+        }
+
+        let updateAttrs: [String: Any] = [
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        return SecItemUpdate(query as CFDictionary, updateAttrs as CFDictionary) == errSecSuccess
     }
 
     func save(_ candidate: CandidateKMACredential, validatedBy report: KMAConnectionReport) throws {
         guard report.statuses[.short] == .connected else { throw StoreError.unverifiedKey }
         let data = Data(candidate.value.utf8)
-        let update = [kSecValueData as String: data]
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecSuccess { return }
-        guard status == errSecItemNotFound else { throw StoreError.unavailable }
+        guard status == errSecItemNotFound else { throw StoreError.unavailable(status: status) }
         var item = query
         item[kSecValueData as String] = data
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw StoreError.unavailable }
+        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        guard addStatus == errSecSuccess else { throw StoreError.unavailable(status: addStatus) }
     }
 
     func delete() throws {
         let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw StoreError.unavailable }
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw StoreError.unavailable(status: status)
+        }
     }
 }
 

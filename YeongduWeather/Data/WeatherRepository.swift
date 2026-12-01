@@ -44,6 +44,7 @@ public actor WeatherRepository {
 
     private var memoryCache: [GridCoordinate: StoredWeatherEnvelope] = [:]
     private var inFlightTasks: [GridCoordinate: Task<StoredWeatherEnvelope, Error>] = [:]
+    private var inFlightWaiters: [GridCoordinate: Set<UUID>] = [:]
     private var rateLimitCooldownUntil: Date?
     private var lastRateLimitRetryAfterSeconds: Int?
 
@@ -182,6 +183,15 @@ public actor WeatherRepository {
 
     private func loadCachedEnvelope(for grid: GridCoordinate) -> (envelope: StoredWeatherEnvelope, source: WeatherDataSource)? {
         if let inMemory = memoryCache[grid] {
+            // 다른 프로세스(백그라운드 작업·Widget Extension·메인 앱)가 공유 디스크 캐시를 더 최신으로 갱신했는지 확인한다.
+            if let diskModifiedAt = store.fileModificationDate(for: grid),
+               diskModifiedAt > inMemory.savedAt,
+               let onDisk = store.load(for: grid),
+               (allowsMockData || !onDisk.snapshot.containsMockData),
+               onDisk.savedAt > inMemory.savedAt {
+                memoryCache[grid] = onDisk
+                return (onDisk, .diskCache)
+            }
             return (inMemory, .memoryCache)
         }
         if let onDisk = store.load(for: grid), allowsMockData || !onDisk.snapshot.containsMockData {
@@ -197,22 +207,39 @@ public actor WeatherRepository {
         existingEnvelope: StoredWeatherEnvelope?
     ) async throws -> StoredWeatherEnvelope {
         if let activeTask = inFlightTasks[grid] {
-            return try await activeTask.value
+            let waiterID = UUID()
+            inFlightWaiters[grid, default: []].insert(waiterID)
+            return try await withTaskCancellationHandler {
+                do {
+                    let result = try await activeTask.value
+                    inFlightWaiters[grid]?.remove(waiterID)
+                    return result
+                } catch {
+                    inFlightWaiters[grid]?.remove(waiterID)
+                    throw error
+                }
+            } onCancel: {
+                Task { await self.cancelGridFetchIfOrphaned(waiterID, for: grid) }
+            }
         }
 
         let clientRef = client
         let storeRef = store
         let clockRef = clock
         let etag = existingEnvelope?.etag
+        let existingSnapshot = existingEnvelope?.snapshot
         let permitsMock = allowsMockData
 
-        // 지역 이동 등으로 호출자가 취소되더라도 완료된 격자 요청은 오직 자신의 `grid` 캐시에만 저장한다.
+        // 진행 중인 격자 요청을 모든 호출자가 취소(예: 백그라운드 만료·위젯 타임아웃)한 경우에만 기저 네트워크 작업을 취소한다.
         let task = Task<StoredWeatherEnvelope, Error> {
+            try Task.checkCancellation()
             let outcome = try await clientRef.fetchWeather(
                 grid: grid,
                 midTermRegion: midTermRegion,
-                ifNoneMatch: etag
+                ifNoneMatch: etag,
+                existingSnapshot: existingSnapshot
             )
+            try Task.checkCancellation()
             let fetchedAt = clockRef.now
 
             switch outcome {
@@ -242,15 +269,34 @@ public actor WeatherRepository {
             }
         }
 
+        let waiterID = UUID()
         inFlightTasks[grid] = task
+        inFlightWaiters[grid] = [waiterID]
         do {
-            let result = try await task.value
+            let result = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                Task { await self.cancelGridFetchIfOrphaned(waiterID, for: grid) }
+            }
+            inFlightWaiters[grid]?.remove(waiterID)
             inFlightTasks[grid] = nil
+            inFlightWaiters[grid] = nil
             memoryCache[grid] = result
             return result
         } catch {
+            inFlightWaiters[grid]?.remove(waiterID)
             inFlightTasks[grid] = nil
+            inFlightWaiters[grid] = nil
             throw error
+        }
+    }
+
+    private func cancelGridFetchIfOrphaned(_ waiterID: UUID, for grid: GridCoordinate) {
+        inFlightWaiters[grid]?.remove(waiterID)
+        if inFlightWaiters[grid]?.isEmpty == true {
+            inFlightTasks[grid]?.cancel()
+            inFlightTasks[grid] = nil
+            inFlightWaiters[grid] = nil
         }
     }
 

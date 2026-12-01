@@ -213,9 +213,10 @@ final class KMASettingsModel {
     func reloadKeychainState() {
         do {
             _ = try keychain.serviceKey()
+            _ = keychain.migrateAccessibilityIfNeeded()
             hasKey = true
             keychainUnavailable = false
-        } catch KMACredentialError.missingServiceKey {
+        } catch KMACredentialError.missingServiceKey, KMACredentialError.emptyServiceKey {
             hasKey = false
             keychainUnavailable = false
         } catch {
@@ -275,6 +276,7 @@ struct KMASetupView: View {
     @State private var isChecking = false
     @State private var confirmsDelete = false
     @State private var showsKeyHelp = false
+    @State private var refreshDiagnostics = WeatherRefreshDiagnosticsStore.shared.load()
 
     private var canSave: Bool {
         !settings.keychainUnavailable && !isChecking && checkedCandidate != nil
@@ -393,9 +395,70 @@ struct KMASetupView: View {
                     if let report = candidateReport ?? settings.report {
                         LabeledContent(
                             "마지막 연결 테스트",
-                            value: "\(KMACalendar.baseDateString(for: report.checkedAt)) \(WeatherPresentationFormatter.clockHMStringKST(for: report.checkedAt)) KST"
+                            value: formatDiagnosticTimestamp(report.checkedAt)
                         )
                     }
+                }
+            }
+
+            if !isOnboarding {
+                Section {
+                    LabeledContent(
+                        "마지막 API 요청 성공",
+                        value: refreshDiagnostics.lastAPISuccessAt.map(formatDiagnosticTimestamp) ?? "기록 없음"
+                    )
+                    LabeledContent(
+                        "최근 갱신 주체",
+                        value: refreshDiagnostics.lastAPISuccessActor?.rawValue ?? "기록 없음"
+                    )
+                    LabeledContent(
+                        "마지막 공유 캐시 갱신",
+                        value: refreshDiagnostics.lastSharedCacheUpdatedAt.map(formatDiagnosticTimestamp) ?? "기록 없음"
+                    )
+                    LabeledContent(
+                        "마지막 백그라운드 실행",
+                        value: refreshDiagnostics.lastBackgroundTaskExecutedAt.map(formatDiagnosticTimestamp) ?? "기록 없음"
+                    )
+                    if let bgSuccessAt = refreshDiagnostics.lastBackgroundTaskAPISuccessAt {
+                        LabeledContent(
+                            "마지막 백그라운드 API 성공",
+                            value: formatDiagnosticTimestamp(bgSuccessAt)
+                        )
+                    }
+                    LabeledContent(
+                        "마지막 위젯 Timeline 생성",
+                        value: refreshDiagnostics.lastWidgetTimelineGeneratedAt.map(formatDiagnosticTimestamp) ?? "기록 없음"
+                    )
+                    if let widgetSuccessAt = refreshDiagnostics.lastWidgetAPISuccessAt {
+                        LabeledContent(
+                            "마지막 위젯 API 성공",
+                            value: formatDiagnosticTimestamp(widgetSuccessAt)
+                        )
+                    }
+                    LabeledContent(
+                        "백그라운드 작업 예약",
+                        value: backgroundScheduleSummary
+                    )
+                    LabeledContent(
+                        "다음 백그라운드 요청 시각",
+                        value: refreshDiagnostics.nextRequestedBackgroundRefreshAt.map(formatDiagnosticTimestamp) ?? "예약 없음"
+                    )
+                    LabeledContent(
+                        "다음 위젯 갱신 요청 시각",
+                        value: refreshDiagnostics.nextRequestedWidgetReloadAt.map(formatDiagnosticTimestamp) ?? "예약 없음"
+                    )
+                    LabeledContent(
+                        "최근 오류",
+                        value: lastFailureSummary
+                    )
+
+                    Button("갱신 상태 새로고침") {
+                        refreshDiagnostics = WeatherRefreshDiagnosticsStore.shared.load()
+                    }
+                } header: {
+                    Text("백그라운드 및 위젯 갱신 상태")
+                } footer: {
+                    Text("다음 갱신 요청 시각은 iOS에 전달되는 가장 이른 요청 시각이며 실제 실행이 보장되는 시각이 아닙니다. 단순 위젯 Timeline 생성이나 기존 캐시 조회는 실제 API 갱신 성공으로 기록하지 않습니다.")
                 }
             }
 
@@ -418,8 +481,13 @@ struct KMASetupView: View {
             candidateReport = nil
             errorMessage = nil
         }
+        .onAppear {
+            refreshDiagnostics = WeatherRefreshDiagnosticsStore.shared.load()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active {
+            if phase == .active {
+                refreshDiagnostics = WeatherRefreshDiagnosticsStore.shared.load()
+            } else {
                 isVisible = false
                 hideRegisteredKey()
             }
@@ -436,6 +504,30 @@ struct KMASetupView: View {
         if isChecking { return "연결 확인 중" }
         if canSave { return isOnboarding ? "저장 및 시작하기" : "검증된 키로 변경" }
         return "연결 테스트"
+    }
+
+    private var backgroundScheduleSummary: String {
+        guard let succeeded = refreshDiagnostics.lastBackgroundScheduleSucceeded else {
+            return "기록 없음"
+        }
+        if succeeded {
+            return "성공"
+        }
+        if let code = refreshDiagnostics.lastBackgroundScheduleErrorCode {
+            return "실패 (\(code))"
+        }
+        return "실패"
+    }
+
+    private var lastFailureSummary: String {
+        guard let failure = refreshDiagnostics.lastFailure else {
+            return "없음"
+        }
+        return "[\(failure.actor.rawValue)] \(failure.code) · \(failure.reason) (\(formatDiagnosticTimestamp(failure.occurredAt)))"
+    }
+
+    private func formatDiagnosticTimestamp(_ date: Date) -> String {
+        "\(KMACalendar.isoDateStringKST(for: date)) \(WeatherPresentationFormatter.clockHMStringKST(for: date)) KST"
     }
 
     private func hideRegisteredKey() {

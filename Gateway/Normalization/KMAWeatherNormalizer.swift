@@ -165,6 +165,166 @@ public enum KMAWeatherNormalizer {
         )
     }
 
+    /// 단기·초단기·중기 예보 회차가 이미 최신인 경우, 초단기실황(`getUltraSrtNcst`) 1건만 갱신해 기존 예보와 결합한다.
+    /// 실황 요청 자체가 실패한 경우 상위 계층이 실패 및 캐시 폴백으로 정확히 판정하도록 빈 실패 스냅샷을 반환한다.
+    public static func normalizeNowcastOnly(
+        nowcastResult: Result<KMACollectedPayloads.TimedPayload<[KMANowcastRawItem]>, KMAUpstreamError>,
+        existingSnapshot: WeatherSnapshot,
+        generatedAt: Date
+    ) -> WeatherSnapshot {
+        let (rawCurrent, currentStatus) = buildCurrentConditions(
+            nowcastResult: nowcastResult,
+            ultraBuckets: [:],
+            shortBuckets: [:],
+            referenceDate: generatedAt
+        )
+
+        guard let rawCurrent else {
+            let reason: WeatherFailureKind = {
+                if case .unavailable(let r) = currentStatus { return r }
+                return .temporaryUpstreamFailure
+            }()
+            return WeatherSnapshot(
+                schemaVersion: WeatherSnapshot.currentSchemaVersion,
+                grid: existingSnapshot.grid,
+                midTermRegion: existingSnapshot.midTermRegion,
+                generatedAt: generatedAt,
+                current: nil,
+                hourly: [],
+                daily: [],
+                midTermOutlook: nil,
+                sectionStatuses: WeatherSectionStatuses(
+                    current: currentStatus,
+                    hourly: .unavailable(reason: reason),
+                    daily: .unavailable(reason: reason),
+                    midTermOutlook: .unavailable(reason: .notRequested)
+                )
+            )
+        }
+
+        let supplementedCurrent = supplementSkyFromExistingHourly(
+            current: rawCurrent,
+            existingHourly: existingSnapshot.hourly,
+            referenceDate: generatedAt
+        )
+
+        return WeatherSnapshot(
+            schemaVersion: WeatherSnapshot.currentSchemaVersion,
+            grid: existingSnapshot.grid,
+            midTermRegion: existingSnapshot.midTermRegion,
+            generatedAt: generatedAt,
+            current: supplementedCurrent,
+            hourly: existingSnapshot.hourly,
+            daily: existingSnapshot.daily,
+            midTermOutlook: existingSnapshot.midTermOutlook,
+            sectionStatuses: WeatherSectionStatuses(
+                current: currentStatus,
+                hourly: existingSnapshot.sectionStatuses.hourly,
+                daily: existingSnapshot.sectionStatuses.daily,
+                midTermOutlook: existingSnapshot.sectionStatuses.midTermOutlook
+            )
+        )
+    }
+
+    /// 중기예보(06·18시 회차)가 이미 최신이어서 호출을 생략했을 때, 새로 정규화된 단기·초단기 스냅샷 뒤에 기존 중기 일별 예보·전망을 보존한다.
+    public static func preservingFreshMidTerm(
+        into incoming: WeatherSnapshot,
+        from existing: WeatherSnapshot
+    ) -> WeatherSnapshot {
+        if incoming.current == nil && incoming.hourly.isEmpty && incoming.daily.isEmpty {
+            return incoming
+        }
+
+        let coveredDates = Set(incoming.daily.map(\.dateKST))
+        let maxIncomingDay = incoming.daily.map(\.startOfDayKST).max()
+        let preservedMidDays = existing.daily.filter { day in
+            guard !coveredDates.contains(day.dateKST) else { return false }
+            let isMidDay = day.provenances.contains {
+                $0.product == .midTermLandForecast || $0.product == .midTermTemperatureForecast
+            }
+            guard isMidDay else { return false }
+            if let maxIncomingDay {
+                return day.startOfDayKST > maxIncomingDay
+            }
+            return true
+        }
+
+        let combinedDaily = (incoming.daily + preservedMidDays).sorted { $0.startOfDayKST < $1.startOfDayKST }
+        let resolvedDailyStatus: WeatherSectionAvailability = {
+            if !combinedDaily.isEmpty, case .partial = incoming.sectionStatuses.daily, !preservedMidDays.isEmpty {
+                return .available
+            }
+            return incoming.sectionStatuses.daily
+        }()
+
+        return WeatherSnapshot(
+            schemaVersion: WeatherSnapshot.currentSchemaVersion,
+            grid: incoming.grid,
+            midTermRegion: incoming.midTermRegion ?? existing.midTermRegion,
+            generatedAt: incoming.generatedAt,
+            current: incoming.current,
+            hourly: incoming.hourly,
+            daily: combinedDaily,
+            midTermOutlook: incoming.midTermOutlook ?? existing.midTermOutlook,
+            sectionStatuses: WeatherSectionStatuses(
+                current: incoming.sectionStatuses.current,
+                hourly: incoming.sectionStatuses.hourly,
+                daily: resolvedDailyStatus,
+                midTermOutlook: incoming.midTermOutlook != nil
+                    ? incoming.sectionStatuses.midTermOutlook
+                    : existing.sectionStatuses.midTermOutlook
+            )
+        )
+    }
+
+    private static func supplementSkyFromExistingHourly(
+        current: CurrentConditions,
+        existingHourly: [HourlyForecast],
+        referenceDate: Date
+    ) -> CurrentConditions {
+        if current.condition.sky != nil {
+            return current
+        }
+
+        var candidateHours: [Date] = [current.observedAt]
+        let refComps = KMACalendar.components(for: referenceDate)
+        if let y = refComps.year, let m = refComps.month, let d = refComps.day, let h = refComps.hour,
+           let refHourFloor = KMACalendar.makeDateKST(year: y, month: m, day: d, hour: h, minute: 0) {
+            if !candidateHours.contains(refHourFloor) {
+                candidateHours.append(refHourFloor)
+            }
+            let nextHour = KMACalendar.addingHoursKST(1, to: refHourFloor)
+            if !candidateHours.contains(nextHour) {
+                candidateHours.append(nextHour)
+            }
+        }
+
+        let byDate = Dictionary(uniqueKeysWithValues: existingHourly.map { ($0.validAt, $0) })
+        for target in candidateHours {
+            if let slot = byDate[target], let sky = slot.condition.sky {
+                let skyProv = slot.condition.skyProvenance ?? slot.primaryProvenance
+                let updatedCondition = WeatherCondition(
+                    sky: sky,
+                    precipitation: current.condition.precipitation,
+                    lightning: current.condition.lightning ?? slot.condition.lightning,
+                    skyProvenance: skyProv
+                )
+                return CurrentConditions(
+                    observedAt: current.observedAt,
+                    temperatureCelsius: current.temperatureCelsius,
+                    apparentTemperature: current.apparentTemperature,
+                    humidityPercent: current.humidityPercent,
+                    precipitationType: current.precipitationType,
+                    hourlyPrecipitation: current.hourlyPrecipitation,
+                    wind: current.wind,
+                    condition: updatedCondition,
+                    provenance: current.provenance
+                )
+            }
+        }
+        return current
+    }
+
     // MARK: - 예보 버킷 분해
 
     private static func parseForecastBuckets(

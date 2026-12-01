@@ -35,6 +35,7 @@ public final class WeatherAppViewModel {
     private let repository: WeatherRepository
     private let locationsStore: SavedLocationsStore
     private let preferencesStore: WeatherPreferencesStore
+    private let diagnosticsStore: WeatherRefreshDiagnosticsStore
     private let locationProvider: any CurrentLocationProviding
     private let widgetReloader: any WidgetReloadNotifying
     public let clock: any WeatherClock
@@ -67,6 +68,7 @@ public final class WeatherAppViewModel {
         repository: WeatherRepository,
         locationsStore: SavedLocationsStore,
         preferencesStore: WeatherPreferencesStore = WeatherPreferencesStore(accessMode: .readWrite),
+        diagnosticsStore: WeatherRefreshDiagnosticsStore = WeatherRefreshDiagnosticsStore(appGroupIdentifier: nil),
         locationProvider: any CurrentLocationProviding,
         widgetReloader: (any WidgetReloadNotifying)? = nil,
         clock: any WeatherClock = SystemWeatherClock()
@@ -74,6 +76,7 @@ public final class WeatherAppViewModel {
         self.repository = repository
         self.locationsStore = locationsStore
         self.preferencesStore = preferencesStore
+        self.diagnosticsStore = diagnosticsStore
         self.locationProvider = locationProvider
         self.widgetReloader = widgetReloader ?? SystemWidgetReloadNotifier()
         self.clock = clock
@@ -389,6 +392,7 @@ public final class WeatherAppViewModel {
             let result = try await repository.weather(for: location, forceRefresh: forceRefresh)
             gridWeatherCache[location.grid] = result
             pagePhases[key] = .loaded(result)
+            recordAppLoadDiagnostics(result)
             if result.source == .network {
                 widgetReloader.notifyWeatherWidgetsNeedsReload()
             }
@@ -397,6 +401,7 @@ public final class WeatherAppViewModel {
                 pagePhases[key] = .loaded(previous)
             }
         } catch let error as WeatherServiceError {
+            diagnosticsStore.recordServiceError(error, actor: .app, at: clock.now)
             if let previous {
                 pagePhases[key] = .loaded(previous)
             } else {
@@ -456,6 +461,7 @@ public final class WeatherAppViewModel {
             )
             gridWeatherCache[resolved.location.grid] = weather
             pagePhases[.currentLocation] = .loaded(weather)
+            recordAppLoadDiagnostics(weather)
             widgetReloader.notifyWeatherWidgetsNeedsReload()
         } catch is CancellationError {
             if let fallbackResult {
@@ -463,8 +469,22 @@ public final class WeatherAppViewModel {
             }
         } catch let locError as CurrentLocationError {
             syncPermissionState()
-            pagePhases[.currentLocation] = .locationError(locError, fallback: fallbackResult)
+            var effectiveFallback = fallbackResult
+            // 새 GPS 좌표를 즉시 얻지 못했더라도 권한이 허용되어 있고 마지막 정상 위치가 있으면 해당 격자의 기상 데이터를 갱신한다.
+            if permissionState == .authorized,
+               let lastKnown = currentLocationContext,
+               Self.canFallbackToLastKnownLocation(on: locError),
+               let refreshed = try? await repository.weather(for: lastKnown.location, forceRefresh: forceRefresh) {
+                gridWeatherCache[lastKnown.location.grid] = refreshed
+                effectiveFallback = refreshed
+                recordAppLoadDiagnostics(refreshed)
+                if refreshed.source == .network {
+                    widgetReloader.notifyWeatherWidgetsNeedsReload()
+                }
+            }
+            pagePhases[.currentLocation] = .locationError(locError, fallback: effectiveFallback)
         } catch let serviceError as WeatherServiceError {
+            diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
             if let fallbackResult {
                 pagePhases[.currentLocation] = .loaded(fallbackResult)
             } else {
@@ -472,6 +492,28 @@ public final class WeatherAppViewModel {
             }
         } catch {
             pagePhases[.currentLocation] = .locationError(.invalidFix, fallback: fallbackResult)
+        }
+    }
+
+    private func recordAppLoadDiagnostics(_ result: WeatherLoadResult) {
+        switch result.source {
+        case .network:
+            if !result.snapshot.containsMockData {
+                diagnosticsStore.recordAPISuccess(actor: .app, at: clock.now)
+            }
+        case .cachedFallbackAfterFailure(let error):
+            diagnosticsStore.recordServiceError(error, actor: .app, at: clock.now)
+        case .memoryCache, .diskCache:
+            break
+        }
+    }
+
+    private static func canFallbackToLastKnownLocation(on error: CurrentLocationError) -> Bool {
+        switch error {
+        case .timeout, .invalidFix, .underlyingFailure:
+            return true
+        case .permissionDenied, .permissionRestricted, .locationServicesDisabled, .outsideSupportedKoreaRegion:
+            return false
         }
     }
 

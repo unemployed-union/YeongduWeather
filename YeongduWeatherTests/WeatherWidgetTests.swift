@@ -1,4 +1,6 @@
+import BackgroundTasks
 import Foundation
+import Security
 import Testing
 
 @Suite("WidgetKit 타임라인·App Intents·공유 캐시·딥 링크 테스트")
@@ -318,6 +320,262 @@ struct WeatherWidgetTests {
         let partialHighLow = "최고:\(WeatherPresentationFormatter.degreeText(17.0, unit: .celsius)) 최저:\(WeatherPresentationFormatter.degreeText(nil, unit: .celsius))"
         #expect(partialHighLow == "최고:17° 최저:--")
     }
+
+    @Test("백그라운드 작업 예약: 앱 번들 Info.plist 일치, 기존 대기 요청 보존(earliestBeginDate 지연 방지) 및 notPermitted 오류 진단 기록")
+    func backgroundSchedulePreservesPendingAndRecordsNotPermittedError() async throws {
+        let sharedDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: sharedDir) }
+
+        let testBundleURL = Bundle(for: MutableTestClock.self).bundleURL
+        let builtAppInfoPlistURL = testBundleURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("YeongduWeather.app/Info.plist")
+        let appInfo = try #require(NSDictionary(contentsOf: builtAppInfoPlistURL) as? [String: Any])
+        let bgModes = appInfo["UIBackgroundModes"] as? [String] ?? []
+        #expect(bgModes.contains("fetch"))
+        let permittedIDs = appInfo["BGTaskSchedulerPermittedIdentifiers"] as? [String] ?? []
+        #expect(permittedIDs.contains(WeatherBackgroundRefreshManager.taskIdentifier))
+
+        let diagnostics = WeatherRefreshDiagnosticsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil)
+        let t0 = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 1, hour: 9, minute: 0))
+        let scheduler = SpyBackgroundTaskScheduler()
+
+        // 1. 최초 백그라운드 전환: t0 + 45분으로 예약 제출
+        let firstOK = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+            after: t0,
+            preserveExistingRequest: true,
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics
+        )
+        #expect(firstOK == true)
+        #expect(scheduler.submitCount == 1)
+        let expectedEarliest = t0.addingTimeInterval(45 * 60)
+        #expect(diagnostics.load().lastBackgroundScheduleSucceeded == true)
+        #expect(diagnostics.load().nextRequestedBackgroundRefreshAt == expectedEarliest)
+
+        // 2. 15분 뒤 다시 백그라운드 전환: 이미 대기 중인 요청이 있으므로 재제출하지 않고 기존 earliestBeginDate 유지
+        let t1 = t0.addingTimeInterval(15 * 60)
+        let secondOK = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+            after: t1,
+            preserveExistingRequest: true,
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics
+        )
+        #expect(secondOK == true)
+        #expect(scheduler.submitCount == 1)
+        #expect(diagnostics.load().nextRequestedBackgroundRefreshAt == expectedEarliest)
+
+        // 3. 백그라운드 작업 실행 직후 다음 주기 예약(preserveExistingRequest: false): 새 시각으로 갱신 제출
+        let thirdOK = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+            after: t1,
+            preserveExistingRequest: false,
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics
+        )
+        #expect(thirdOK == true)
+        #expect(scheduler.submitCount == 2)
+        #expect(diagnostics.load().nextRequestedBackgroundRefreshAt == t1.addingTimeInterval(45 * 60))
+
+        // 4. BGTaskScheduler.Error.notPermitted 발생 시 크래시 없이 실패 코드 기록
+        let notPermittedError = NSError(
+            domain: BGTaskScheduler.errorDomain,
+            code: BGTaskScheduler.Error.Code.notPermitted.rawValue
+        )
+        scheduler.setForcedError(notPermittedError)
+        let failed = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
+            after: t1,
+            preserveExistingRequest: false,
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics
+        )
+        #expect(failed == false)
+        let recorded = diagnostics.load()
+        #expect(recorded.lastBackgroundScheduleSucceeded == false)
+        #expect(recorded.lastBackgroundScheduleErrorCode == "BGTask_notPermitted")
+        #expect(recorded.lastFailure?.code == "BGTask_notPermitted")
+    }
+
+    @Test("위젯 독립 KMA 갱신·공유 캐시 반영·초단기실황 선택적 재호출·프로세스 간 캐시 동기화 및 진단 분리 검증")
+    func widgetIndependentRefreshSelectiveFetchAndCrossProcessSync() async throws {
+        let sharedDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: sharedDir) }
+
+        let seoul = DomesticLocationCatalog.defaultLocation
+        let t0 = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 9, minute: 50))
+        let transport = CountingLiveSimulatingKMATransport()
+        let diagnostics = WeatherRefreshDiagnosticsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil)
+        let locationsStore = SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite)
+        try locationsStore.save(SavedLocationsState(favorites: [seoul], selectedPage: .saved(seoul.id)))
+
+        // 1. 09:50 KST 앱 최초 조회: 공유 캐시가 비어 있으므로 6개 기상청 API 모두 호출 후 공유 디스크에 저장
+        let appClock = MutableTestClock(now: t0)
+        let appEngine = KMAWeatherGatewayEngine(
+            upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: transport),
+            clock: appClock
+        )
+        let appRepo = WeatherRepository(
+            client: EmbeddedGatewayWeatherClient(engine: appEngine),
+            store: WeatherSnapshotStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite),
+            clock: appClock,
+            allowsMockData: false
+        )
+        let initialAppLoad = try await appRepo.weather(for: seoul, forceRefresh: false)
+        #expect(initialAppLoad.source == .network)
+        #expect(await transport.operations.count == 6)
+        diagnostics.recordAPISuccess(actor: .app, at: t0)
+
+        // 2. 10:20 KST(30분 경과, 10:00 초단기실황만 새로 발표되고 초단기예보 09:30·단기 08:00·중기 06:00은 그대로인 시점):
+        // 콜드 실행된 Widget Extension이 독립적으로 KMA를 조회하되, 중기·단기·초단기예보 중복 호출 없이 getUltraSrtNcst 1건만 호출해 공유 캐시를 갱신한다.
+        await transport.reset()
+        let t1 = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 10, minute: 20))
+        let widgetClock = FixedWeatherClock(now: t1)
+        let widgetEngine = KMAWeatherGatewayEngine(
+            upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: transport),
+            clock: widgetClock
+        )
+        let widgetRepo = WeatherRepository(
+            client: EmbeddedGatewayWeatherClient(engine: widgetEngine),
+            store: WeatherSnapshotStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite),
+            cachePolicy: WeatherWidgetTimelineAssembler.widgetConservativeCachePolicy,
+            clock: widgetClock,
+            allowsMockData: false
+        )
+        let widgetAssembler = WeatherWidgetTimelineAssembler(
+            repository: widgetRepo,
+            locationsStore: SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readOnly),
+            diagnosticsStore: diagnostics,
+            widgetLocationProvider: StubWidgetLocationProvider(context: nil),
+            clock: widgetClock
+        )
+
+        let intent = SelectWeatherLocationIntent(location: WidgetLocationOptionEntity(weatherLocation: seoul, isFavorite: true))
+        let widgetPlan = await widgetAssembler.buildTimelinePlan(for: intent)
+        #expect(await transport.operations == ["getUltraSrtNcst"])
+        #expect(widgetPlan.entries.first?.projectedWeather?.dataTimestamp == KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 10, minute: 0))
+        #expect(widgetPlan.entries.first?.projectedWeather?.condition?.sky != nil)
+        #expect(widgetPlan.entries.first?.projectedWeather?.dailyForecasts.count == 5)
+        #expect(diagnostics.load().lastAPISuccessActor == .widgetExtension)
+        #expect(diagnostics.load().lastWidgetAPISuccessAt == t1)
+        #expect(diagnostics.load().lastWidgetTimelineGeneratedAt == t1)
+
+        // 3. 2분 뒤(10:22 KST) 또 다른 위젯이 타임라인을 생성할 때:
+        // 신선한 캐시를 재사용하므로 API 호출은 0회이며, 단순 Timeline 생성 시각만 갱신되고 lastAPISuccessAt은 덮어쓰지 않는다.
+        await transport.reset()
+        let t2 = t1.addingTimeInterval(2 * 60)
+        let secondWidgetAssembler = WeatherWidgetTimelineAssembler(
+            repository: WeatherRepository(
+                client: EmbeddedGatewayWeatherClient(engine: KMAWeatherGatewayEngine(
+                    upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: transport),
+                    clock: FixedWeatherClock(now: t2)
+                )),
+                store: WeatherSnapshotStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite),
+                cachePolicy: WeatherWidgetTimelineAssembler.widgetConservativeCachePolicy,
+                clock: FixedWeatherClock(now: t2),
+                allowsMockData: false
+            ),
+            locationsStore: SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readOnly),
+            diagnosticsStore: diagnostics,
+            widgetLocationProvider: StubWidgetLocationProvider(context: nil),
+            clock: FixedWeatherClock(now: t2)
+        )
+        _ = await secondWidgetAssembler.buildTimelinePlan(for: intent)
+        #expect(await transport.operations.isEmpty)
+        #expect(diagnostics.load().lastWidgetTimelineGeneratedAt == t2)
+        #expect(diagnostics.load().lastAPISuccessAt == t1)
+
+        // 4. 메모리에 이전(09:50) 캐시를 들고 있던 메인 앱(appRepo)이 10:23 KST에 깨어났을 때:
+        // 위젯이 갱신한 최신 디스크 스냅샷(10:20 저장본)을 감지해 중복 네트워크 호출 없이 즉시 최신 데이터를 반환한다.
+        appClock.now = t1.addingTimeInterval(3 * 60)
+        let resumedAppLoad = try await appRepo.weather(for: seoul, forceRefresh: false)
+        #expect(await transport.operations.isEmpty)
+        #expect(resumedAppLoad.source == .diskCache)
+        #expect(resumedAppLoad.snapshot.current?.observedAt == KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 10, minute: 0))
+
+        // 5. 이후 백그라운드 작업이 실행되어도 이전 위젯 API 성공 기록(lastWidgetAPISuccessAt)은 보존된다.
+        appClock.now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 11, minute: 15))
+        let bgRefreshed = await WeatherBackgroundRefreshManager.performRefresh(
+            repository: appRepo,
+            locationsStore: locationsStore,
+            diagnosticsStore: diagnostics,
+            clock: appClock
+        )
+        #expect(bgRefreshed == true)
+        let finalDiag = diagnostics.load()
+        #expect(finalDiag.lastAPISuccessActor == .backgroundTask)
+        #expect(finalDiag.lastBackgroundTaskAPISuccessAt == appClock.now)
+        #expect(finalDiag.lastWidgetAPISuccessAt == t1)
+    }
+
+    @Test("기기 잠금 상태 인증키 접근 제한(errSecInteractionNotAllowed) 시 마지막 정상 데이터 보존 및 Keychain 접근성 마이그레이션 검증")
+    func lockedKeychainPreservesCachedWeatherAndAccessibilityMigration() async throws {
+        let sharedDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: sharedDir) }
+
+        let seoul = DomesticLocationCatalog.defaultLocation
+        let t0 = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 9, minute: 20))
+        let liveTransport = CountingLiveSimulatingKMATransport()
+        let initialEngine = KMAWeatherGatewayEngine(
+            upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: liveTransport),
+            clock: FixedWeatherClock(now: t0)
+        )
+        let initialSnap = await initialEngine.fetchNormalizedWeather(grid: seoul.grid, midTermRegion: seoul.midTermRegion).snapshot
+        let store = WeatherSnapshotStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite)
+        try store.save(StoredWeatherEnvelope(savedAt: t0, etag: "\"s0\"", snapshot: initialSnap))
+
+        // 45분 경과 후 재부팅 직후 최초 잠금 해제 전 상태(errSecInteractionNotAllowed = -25308) 시뮬레이션
+        let tLocked = t0.addingTimeInterval(45 * 60)
+        let diagnostics = WeatherRefreshDiagnosticsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil)
+        let lockedClient = EmbeddedGatewayWeatherClient(
+            engine: KMAWeatherGatewayEngine(
+                upstreamClient: KMAUpstreamClient(
+                    credentialProvider: LockedCredentialStub(),
+                    transport: liveTransport
+                ),
+                clock: FixedWeatherClock(now: tLocked)
+            )
+        )
+        let widgetRepo = WeatherRepository(
+            client: lockedClient,
+            store: store,
+            cachePolicy: WeatherWidgetTimelineAssembler.widgetConservativeCachePolicy,
+            clock: FixedWeatherClock(now: tLocked),
+            allowsMockData: false
+        )
+        let assembler = WeatherWidgetTimelineAssembler(
+            repository: widgetRepo,
+            locationsStore: SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readOnly),
+            diagnosticsStore: diagnostics,
+            widgetLocationProvider: StubWidgetLocationProvider(context: nil),
+            clock: FixedWeatherClock(now: tLocked)
+        )
+        let plan = await assembler.buildTimelinePlan(
+            for: SelectWeatherLocationIntent(location: WidgetLocationOptionEntity(weatherLocation: seoul))
+        )
+        // 인증키 미등록으로 오인하지 않고 마지막 정상 캐시를 반환한다.
+        #expect(plan.entries.first?.projectedWeather?.temperatureCelsius != nil)
+        #expect(plan.entries.first?.projectedWeather?.isStaleOrSavedData == true)
+
+        // 테스트 격리 서비스명으로 WhenUnlocked 항목 생성 후 AfterFirstUnlockThisDeviceOnly 안전 마이그레이션 확인
+        let testService = "xyz.yeongdu.yeongduweather.tests.\(UUID().uuidString)"
+        let testKeychain = KMAKeychainStore(service: testService)
+        defer { try? testKeychain.delete() }
+
+        let legacyItem: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: testService,
+            kSecAttrAccount as String: "public-data-portal",
+            kSecAttrSynchronizable as String: false,
+            kSecValueData as String: Data("TEST_MIGRATION_SAMPLE_KEY_12345".utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+        ]
+        let addStatus = SecItemAdd(legacyItem as CFDictionary, nil)
+        if addStatus == errSecSuccess {
+            #expect(testKeychain.migrateAccessibilityIfNeeded() == true)
+            #expect(try testKeychain.serviceKey() == "TEST_MIGRATION_SAMPLE_KEY_12345")
+            // 이미 마이그레이션된 항목은 재호출 시 변경하지 않는다.
+            #expect(testKeychain.migrateAccessibilityIfNeeded() == false)
+        }
+    }
 }
 
 private struct StubWidgetLocationProvider: WidgetLocationSnapshotProviding {
@@ -360,5 +618,63 @@ private final class StubAppCurrentLocationProvider: CurrentLocationProviding {
     func refreshPermissionState() {}
     func requestCurrentLocation() async throws -> CurrentLocationWeatherContext {
         throw CurrentLocationError.permissionDenied
+    }
+}
+
+private struct LockedCredentialStub: KMACredentialProviding {
+    func serviceKey() throws -> String {
+        throw KMACredentialError.keychainLocked(status: errSecInteractionNotAllowed)
+    }
+}
+
+private final class MutableTestClock: WeatherClock, @unchecked Sendable {
+    var now: Date
+    init(now: Date) { self.now = now }
+}
+
+private final class SpyBackgroundTaskScheduler: BackgroundTaskScheduling, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pendingEarliestByID: [String: Date?] = [:]
+    private var forcedError: Error?
+    private(set) var submitCount: Int = 0
+
+    func setForcedError(_ error: Error?) {
+        lock.withLock { forcedError = error }
+    }
+
+    func pendingRefreshState(for identifier: String) async -> PendingBackgroundRefreshState {
+        lock.withLock {
+            guard let entry = pendingEarliestByID[identifier] else {
+                return .none
+            }
+            return .pending(earliestBeginDate: entry)
+        }
+    }
+
+    func submitRefresh(identifier: String, earliestBeginDate: Date) throws {
+        try lock.withLock {
+            if let forcedError {
+                throw forcedError
+            }
+            submitCount += 1
+            pendingEarliestByID[identifier] = earliestBeginDate
+        }
+    }
+}
+
+private actor CountingLiveSimulatingKMATransport: KMAUpstreamTransport {
+    nonisolated let isMockTransport: Bool = false
+    private let mock = KMAMockUpstreamTransport()
+    private(set) var operations: [String] = []
+
+    func reset() {
+        operations.removeAll()
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        if let op = request.url?.lastPathComponent {
+            operations.append(op)
+        }
+        return try await mock.send(request)
     }
 }

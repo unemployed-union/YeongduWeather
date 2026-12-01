@@ -56,6 +56,28 @@ public protocol WeatherGatewayFetching: Sendable {
         midTermRegion: MidTermRegionCode?,
         ifNoneMatch etag: String?
     ) async throws -> WeatherFetchOutcome
+
+    func fetchWeather(
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode?,
+        ifNoneMatch etag: String?,
+        existingSnapshot: WeatherSnapshot?
+    ) async throws -> WeatherFetchOutcome
+}
+
+public extension WeatherGatewayFetching {
+    func fetchWeather(
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode?,
+        ifNoneMatch etag: String?,
+        existingSnapshot: WeatherSnapshot?
+    ) async throws -> WeatherFetchOutcome {
+        try await fetchWeather(
+            grid: grid,
+            midTermRegion: midTermRegion,
+            ifNoneMatch: etag
+        )
+    }
 }
 
 /// 일시적 오류에 대한 제한적 지수 백오프 + 지터 재시도 정책
@@ -284,7 +306,25 @@ public struct EmbeddedGatewayWeatherClient: WeatherGatewayFetching {
         midTermRegion: MidTermRegionCode?,
         ifNoneMatch etag: String?
     ) async throws -> WeatherFetchOutcome {
-        let response = await engine.fetchNormalizedWeather(grid: grid, midTermRegion: midTermRegion)
+        try await fetchWeather(
+            grid: grid,
+            midTermRegion: midTermRegion,
+            ifNoneMatch: etag,
+            existingSnapshot: nil
+        )
+    }
+
+    public func fetchWeather(
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode?,
+        ifNoneMatch etag: String?,
+        existingSnapshot: WeatherSnapshot?
+    ) async throws -> WeatherFetchOutcome {
+        let response = await engine.fetchNormalizedWeather(
+            grid: grid,
+            midTermRegion: midTermRegion,
+            existingSnapshot: existingSnapshot
+        )
         let snap = response.snapshot
 
         // 모든 핵심 섹션이 완전히 실패한 경우 상위 저장소가 캐시 폴백 또는 명시적 오류를 처리하도록 변환
