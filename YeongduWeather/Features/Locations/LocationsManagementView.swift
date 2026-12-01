@@ -8,6 +8,9 @@ public struct LocationsManagementView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var searchQuery: String = ""
+    @State private var completedQuery = ""
+    @State private var searchResults: [WeatherLocation] = []
+    @State private var searchCache: [String: [WeatherLocation]] = [:]
     @State private var previewCandidate: WeatherLocation?
     @State private var isSettingsPresented: Bool = false
 
@@ -19,8 +22,9 @@ public struct LocationsManagementView: View {
         !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var searchResults: [WeatherLocation] {
-        DomesticLocationCatalog.search(query: searchQuery)
+    private var normalizedSearchQuery: String {
+        searchQuery.precomposedStringWithCanonicalMapping.lowercased()
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     public var body: some View {
@@ -37,8 +41,11 @@ public struct LocationsManagementView: View {
             .searchable(
                 text: $searchQuery,
                 placement: .navigationBarDrawer(displayMode: .always),
-                prompt: "국내 시·군·구 검색 (예: 강남, 해운대, 제주)"
+                prompt: "국내 지역 검색 (예: 안양 평촌동)"
             )
+            .task(id: normalizedSearchQuery) {
+                await searchLocations(for: normalizedSearchQuery)
+            }
             .toolbar {
                 if !isSearching && !viewModel.favorites.isEmpty {
                     ToolbarItem(placement: .topBarLeading) {
@@ -210,39 +217,72 @@ public struct LocationsManagementView: View {
 
     // MARK: - 국내 지역 검색 결과
 
+    @MainActor
+    private func searchLocations(for query: String) async {
+        guard !query.isEmpty else { return }
+        if let cached = searchCache[query] {
+            searchResults = cached
+            completedQuery = query
+            return
+        }
+        do {
+            try await Task.sleep(for: .milliseconds(180))
+        } catch {
+            return
+        }
+        let work = Task.detached(priority: .userInitiated) { DomesticLocationCatalog.search(query: query) }
+        let results = await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+        guard !Task.isCancelled, query == normalizedSearchQuery else { return }
+        if searchCache.count >= 24 { searchCache.removeAll(keepingCapacity: true) }
+        searchCache[query] = results
+        searchResults = results
+        completedQuery = query
+    }
+
     private var searchResultsList: some View {
         List {
-            if searchResults.isEmpty {
+            if completedQuery != normalizedSearchQuery {
+                ProgressView("지역 검색 중")
+            } else if searchResults.isEmpty {
                 ContentUnavailableView.search(text: searchQuery)
             } else {
-                ForEach(searchResults) { item in
-                    Button {
-                        previewCandidate = item
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.displayName)
-                                    .font(.body.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                if let mid = item.midTermRegion {
-                                    Text("\(mid.landRegionName) · 격자 (\(item.grid.nx), \(item.grid.ny))")
-                                        .font(.caption)
+                Section {
+                    ForEach(searchResults) { item in
+                        Button {
+                            previewCandidate = viewModel.favorites.first { $0.id == item.id } ?? item
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.displayName)
+                                        .font(.body.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    if let mid = item.midTermRegion {
+                                        Text("\(mid.landRegionName) · 격자 (\(item.grid.nx), \(item.grid.ny))")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer()
+                                if viewModel.isFavorite(item.id) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundStyle(.blue)
+                                        .accessibilityLabel("즐겨찾기에 추가됨")
+                                } else {
+                                    Image(systemName: "plus.circle")
                                         .foregroundStyle(.secondary)
+                                        .accessibilityLabel("날씨 미리보기 및 추가")
                                 }
                             }
-                            Spacer()
-                            if viewModel.isFavorite(item.id) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(.blue)
-                                    .accessibilityLabel("즐겨찾기에 추가됨")
-                            } else {
-                                Image(systemName: "plus.circle")
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityLabel("날씨 미리보기 및 추가")
-                            }
+                            .padding(.vertical, 2)
                         }
-                        .padding(.vertical, 2)
                     }
+                } footer: {
+                    Link("행정구역 좌표 제공 · 기상청",
+                         destination: URL(string: "https://data.kma.go.kr/community/board/detailBoard.do?bbrdTypeNo=4&bbrdNo=70342")!)
                 }
             }
         }

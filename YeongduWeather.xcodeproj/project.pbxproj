@@ -118,6 +118,9 @@
 		E50000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
 		E50000000000000000000003 /* WeatherBackgroundRefreshManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */; };
 		FA1000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FA1000000000000000000002 /* Assets.xcassets */; };
+		FA2000000000000000000002 /* KMAForecastLocations.tsv in Resources */ = {isa = PBXBuildFile; fileRef = FA2000000000000000000001 /* KMAForecastLocations.tsv */; };
+		FA2000000000000000000003 /* KMAForecastLocations.tsv in Resources */ = {isa = PBXBuildFile; fileRef = FA2000000000000000000001 /* KMAForecastLocations.tsv */; };
+		FA2000000000000000000004 /* KMAForecastLocations.tsv in Resources */ = {isa = PBXBuildFile; fileRef = FA2000000000000000000001 /* KMAForecastLocations.tsv */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -207,6 +210,7 @@
 		E10000000000000000000002 /* WeatherSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherSettingsView.swift; sourceTree = "<group>"; };
 		E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherBackgroundRefreshManager.swift; sourceTree = "<group>"; };
 		FA1000000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		FA2000000000000000000001 /* KMAForecastLocations.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = KMAForecastLocations.tsv; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -397,6 +401,7 @@
 		C20000000000000000000001 /* Location */ = {
 			isa = PBXGroup;
 			children = (
+				FA2000000000000000000001 /* KMAForecastLocations.tsv */,
 				C10000000000000000000001 /* CoreLocationWeatherProvider.swift */,
 				C10000000000000000000002 /* DomesticLocationCatalog.swift */,
 				C10000000000000000000003 /* SavedLocationsStore.swift */,
@@ -510,7 +515,10 @@
 		A10000000000000000000011 /* YeongduWeatherWidget */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A10000000000000000000022 /* Widget configurations */;
-			buildPhases = (A10000000000000000000014 /* Sources */, );
+			buildPhases = (
+				A10000000000000000000014 /* Sources */,
+				FA2000000000000000000005 /* Resources */,
+			);
 			buildRules = ();
 			dependencies = ();
 			name = YeongduWeatherWidget;
@@ -521,7 +529,10 @@
 		B60000000000000000000002 /* YeongduWeatherTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = B60000000000000000000004 /* Tests configurations */;
-			buildPhases = (B60000000000000000000003 /* Sources */, );
+			buildPhases = (
+				B60000000000000000000003 /* Sources */,
+				FA2000000000000000000006 /* Resources */,
+			);
 			buildRules = ();
 			dependencies = ();
 			name = YeongduWeatherTests;
@@ -560,7 +571,24 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				FA2000000000000000000002 /* KMAForecastLocations.tsv in Resources */,
 				FA1000000000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA2000000000000000000005 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FA2000000000000000000003 /* KMAForecastLocations.tsv in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FA2000000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FA2000000000000000000004 /* KMAForecastLocations.tsv in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,13 +1,16 @@
 import Foundation
 
-/// 국내 주요 시·도 및 시·군·구 검색 카탈로그.
-/// `MidTermRegionCatalog`의 기준 항목을 재사용하고 전국 주요 생활권 행정구역을 확장 제공한다.
+/// 즐겨찾기 호환용 기존 지역과 기상청 공식 행정구역 검색 자료.
 public enum DomesticLocationCatalog {
-    public struct SearchableItem: Identifiable, Hashable, Sendable {
-        public var id: LocationID { location.id }
-        public let location: WeatherLocation
-        public let keywords: [String]
-        public let normalizedSearchText: String
+    private final class ResourceMarker: NSObject {}
+
+    private struct SearchableItem: Sendable {
+        let location: WeatherLocation
+        let displayKey: String
+        let ownName: String
+        let ownNames: Set<String>
+        let searchPaths: Set<String>
+        let depth: Int
     }
 
     /// 대한민국 영역(독도·마라도·백령도 포함) 대략 경계 검사
@@ -102,83 +105,171 @@ public enum DomesticLocationCatalog {
         return list
     }()
 
+    private static let legacyByID = Dictionary(uniqueKeysWithValues: allLocations.map { ($0.id, $0) })
+    private static let legacyByCode = Dictionary(
+        allLocations.compactMap { location in location.administrativeCode.map { ($0, location) } },
+        uniquingKeysWith: { first, _ in first }
+    )
+    private static let exactMidTermByCode = Dictionary(
+        MidTermRegionCatalog.entries.compactMap { entry in
+            entry.location.administrativeCode.map { ($0, entry.regionCode) }
+        },
+        uniquingKeysWith: { first, _ in first }
+    )
+
     private static let searchableItems: [SearchableItem] = {
-        allLocations.map { loc in
-            let stripped = Self.stripAdministrativeSuffixes(from: loc.displayName)
-            let tokens = loc.displayName
-                .split(separator: " ")
-                .map(String.init)
-            let combined = ([loc.displayName, stripped] + tokens)
-                .joined(separator: " ")
-                .lowercased()
-                .replacingOccurrences(of: " ", with: "")
-            return SearchableItem(
-                location: loc,
-                keywords: tokens + [stripped],
-                normalizedSearchText: combined
-            )
+        let url = Bundle(for: ResourceMarker.self).url(forResource: "KMAForecastLocations", withExtension: "tsv")
+        let data = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+        var addedIDs = Set<LocationID>()
+        var items: [SearchableItem] = []
+        let districtPattern = /^(.+시)([^ ]+구)$/
+
+        for line in data.split(separator: "\n") {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 8,
+                  let lat = Double(fields[4]), let lon = Double(fields[5]),
+                  let nx = Int(fields[6]), let ny = Int(fields[7]),
+                  let officialGrid = GridCoordinate(nx: nx, ny: ny),
+                  let calculatedGrid = try? KMAGridConverter.grid(latitude: lat, longitude: lon) else { continue }
+
+            let code = String(fields[0])
+            let province = String(fields[1])
+            let district = String(fields[2])
+            let place = String(fields[3])
+            let districts = district.wholeMatch(of: districtPattern).map { [String($0.1), String($0.2)] }
+                ?? [district]
+            let names = [province] + districts.filter { !$0.isEmpty && $0 != province }
+                + (place.isEmpty ? [] : [place])
+            let predecessors = predecessorCodes(for: code)
+            let legacy = ([code] + predecessors).compactMap { legacyByCode[$0] }.first
+            let id = legacy?.id ?? LocationID(rawValue: "kr.admin.\(code)")
+            guard addedIDs.insert(id).inserted else { continue }
+
+            // 일부 지점은 대표 위경도에서 환산한 격자와 기상청에 등록된 예보 격자가 다르다.
+            let grid = calculatedGrid == officialGrid ? calculatedGrid : officialGrid
+            let municipalityCode = String(code.prefix(5)) + "00000"
+            let parentCodes = [code, municipalityCode] + predecessors + predecessorCodes(for: municipalityCode)
+            let midTerm = legacy?.midTermRegion ?? parentCodes.lazy.compactMap { exactMidTermByCode[$0] }.first
+            let location = WeatherLocation(id: id, displayName: names.joined(separator: " "),
+                                           administrativeCode: code, grid: grid, midTermRegion: midTerm)
+            items.append(makeItem(location: location, names: names, legacyName: legacy?.displayName))
         }
+
+        for location in allLocations where !addedIDs.contains(location.id) {
+            items.append(makeItem(location: location, names: location.displayName.split(separator: " ").map(String.init)))
+        }
+        var byFullName: [String: SearchableItem] = [:]
+        for item in items {
+            if let previous = byFullName[item.displayKey],
+               legacyByID[previous.location.id] != nil || legacyByID[item.location.id] == nil { continue }
+            byFullName[item.displayKey] = item
+        }
+        return Array(byFullName.values)
     }()
 
-    /// 검색어로 국내 지역 목록을 조회한다. 빈 문자열이면 주요 대표 도시 목록을 반환한다.
+    private static let searchableByID = Dictionary(uniqueKeysWithValues: searchableItems.map { ($0.location.id, $0.location) })
+
+    /// 전국 동네예보 행정구역을 조회한다. 빈 검색은 기존 추천 지역을 사용한다.
     public static func search(query: String) -> [WeatherLocation] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            return Array(allLocations.prefix(20))
-        }
+        let tokens = query.precomposedStringWithCanonicalMapping.lowercased().split(whereSeparator: \.isWhitespace)
+        let key = tokens.joined()
+        guard !key.isEmpty else { return Array(allLocations.prefix(20)) }
 
-        let normalizedQuery = trimmed
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "")
-
-        let queryTokens = trimmed
-            .lowercased()
-            .split(separator: " ")
-            .map(String.init)
-
-        var scored: [(location: WeatherLocation, score: Int)] = []
-
+        var scores: [(item: SearchableItem, score: Int)] = []
         for item in searchableItems {
-            let nameLower = item.location.displayName.lowercased()
-            if nameLower == trimmed.lowercased() || item.keywords.contains(where: { $0.lowercased() == trimmed.lowercased() }) {
-                scored.append((item.location, 100))
-            } else if nameLower.hasPrefix(trimmed.lowercased()) || item.keywords.contains(where: { $0.lowercased().hasPrefix(trimmed.lowercased()) }) {
-                scored.append((item.location, 80))
-            } else if item.normalizedSearchText.contains(normalizedQuery) {
-                scored.append((item.location, 60))
-            } else if queryTokens.allSatisfy({ token in item.normalizedSearchText.contains(token) }) {
-                scored.append((item.location, 40))
-            }
+            if Task.isCancelled { return [] }
+            let score: Int
+            if item.displayKey == key { score = 120 }
+            else if item.ownName == key { score = 115 }
+            else if item.ownNames.contains(key) { score = 110 }
+            else if item.searchPaths.contains(key) { score = 100 }
+            else if item.ownNames.contains(where: { $0.hasPrefix(key) }) { score = 80 }
+            else if item.searchPaths.contains(where: { $0.contains(key) }) { score = 60 }
+            else if tokens.count > 1 && item.searchPaths.contains(where: { path in tokens.allSatisfy { path.contains($0) } }) {
+                score = 40
+            } else { continue }
+            scores.append((item, score))
         }
 
-        return scored
-            .sorted { lhs, rhs in
-                if lhs.score != rhs.score { return lhs.score > rhs.score }
-                return lhs.location.displayName < rhs.location.displayName
-            }
-            .map(\.location)
+        return scores.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.item.depth != rhs.item.depth { return lhs.item.depth < rhs.item.depth }
+            return lhs.item.location.displayName < rhs.item.location.displayName
+        }.map(\.item.location)
     }
 
     public static func location(for id: LocationID) -> WeatherLocation? {
-        allLocations.first { $0.id == id }
+        legacyByID[id] ?? searchableByID[id]
     }
 
-    /// 정확히 같은 격자를 가진 등록 지역이 있으면 반환한다 (해상·국외 격자는 인접 매핑하지 않음).
+    /// 현재 위치의 기존 대표 격자 매핑은 검색 목록의 확장과 독립적으로 유지한다.
     public static func nearestCatalogMatch(for grid: GridCoordinate) -> WeatherLocation? {
         allLocations.first { $0.grid == grid }
     }
 
-    private static func stripAdministrativeSuffixes(from text: String) -> String {
-        text
-            .replacingOccurrences(of: "특별시", with: "")
-            .replacingOccurrences(of: "광역시", with: "")
-            .replacingOccurrences(of: "특별자치시", with: "")
-            .replacingOccurrences(of: "특별자치도", with: "")
-            .replacingOccurrences(of: "경기도", with: "경기")
-            .replacingOccurrences(of: "충청북도", with: "충북")
-            .replacingOccurrences(of: "충청남도", with: "충남")
-            .replacingOccurrences(of: "전라남도", with: "전남")
-            .replacingOccurrences(of: "경상북도", with: "경북")
-            .replacingOccurrences(of: "경상남도", with: "경남")
+    private static func makeItem(location: WeatherLocation, names: [String], legacyName: String? = nil) -> SearchableItem {
+        let variants = names.enumerated().map { index, name in
+            nameVariants(name, isProvince: index == 0, code: location.administrativeCode)
+        }
+        var paths: Set<String> = [""]
+        for group in variants {
+            // 상위 지역을 생략해도 계층 순서는 유지한다. 예: 안양비산동.
+            let newPaths = paths.flatMap { prefix in group.map { prefix + $0 } }
+            paths.formUnion(newPaths)
+        }
+        paths.remove("")
+        if let legacyName { paths.insert(compact(legacyName)) }
+        return SearchableItem(location: location, displayKey: compact(location.displayName),
+                              ownName: compact(names.last ?? location.displayName),
+                              ownNames: variants.last ?? [], searchPaths: paths, depth: names.count)
+    }
+
+    private static func nameVariants(_ name: String, isProvince: Bool, code: String?) -> Set<String> {
+        var variants: Set<String> = [compact(name), compact(withoutSuffix(name))]
+        if isProvince {
+            variants.formUnion((provinceAliases[name] ?? []).map(compact))
+            if name == "전남광주통합특별시", let code {
+                let oldNames = ["1221", "1224", "1227", "1230", "1233"].contains(String(code.prefix(4)))
+                    ? ["광주광역시", "광주"] : ["전라남도", "전남"]
+                variants.formUnion(oldNames)
+            }
+        }
+        if let numberedDong = name.wholeMatch(of: /^(.+?)(?:제)?[0-9]+동$/) {
+            variants.insert(String(numberedDong.1) + "동")
+        }
+        if name == "미추홀구", code?.hasPrefix("28177") == true { variants.insert("남구") }
+        variants.remove("")
+        return variants
+    }
+
+    private static func compact(_ value: String) -> String {
+        value.precomposedStringWithCanonicalMapping.lowercased().filter { !$0.isWhitespace }
+    }
+
+    private static func withoutSuffix(_ name: String) -> String {
+        let suffixes = ["통합특별시", "특별자치도", "특별자치시", "특별시", "광역시", "도", "시", "군", "구", "읍", "면", "동"]
+        guard let suffix = suffixes.first(where: { name.hasSuffix($0) && name.count > $0.count }) else { return name }
+        return String(name.dropLast(suffix.count))
+    }
+
+    private static let provinceAliases: [String: [String]] = [
+        "강원특별자치도": ["강원도", "강원"],
+        "전북특별자치도": ["전라북도", "전북"],
+        "충청북도": ["충북"], "충청남도": ["충남"],
+        "전라남도": ["전남"], "경상북도": ["경북"], "경상남도": ["경남"],
+        "제주특별자치도": ["제주도", "제주"]
+    ]
+
+    private static func predecessorCodes(for code: String) -> [String] {
+        let prefix = String(code.prefix(5))
+        let formerGwangju = ["12210": "29110", "12240": "29140", "12270": "29155",
+                              "12300": "29170", "12330": "29200"]
+        if let previous = formerGwangju[prefix] {
+            return [previous + code.dropFirst(5)]
+        }
+        if code.hasPrefix("12"), code != "1200000000" {
+            return ["46" + code.dropFirst(2)]
+        }
+        return []
     }
 }

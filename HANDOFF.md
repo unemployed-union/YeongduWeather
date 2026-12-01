@@ -1,5 +1,21 @@
 # YeongduWeather 인수인계
 
+## 전국 행정구역 날씨 검색
+
+2026-12-01 (KST). 기존 검색은 중기예보 대표 지점과 하드코딩한 일부 도시·구를 합친 목록에만 의존했다. 앱 검색에는 결과 개수 제한이나 중기 코드로 결과를 제외하는 필터가 없었다. MapKit 검색은 사용하지 않았고, 역지오코딩은 현재 위치 표시용이었다. 위젯의 위치 검색 UI는 기존 25건 제한을 사용한다.
+
+- `DomesticLocationCatalog.swift`와 `KMAForecastLocations.tsv`는 기상청의 전국 3,837개 육상 행정구역 지점을 기존 목록에 보완한다. 공식 표에 개별 시가 빠진 복합 행정구역은 기존 시 항목도 검색한다. 좌표가 0인 이어도 해상 지점 두 건은 행정구역 검색 범위에서 제외했다. 대표 위·경도를 기존 DFS 변환에 전달하고, 환산값과 기상청의 등록 격자가 다른 경계 지점은 등록 격자를 사용한다.
+- 전체 행정구역명과 부분·계층 복합 검색을 지원한다. 공백, 일부 구 행정구역명, 번호가 있는 행정동의 통칭을 검색에 반영한다. 예를 들어 비산동은 구미 비산동과 안양 비산1·2·3동을 구분해 표시한다. 기존 즐겨찾기 및 현재 위치의 매핑과 ID를 유지하며, 신규 지점의 중기 코드는 기존에 명시적으로 매핑된 해당 행정구역·상위 시군구에서만 상속한다. 단기·실황 조회는 중기 코드와 독립적이다.
+- `LocationsManagementView.swift`는 기존 검색 화면에서 180ms 디바운스, 이전 검색 취소, 결과 캐시를 사용한다. `project.pbxproj`는 앱·위젯·테스트에 같은 자료를 포함한다. `GridAndCatalogTests.swift`에서 검색·격자·중기 없는 단기 조회를 검증한다.
+- 좌표는 기상청 2026년 3분기 자료다. 공공데이터포털 출처표시 조건이 명시된 2610 활용가이드 첨부 XLSX와 기상자료개방포털 XLSX의 SHA-256이 동일함을 확인했다. 이후 새 공식 XLSX로 `python3 scripts/update-kma-location-catalog.py <좌표표.xlsx>`를 실행해 갱신한다. 이 목록의 동은 기상청 제공 행정동 기준이며 모든 법정동이나 폐지 지명 이력을 포함하지 않는다. [공공데이터포털 단기예보·이용 조건](https://www.data.go.kr/data/15084084/openapi.do) · [기상청 좌표 자료](https://data.kma.go.kr/community/board/detailBoard.do?bbrdTypeNo=4&bbrdNo=70342)
+
+**검증.** iPhone 18 Pro 시뮬레이터 회귀 테스트 49개, 격리된 픽스처 UI 테스트 1건과 서명 없는 기기용 Release 빌드가 통과했다. 서울·세종·안양·정읍·고창·울릉·평촌동·신태인읍·내장상동을 검색했고, UI에서 여러 비산동을 구분해 구미 비산동의 날씨 미리보기를 열었다. 실제 기상청 인증 호출과 실기기 검색은 미검증이다. UI 결과는 `/tmp/yeongdu-location-search-ui.xcresult`에 있다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 백그라운드 앱 새로고침 설정 복구 및 위젯 독립 기상 갱신 구현
 
 2026-12-01 (KST). 메인 앱 번들의 `UIBackgroundModes`(`fetch`) 누락을 수정하고, 백그라운드 작업 중복 예약 방지·만료 취소 처리, 앱-위젯 간 Keychain 공유 기반 위젯 독립 기상청 API 갱신, 선택적 API 호출 최적화 및 API 설정 화면 갱신 진단 표시를 구현했다.

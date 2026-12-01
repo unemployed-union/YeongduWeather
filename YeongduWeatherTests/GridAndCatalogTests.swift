@@ -3,6 +3,57 @@ import Testing
 
 @Suite("기상청 격자 좌표 변환 및 중기 지역 매핑 테스트")
 struct GridAndCatalogTests {
+    @Test("전국 행정구역 검색은 공식 격자와 기존 식별자를 사용한다")
+    func nationwideAdministrativeSearch() throws {
+        let examples: [(String, String, Int, Int)] = [
+            ("서울특별시", "1100000000", 60, 127),
+            ("세종특별자치시", "3611000000", 66, 103),
+            ("정읍시", "5218000000", 58, 83),
+            ("고창군", "5279000000", 56, 80),
+            ("울릉군", "4794000000", 127, 127),
+            ("안양시동안구평촌동", "4117357000", 60, 123),
+            ("전라북도 정읍시 신태인읍", "5218025000", 59, 86),
+            ("내장상동", "5218053500", 58, 83),
+            ("수유1동", "1130561500", 60, 128)
+        ]
+        for (query, code, x, y) in examples {
+            let match = try #require(DomesticLocationCatalog.search(query: query).first)
+            #expect(match.administrativeCode == code, "Wrong match for \(query)")
+            #expect(match.grid == GridCoordinate(nx: x, ny: y), "Wrong grid for \(query)")
+            #expect(DomesticLocationCatalog.location(for: match.id)?.id == match.id)
+        }
+        #expect(DomesticLocationCatalog.search(query: "안양시").first?.id == "kr.gyeonggi.anyang")
+        #expect(DomesticLocationCatalog.search(query: "강원도 춘천시").first?.id == "kr.gangwon.chuncheon")
+        #expect(DomesticLocationCatalog.search(query: "전남 목포시").first?.id == "kr.jeonnam.mokpo")
+        #expect(DomesticLocationCatalog.search(query: "패스트푸드").isEmpty)
+        let bisan = DomesticLocationCatalog.search(query: "비산동")
+        #expect(bisan.first?.displayName == "경상북도 구미시 비산동")
+        #expect(bisan.contains { $0.displayName == "경기도 안양시 동안구 비산1동" })
+        #expect(Set(bisan.map(\.id)).count == bisan.count)
+        #expect(DomesticLocationCatalog.search(query: "안양비산동").first?.displayName.contains("안양시 동안구 비산") == true)
+    }
+
+    @Test("중기 코드 없는 검색 결과도 정상 저장되며 단기 날씨를 조회한다")
+    func searchGridCanLoadShortTermWithoutMidTerm() async throws {
+        let location = try #require(DomesticLocationCatalog.search(query: "내장상동").first)
+        #expect(location.midTermRegion == nil)
+        let encoded = try JSONEncoder().encode(location)
+        #expect(try JSONDecoder().decode(WeatherLocation.self, from: encoded) == location)
+
+        let now = try #require(KMACalendar.parseKST(dateString: "20261201", timeString: "1420"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let repository = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures, accessMode: .readWrite, rootDirectoryURL: folder,
+            appGroupIdentifier: nil, clock: FixedWeatherClock(now: now)
+        )
+        let result = try await repository.weather(for: location)
+        #expect(result.snapshot.grid == location.grid)
+        #expect(result.snapshot.current != nil)
+        #expect(!result.snapshot.hourly.isEmpty)
+        #expect(!result.snapshot.daily.isEmpty)
+    }
+
     @Test("기준점 (38°N, 126°E)이 정확히 (43, 136)으로 변환된다")
     func originProjectionExactMatch() throws {
         let grid = try KMAGridConverter.grid(latitude: 38.0, longitude: 126.0)
