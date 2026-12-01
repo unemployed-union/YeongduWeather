@@ -208,44 +208,11 @@ struct RectangularAccessoryWeatherView: View {
         let highLowText = "최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))"
 
         ViewThatFits(in: .vertical) {
-            weatherRows(
-                symbolName: symbol.systemName,
-                temperatureText: currentTemp,
-                conditionText: conditionText,
-                highLowText: highLowText,
-                symbolFont: .callout.weight(.semibold),
-                temperatureFont: .title3.weight(.semibold),
-                conditionFont: .subheadline.weight(.medium),
-                highLowFont: .footnote.weight(.medium),
-                rowSpacing: 0,
-                iconSpacing: 5
-            )
+            weatherRows(symbolName: symbol.systemName, temperatureText: currentTemp, conditionText: conditionText,
+                        highLowText: highLowText, headlineSize: 19, conditionSize: 16, rangeSize: 15, rowSpacing: 2)
 
-            weatherRows(
-                symbolName: symbol.systemName,
-                temperatureText: currentTemp,
-                conditionText: conditionText,
-                highLowText: highLowText,
-                symbolFont: .subheadline.weight(.semibold),
-                temperatureFont: .headline,
-                conditionFont: .footnote.weight(.medium),
-                highLowFont: .footnote.weight(.medium),
-                rowSpacing: 0,
-                iconSpacing: 4
-            )
-
-            weatherRows(
-                symbolName: symbol.systemName,
-                temperatureText: currentTemp,
-                conditionText: conditionText,
-                highLowText: highLowText,
-                symbolFont: .footnote.weight(.semibold),
-                temperatureFont: .subheadline.weight(.semibold),
-                conditionFont: .caption.weight(.medium),
-                highLowFont: .caption.weight(.medium),
-                rowSpacing: 0,
-                iconSpacing: 4
-            )
+            weatherRows(symbolName: symbol.systemName, temperatureText: currentTemp, conditionText: conditionText,
+                        highLowText: highLowText, headlineSize: 17, conditionSize: 14, rangeSize: 13, rowSpacing: 1)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilitySummary(for: weather, high: high, low: low))
@@ -256,41 +223,35 @@ struct RectangularAccessoryWeatherView: View {
         temperatureText: String,
         conditionText: String,
         highLowText: String,
-        symbolFont: Font,
-        temperatureFont: Font,
-        conditionFont: Font,
-        highLowFont: Font,
-        rowSpacing: CGFloat,
-        iconSpacing: CGFloat
+        headlineSize: CGFloat,
+        conditionSize: CGFloat,
+        rangeSize: CGFloat,
+        rowSpacing: CGFloat
     ) -> some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
-            HStack(alignment: .firstTextBaseline, spacing: iconSpacing) {
+            HStack(spacing: 5) {
                 Image(systemName: symbolName)
-                    .font(symbolFont)
-                    .symbolRenderingMode(.hierarchical)
-                    .widgetAccentable()
+                    .font(.system(size: headlineSize - 2, weight: .semibold))
+                    .symbolRenderingMode(.monochrome)
 
                 Text(temperatureText)
-                    .font(temperatureFont)
+                    .font(.system(size: headlineSize, weight: .semibold))
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
-            .foregroundStyle(.primary)
+            .widgetAccentable()
 
             Text(conditionText)
-                .font(conditionFont)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
+                .font(.system(size: conditionSize))
+                .minimumScaleFactor(0.8)
 
             Text(highLowText)
-                .font(highLowFont)
+                .font(.system(size: rangeSize))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.75)
         }
+        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
