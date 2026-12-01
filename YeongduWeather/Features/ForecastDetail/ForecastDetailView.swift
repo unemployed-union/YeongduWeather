@@ -208,10 +208,14 @@ struct ForecastDetailView: View {
                     if value == nil {
                         Text("\(metric.title) 수치 없음").font(.caption).foregroundStyle(.secondary)
                     }
-                    if metric == .apparent, let detail = WeatherPresentationFormatter.apparentTemperatureDetail(
-                        reading.apparent, unit: preferences.temperatureUnit
-                    ) {
-                        Text(detail.caption).font(.caption).foregroundStyle(.secondary)
+                    if metric == .apparent {
+                        if let detail = WeatherPresentationFormatter.apparentTemperatureDetail(
+                            reading.apparent, unit: preferences.temperatureUnit
+                        ) {
+                            Text(detail.caption).font(.caption).foregroundStyle(.secondary)
+                        } else if let unavailableReason = WeatherPresentationFormatter.apparentTemperatureUnavailableReason(reading.apparent) {
+                            Text(unavailableReason).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     if metric == .wind {
                         windSummary(reading.wind)
@@ -301,7 +305,10 @@ struct ForecastDetailView: View {
                     selectedTime = point.id
                     selectedMetric = metric
                 }
-                if metric.isTemperature {
+                if metric == .apparent {
+                    Text("기상청 산출식을 적용하며, 적용 범위를 벗어난 경우 실제 기온을 대체 추정값으로 사용합니다.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if metric.isTemperature {
                     Text("점은 제공 시각의 값입니다. 옅은 점선은 지나간 예보입니다.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -558,6 +565,9 @@ struct ForecastDetailView: View {
 
     private func emptyMessage(_ metric: ForecastDetailMetric, day: ForecastDetailDay) -> String {
         if day.hourly.isEmpty && day.daily != nil && day.observation == nil {
+            if metric == .apparent {
+                return "중기예보 구간에는 시간별 기온·풍속·습도가 제공되지 않아 체감온도를 표시하지 않습니다."
+            }
             return "이 날짜에는 일별 예보만 제공됩니다."
         }
         return metric == .apparent ? "이 날짜의 체감온도 자료가 없습니다." : "시간별 수치 자료가 없습니다."

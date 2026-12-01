@@ -1,5 +1,27 @@
 # YeongduWeather 인수인계
 
+## 체감온도 대체 추정 정책 및 상세 차트 단절 개선
+
+2026-12-01 (KST). 날짜별 상세 기상 화면에서 겨울철 약풍(`V < 1.3m/s`, `0m/s` 포함) 또는 영상 10°C 초과 구간이 차트에서 누락되어 일부 시간대만 표시되던 문제를 해결하고 앱·위젯 전반의 체감온도 정책을 통일했다.
+
+- **주요 설계 결정**
+  - **5단계 상태 구분(`ApparentTemperatureValue`)**: 공식 API 직접 제공(`.officialProvided`), 기상청 산출식 계산(`.calculated` — 여름 Stull 습구온도 / 겨울 JAG/TI 풍속냉각), 실제 기온 기반 대체 추정(`.airTemperatureFallback`), 필수 입력 데이터 부족(`.insufficientInput`), 기온 데이터 결측(`.unavailable`)을 명확히 분리했다.
+  - **산출식 범위 준수 및 대체 추정 정책**: 공식 JAG/TI(`Ta <= 10.0°C`, `V >= 1.3m/s`, `m/s × 3.6 = km/h`) 및 여름철 Stull 산출식의 적용 범위를 임의 확장하지 않고, 범위를 벗어났으나 기온과 정량 풍속(0m/s 이상)·습도가 정상 존재할 때만 실제 기온을 대체 추정값으로 사용한다. 풍속·습도 누락이나 정성 풍속은 0으로 처리하지 않고 `.insufficientInput`(`nil`)으로 유지해 실제 결측 구간만 차트의 `'수치 없음'`으로 표시한다.
+  - **상세 차트 연속성·종단 공백 보정 및 출처 구분**: 산출값과 실제 기온 대체값 전환 시 단일 연속 곡선·최고/최저 계산을 유지하면서, 대체 추정 시각은 속 빈 원형 점 마커와 범례(`실제 기온 대체`)·선택 시각 요약(`예보 기온 대체 추정` 등)·하단 안내문으로 공식 산출값과 구분했다. 또한 23시 정시 예보가 존재할 때 `23:30~24:00` 구간이 `'수치 없음'`으로 잘못 음영 표시되던 공백 판정을 보정했다.
+  - **구버전 디스크 캐시 호환 및 전체 일관성**: `CurrentConditions`·`HourlyForecast` 디코딩 시 기존 캐시의 구버전 `outsideFormulaDomain` 항목을 저장된 기온·습도·풍속으로 자동 재평가해 재조회 전에도 즉시 연속 그래프가 표시되게 했으며, 메인 히어로·상세 타일·기상 상태/체감온도 상세 시트·잠금 화면 체감온도 위젯이 동일한 포맷과 계산기를 공유한다.
+- **변경 파일 및 핵심 위치**
+  - `Shared/Models/WeatherValues.swift` (`ApparentTemperatureValue` 5단계 모델·구버전 호환 `Codable`, `ApparentTemperatureCalculator`)
+  - `Shared/Models/WeatherSnapshot.swift` (`CurrentConditions`, `HourlyForecast` 디코딩 시 자동 재평가)
+  - `YeongduWeather/DesignSystem/WeatherPresentationFormatter.swift` (`apparentTemperatureHeroText`, `apparentTemperatureDetail`, `apparentTemperatureUnavailableReason`)
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailData.swift`, `ForecastDetailChart.swift`, `ForecastDetailView.swift`
+  - `YeongduWeatherWidget/Views/LockScreenWeatherWidgetViews.swift` (`.apparent` 지표 출처 노트 구분)
+  - `YeongduWeatherTests/WeatherNormalizationAndMergeTests.swift`, `YeongduWeatherTests/LocationsAndDashboardViewModelTests.swift`
+- **빌드 및 검증 결과**
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO -only-testing:YeongduWeatherTests/WeatherNormalizationAndMergeTests -only-testing:YeongduWeatherTests/LocationsAndDashboardViewModelTests -only-testing:YeongduWeatherTests/WeatherWidgetTests CODE_SIGN_IDENTITY=- test` (3개 스위트 28개 테스트 전체 통과 — 정읍시 2026-12-02 24시간 연속 체감온도 차트, 계절·풍속·단위·결측·중기 미지원·구버전 캐시 복원 검증 포함)
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+- **미해결 문제 및 다음 단계 작업 범위**
+  - 코드상 미해결 기능 문제는 없으며, 실기기에서 정읍시 등 실제 기상청 실시간 응답 기반 체감온도 상세 차트 터치·드래그 및 잠금 화면 체감온도 위젯 표시 확인만 남아 있다.
+
 ## 저장 지역 표시명 및 10일 일별 예보
 
 2026-12-01 (KST). 검색 결과는 상위 행정구역을 포함한 전체 이름을 유지한다. 저장 지역의 화면 표시명은 공식 격자표의 행정구역 계층에서 구한다. 특별시·광역시·특별자치시 자체의 명칭은 간략히 표시한다. ID, 저장된 이름, 격자, 사용자 지정명은 그대로 유지하며 현재 위치는 기존 이름 설정을 사용한다.

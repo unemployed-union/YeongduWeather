@@ -232,9 +232,9 @@ struct WeatherNormalizationAndMergeTests {
         #expect(days.last?.maxPrecipitationProbabilityPercent == 65)
     }
 
-    @Test("기상청 여름철·겨울철 체감온도 공식 계산값과 공식 제공값, 정의 구간 밖 상태 구분 검증")
+    @Test("기상청 여름철·겨울철 체감온도 공식 계산값, 실제 기온 대체 추정값, 입력 부족 및 기온 결측 상태 구분 검증")
     func apparentTemperatureSeasonalFormulasAndDistinction() throws {
-        // 여름철 (7월 KST): Ta = 33.0°C, RH = 70%
+        // 1. 여름철 (7월 KST): Ta = 33.0°C, RH = 70%
         let julyDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 7, day: 20, hour: 14, minute: 0))
         let summerVal = ApparentTemperatureCalculator.calculate(
             temperatureCelsius: 33.0,
@@ -243,6 +243,7 @@ struct WeatherNormalizationAndMergeTests {
             at: julyDate
         )
         #expect(summerVal.isCalculatedEstimate == true)
+        #expect(summerVal.isAirTemperatureFallback == false)
         if case .calculated(let celsius, let formula) = summerVal {
             #expect(formula == .kmaSummerWetBulbStull)
             #expect(celsius > 33.0 && celsius < 37.0)
@@ -250,7 +251,27 @@ struct WeatherNormalizationAndMergeTests {
             Issue.record("Expected summer calculated apparent temperature")
         }
 
-        // 겨울철 (1월 KST): Ta = -5.0°C, V = 5.0 m/s (18 km/h) -> JAG/TI 공식 정밀값 -11.2°C
+        // 여름철 습도 결측 시 0%로 임의 처리하지 않고 입력 데이터 부족(.insufficientInput) 반환
+        let summerMissingHumidity = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 30.0,
+            humidityPercent: nil,
+            windSpeed: .metersPerSecond(2.0),
+            at: julyDate
+        )
+        #expect(summerMissingHumidity == .insufficientInput)
+        #expect(summerMissingHumidity.celsiusValue == nil)
+
+        // 여름철 Stull 유효 범위 밖(극저습 2% 등)이지만 기온·습도 입력이 모두 유효하면 실제 기온 대체값 반환
+        let summerDryFallback = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 24.0,
+            humidityPercent: 2,
+            windSpeed: .metersPerSecond(1.5),
+            at: julyDate
+        )
+        #expect(summerDryFallback == .airTemperatureFallback(celsius: 24.0))
+
+        // 2. 겨울철 (1월 KST): 영하 기온 및 m/s -> km/h(×3.6) 단위 변환 정밀 검증
+        // Ta = -5.0°C, V = 5.0 m/s (18.0 km/h) -> JAG/TI 공식 정밀값 -11.2°C
         let janDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 1, day: 15, hour: 7, minute: 0))
         let winterVal = ApparentTemperatureCalculator.calculate(
             temperatureCelsius: -5.0,
@@ -265,26 +286,90 @@ struct WeatherNormalizationAndMergeTests {
             Issue.record("Expected winter wind chill calculated value")
         }
 
-        // 겨울철 정의 구간 밖 (기온 > 10°C 또는 풍속 < 1.3 m/s): 임의 추정값을 생성하지 않는다
+        // 겨울철 경계값: 정확히 Ta = 10.0°C, V = 1.3 m/s (4.68 km/h) -> 공식 산출식 적용 대상
+        let boundaryWinter = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 10.0,
+            humidityPercent: 50,
+            windSpeed: .metersPerSecond(1.3),
+            at: janDate
+        )
+        #expect(boundaryWinter == .calculated(celsius: 9.9, formula: .kmaWinterWindChillJAGTI))
+
+        // 3. 겨울철 공식 적용 범위 밖이나 입력 데이터가 정상 존재하는 경우 -> 실제 기온 대체 추정값(.airTemperatureFallback)
+        // 3-a) 풍속 1.3 m/s 미만 (0.8 m/s)
         let calmWinter = ApparentTemperatureCalculator.calculate(
             temperatureCelsius: 4.0,
             humidityPercent: 50,
             windSpeed: .metersPerSecond(0.8),
             at: janDate
         )
-        #expect(calmWinter == .outsideFormulaDomain)
+        #expect(calmWinter == .airTemperatureFallback(celsius: 4.0))
+        #expect(calmWinter.isCalculatedEstimate == false)
+        #expect(calmWinter.isAirTemperatureFallback == true)
 
+        // 3-b) 풍속 0.0 m/s 및 영하 기온 (공식 다항식을 억지 대입하면 양수가 되므로 반드시 실제 기온 대체)
+        let zeroWindSubzero = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: -3.5,
+            humidityPercent: 55,
+            windSpeed: .metersPerSecond(0.0),
+            at: janDate
+        )
+        #expect(zeroWindSubzero == .airTemperatureFallback(celsius: -3.5))
+        #expect(zeroWindSubzero.celsiusValue == -3.5)
+
+        // 3-c) 기온 10°C 초과 (14.0°C, 풍속 4.0 m/s)
         let mildNovember = ApparentTemperatureCalculator.calculate(
             temperatureCelsius: 14.0,
             humidityPercent: 50,
             windSpeed: .metersPerSecond(4.0),
             at: KMACalendar.makeDateKST(year: 2026, month: 11, day: 10, hour: 14, minute: 0)!
         )
-        #expect(mildNovember == .outsideFormulaDomain)
+        #expect(mildNovember == .airTemperatureFallback(celsius: 14.0))
 
-        // 공식 제공값과의 타입 구분
+        // 4. 계절 전환 경계 검증 (4월 30일 23시 겨울 -> 5월 1일 00시 여름 / 9월 30일 23시 여름 -> 10월 1일 00시 겨울)
+        let aprilEnd = try #require(KMACalendar.makeDateKST(year: 2026, month: 4, day: 30, hour: 23, minute: 0))
+        let mayStart = try #require(KMACalendar.makeDateKST(year: 2026, month: 5, day: 1, hour: 0, minute: 0))
+        let septEnd = try #require(KMACalendar.makeDateKST(year: 2026, month: 9, day: 30, hour: 23, minute: 0))
+        let octStart = try #require(KMACalendar.makeDateKST(year: 2026, month: 10, day: 1, hour: 0, minute: 0))
+
+        let aprilResult = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 9.0, humidityPercent: 75, windSpeed: .metersPerSecond(3.0), at: aprilEnd
+        )
+        let mayResult = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 18.0, humidityPercent: 75, windSpeed: .unavailable, at: mayStart
+        )
+        let septResult = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 22.0, humidityPercent: 70, windSpeed: .unavailable, at: septEnd
+        )
+        let octResult = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 8.0, humidityPercent: 70, windSpeed: .metersPerSecond(2.5), at: octStart
+        )
+        if case .calculated(_, .kmaWinterWindChillJAGTI) = aprilResult {} else { Issue.record("Expected winter formula on April 30") }
+        if case .calculated(_, .kmaSummerWetBulbStull) = mayResult {} else { Issue.record("Expected summer formula on May 1") }
+        if case .calculated(_, .kmaSummerWetBulbStull) = septResult {} else { Issue.record("Expected summer formula on Sept 30") }
+        if case .calculated(_, .kmaWinterWindChillJAGTI) = octResult {} else { Issue.record("Expected winter formula on Oct 1") }
+
+        // 5. 풍속 누락·정성 풍속 vs 기온 결측 구분 (누락된 풍속을 0m/s로 처리하지 않음)
+        let missingWind = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 3.0, humidityPercent: 50, windSpeed: .unavailable, at: janDate
+        )
+        let qualitativeWind = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: 3.0, humidityPercent: 50, windSpeed: .qualitative("약"), at: janDate
+        )
+        let missingTemp = ApparentTemperatureCalculator.calculate(
+            temperatureCelsius: nil, humidityPercent: 50, windSpeed: .metersPerSecond(2.0), at: janDate
+        )
+        #expect(missingWind == .insufficientInput)
+        #expect(qualitativeWind == .insufficientInput)
+        #expect(missingTemp == .unavailable)
+        #expect(missingWind.celsiusValue == nil)
+        #expect(missingTemp.celsiusValue == nil)
+
+        // 6. 공식 제공값과의 타입 구분
         let official = ApparentTemperatureValue.officialProvided(celsius: -8.0)
+        #expect(official.isOfficialProvided == true)
         #expect(official.isCalculatedEstimate == false)
+        #expect(official.isAirTemperatureFallback == false)
         #expect(official != winterVal)
     }
 }
@@ -451,5 +536,151 @@ extension WeatherNormalizationAndMergeTests {
         #expect(LightningStatus.unknown(rawValue: "-").forecastText == nil)
         #expect(ForecastDetailTopic.probability.primaryMetric == .probability)
         #expect(!ForecastDetailTopic.warnings.hasDates)
+    }
+
+    @Test("정읍시 2026-12-02 시나리오: 산출식·실제 기온 대체 전환 시 끊김 없는 체감온도 그래프, 실제 온도 전환, 중기 미지원 및 구버전 캐시 복원 검증")
+    func jeongeupDec2ContinuousApparentChartMidTermAndLegacyCache() throws {
+        let jeongeupGrid = try KMAGridConverter.grid(latitude: 35.5699, longitude: 126.8560)
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 1, hour: 22, minute: 0))
+        let dec2Start = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 0, minute: 0))
+        let dec3Start = KMACalendar.addingDaysKST(1, to: dec2Start)
+        let prov = DataProvenance(product: .shortTermForecast, issuedAt: now, validAt: dec2Start, fetchedAt: now)
+
+        // 2026-12-02 00:00~23:00 (24개 정시) + 다음 날 00:00 (제외 대상):
+        // 새벽 약풍(0.0~0.9m/s) -> 오전 강풍·저온(2.8m/s, 3°C) -> 낮 기온 11.5°C(>10°C) -> 저녁 강풍·영하(-1°C, 3.2m/s)
+        let profile: [(temp: Double, wind: Double)] = (0...24).map { hour in
+            switch hour {
+            case 0...5: return (2.0 - Double(hour) * 0.3, hour == 2 ? 0.0 : 0.8)      // 풍속 < 1.3m/s (0m/s 포함) -> 대체값
+            case 6...10: return (3.0 + Double(hour - 6), 2.8)                          // Ta <= 10°C, V >= 1.3m/s -> 공식 산출값
+            case 11...15: return (11.5, 2.4)                                           // Ta > 10°C -> 대체값
+            default: return (5.0 - Double(hour - 16) * 0.8, 3.2)                       // 저녁 냉각 + 바람 -> 공식 산출값
+            }
+        }
+
+        let hourlyWithNextMidnight: [HourlyForecast] = profile.enumerated().map { hour, item in
+            let validAt = KMACalendar.addingHoursKST(hour, to: dec2Start)
+            let wind = WindVector(directionDegrees: 315, speed: .metersPerSecond(item.wind))
+            let apparent = ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: item.temp,
+                humidityPercent: 60,
+                windSpeed: wind.speed,
+                at: validAt
+            )
+            return HourlyForecast(
+                validAt: validAt,
+                temperatureCelsius: item.temp,
+                apparentTemperature: apparent,
+                condition: WeatherCondition(sky: .partlyCloudy, precipitation: PrecipitationType.none),
+                precipitationProbabilityPercent: 10,
+                hourlyPrecipitation: .none,
+                hourlySnowfall: .none,
+                humidityPercent: 60,
+                wind: wind,
+                primaryProvenance: prov
+            )
+        }
+
+        let dec2Detail = ForecastDetailDay(
+            start: dec2Start,
+            daily: nil,
+            hourly: hourlyWithNextMidnight,
+            observation: nil,
+            today: KMACalendar.startOfDayKST(for: now)
+        )
+
+        // 다음 날 00:00 이후 슬롯 제외 및 24시간 연속 샘플 생성 확인
+        #expect(dec2Detail.hourly.count == 24)
+        #expect(dec2Detail.hourly.allSatisfy { $0.validAt < dec3Start })
+
+        let tempSamples = dec2Detail.samples(for: .temperature, preferences: .default)
+        let apparentSamples = dec2Detail.samples(for: .apparent, preferences: .default)
+        #expect(tempSamples.count == 24)
+        #expect(apparentSamples.count == 24)
+
+        // 산출식 구간과 대체 구간이 번갈아 나와도 단일 연속 시리즈를 이루며 '수치 없음' 공백(gap)이 없어야 한다.
+        let series = ForecastDetailSeries.make(from: apparentSamples, now: now)
+        let gaps = ForecastDetailSeries.gaps(in: dec2Start..<dec3Start, samples: apparentSamples)
+        #expect(series.count == 1)
+        #expect(series.first?.samples.count == 24)
+        #expect(gaps.isEmpty)
+
+        // 출처 구분 및 실제 온도 vs 체감온도 값 비교 검증
+        let calmSample = try #require(apparentSamples.first { KMACalendar.hourKST(for: $0.id) == 2 })
+        let windySample = try #require(apparentSamples.first { KMACalendar.hourKST(for: $0.id) == 7 })
+        let mildSample = try #require(apparentSamples.first { KMACalendar.hourKST(for: $0.id) == 13 })
+        let windyTempSample = try #require(tempSamples.first { KMACalendar.hourKST(for: $0.id) == 7 })
+
+        #expect(calmSample.reading.apparent.isAirTemperatureFallback == true)
+        #expect(calmSample.reading.sourceLabel(for: .apparent) == "예보 기온 대체 추정")
+        #expect(windySample.reading.apparent.isCalculatedEstimate == true)
+        #expect(windySample.reading.sourceLabel(for: .apparent) == "예보 기반 계산")
+        #expect(windySample.value < windyTempSample.value)
+        #expect(mildSample.reading.apparent == .airTemperatureFallback(celsius: 11.5))
+
+        // 실제로 풍속 입력이 누락된 시각만 공백으로 남고 임의 보간하지 않는지 확인
+        var hourlyWithOneMissingWind = Array(hourlyWithNextMidnight.prefix(24))
+        let missingSlotDate = KMACalendar.addingHoursKST(10, to: dec2Start)
+        hourlyWithOneMissingWind[10] = HourlyForecast(
+            validAt: missingSlotDate,
+            temperatureCelsius: 6.0,
+            apparentTemperature: ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: 6.0, humidityPercent: 60, windSpeed: .unavailable, at: missingSlotDate
+            ),
+            condition: WeatherCondition(sky: .clear),
+            precipitationProbabilityPercent: 0,
+            hourlyPrecipitation: .none,
+            hourlySnowfall: .none,
+            humidityPercent: 60,
+            wind: WindVector(speed: .unavailable),
+            primaryProvenance: prov
+        )
+        let partialDay = ForecastDetailDay(start: dec2Start, daily: nil, hourly: hourlyWithOneMissingWind, observation: nil)
+        let partialSamples = partialDay.samples(for: .apparent, preferences: .default)
+        #expect(partialSamples.count == 23)
+        #expect(ForecastDetailSeries.gaps(in: dec2Start..<dec3Start, samples: partialSamples).count == 1)
+
+        // 중기예보 구간(시간별 예보 없음, 일별 최고·최저만 존재): 실제 온도는 .daily, 체감온도는 .unavailable 및 빈 샘플
+        let midDayStart = KMACalendar.addingDaysKST(5, to: dec2Start)
+        let midDaily = DailyForecast(
+            dateKST: KMACalendar.isoDateStringKST(for: midDayStart),
+            startOfDayKST: midDayStart,
+            resolution: .regionalMidTerm(landRegId: "11F10000", temperatureRegId: "11F10203"),
+            minTemperature: TemperatureExtrema(valueCelsius: -2, source: .midTermRegional(temperatureRegId: "11F10203"), provenance: prov),
+            maxTemperature: TemperatureExtrema(valueCelsius: 7, source: .midTermRegional(temperatureRegId: "11F10203"), provenance: prov),
+            morning: nil,
+            afternoon: nil,
+            allDayCondition: WeatherCondition(sky: .clear),
+            maxPrecipitationProbabilityPercent: 10,
+            provenances: [prov]
+        )
+        let midDetailDay = ForecastDetailDay(start: midDayStart, daily: midDaily, hourly: [], observation: nil, today: KMACalendar.startOfDayKST(for: now))
+        #expect(midDetailDay.availability(for: .temperature, preferences: .default) == .daily)
+        #expect(midDetailDay.availability(for: .apparent, preferences: .default) == .unavailable)
+        #expect(midDetailDay.samples(for: .apparent, preferences: .default).isEmpty)
+
+        // 구버전 캐시 JSON("outsideFormulaDomain") 디코딩 시 저장된 기온·풍속으로 자동 복원되는지 검증
+        let sampleSnap = WeatherSnapshot(
+            grid: jeongeupGrid,
+            midTermRegion: nil,
+            generatedAt: now,
+            current: nil,
+            hourly: [hourlyWithNextMidnight[0]],
+            daily: [],
+            midTermOutlook: nil,
+            sectionStatuses: WeatherSectionStatuses(
+                current: .unavailable(reason: .noData),
+                hourly: .available,
+                daily: .unavailable(reason: .noData),
+                midTermOutlook: .unavailable(reason: .notRequested)
+            )
+        )
+        let encoded = try KMAJSONCoding.makeEncoder().encode(sampleSnap)
+        let legacyJSON = try #require(String(data: encoded, encoding: .utf8))
+            .replacingOccurrences(
+                of: "\"airTemperatureFallback\":{\"celsius\":2}",
+                with: "\"outsideFormulaDomain\":{}"
+            )
+        let decodedLegacy = try KMAJSONCoding.makeDecoder().decode(WeatherSnapshot.self, from: Data(legacyJSON.utf8))
+        #expect(decodedLegacy.hourly.first?.apparentTemperature == .airTemperatureFallback(celsius: 2.0))
     }
 }

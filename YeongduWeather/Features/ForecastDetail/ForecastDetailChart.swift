@@ -145,7 +145,14 @@ struct ForecastDetailChart: View {
         if let reading = samples.first(where: { $0.reading.isObserved })?.reading {
             Label(reading.sourceLabel(for: metric), systemImage: "diamond.fill")
         }
-        if let reading = samples.first(where: { !$0.reading.isObserved })?.reading {
+        if metric == .apparent {
+            if let calculatedReading = samples.first(where: { !$0.reading.isObserved && !$0.reading.apparent.isAirTemperatureFallback })?.reading {
+                Label(calculatedReading.sourceLabel(for: metric), systemImage: "circle.fill")
+            }
+            if samples.contains(where: { !$0.reading.isObserved && $0.reading.apparent.isAirTemperatureFallback }) {
+                Label("실제 기온 대체", systemImage: "circle.dotted")
+            }
+        } else if let reading = samples.first(where: { !$0.reading.isObserved })?.reading {
             Label(reading.sourceLabel(for: metric), systemImage: "circle")
         }
         if day.start <= now && now < day.end {
@@ -213,12 +220,28 @@ struct ForecastDetailChart: View {
                 .alignsMarkStylesWithPlotArea()
         }
 
-        PointMark(x: time, y: value)
-            .symbol(sample.reading.isObserved ? .diamond : .circle)
-            .symbolSize(sample.reading.isObserved ? 48 : 15)
-            .foregroundStyle(color.opacity(opacity))
-            .accessibilityLabel(sample.reading.sourceLabel(for: metric))
-            .accessibilityValue("\(WeatherPresentationFormatter.clockHMStringKST(for: sample.id)) \(axisLabel(sample.value))")
+        if sample.reading.isObserved {
+            PointMark(x: time, y: value)
+                .symbol(.diamond)
+                .symbolSize(48)
+                .foregroundStyle(color.opacity(opacity))
+                .accessibilityLabel(sample.reading.sourceLabel(for: metric))
+                .accessibilityValue("\(WeatherPresentationFormatter.clockHMStringKST(for: sample.id)) \(axisLabel(sample.value))")
+        } else if metric == .apparent && sample.reading.apparent.isAirTemperatureFallback {
+            PointMark(x: time, y: value)
+                .symbol(.circle.strokeBorder(lineWidth: 1.5))
+                .symbolSize(24)
+                .foregroundStyle(color.opacity(opacity))
+                .accessibilityLabel(sample.reading.sourceLabel(for: metric))
+                .accessibilityValue("\(WeatherPresentationFormatter.clockHMStringKST(for: sample.id)) \(axisLabel(sample.value))")
+        } else {
+            PointMark(x: time, y: value)
+                .symbol(.circle)
+                .symbolSize(15)
+                .foregroundStyle(color.opacity(opacity))
+                .accessibilityLabel(sample.reading.sourceLabel(for: metric))
+                .accessibilityValue("\(WeatherPresentationFormatter.clockHMStringKST(for: sample.id)) \(axisLabel(sample.value))")
+        }
     }
 
     private func extremaMark(_ point: ForecastDetailSample, label: String, position: AnnotationPosition) -> some ChartContent {

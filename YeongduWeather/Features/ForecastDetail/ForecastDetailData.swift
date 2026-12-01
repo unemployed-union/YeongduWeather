@@ -162,8 +162,19 @@ enum ForecastDetailReading {
     }
 
     func sourceLabel(for metric: ForecastDetailMetric) -> String {
-        if metric == .apparent, case .calculated = apparent {
-            return isObserved ? String(localized: "관측 기반 계산") : String(localized: "예보 기반 계산")
+        if metric == .apparent {
+            switch apparent {
+            case .officialProvided:
+                return isObserved ? String(localized: "관측 공식 제공") : String(localized: "예보 공식 제공")
+            case .calculated:
+                return isObserved ? String(localized: "관측 기반 계산") : String(localized: "예보 기반 계산")
+            case .airTemperatureFallback:
+                return isObserved ? String(localized: "관측 기온 대체 추정") : String(localized: "예보 기온 대체 추정")
+            case .insufficientInput:
+                return String(localized: "입력 자료 부족")
+            case .unavailable:
+                break
+            }
         }
         return isObserved ? String(localized: "관측") : String(localized: "예보")
     }
@@ -221,6 +232,11 @@ enum ForecastDetailReading {
             return [provenance(for: .temperature), provenance(for: .humidity)]
         case .calculated(_, .kmaWinterWindChillJAGTI):
             return [provenance(for: .temperature), provenance(for: .wind)]
+        case .airTemperatureFallback:
+            let month = KMACalendar.monthKST(for: slot.validAt)
+            return (5...9).contains(month)
+                ? [provenance(for: .temperature), provenance(for: .humidity)]
+                : [provenance(for: .temperature), provenance(for: .wind)]
         default: return [slot.primaryProvenance]
         }
     }
@@ -315,7 +331,7 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
     var explanation: String {
         switch self {
         case .temperature: String(localized: "실황 관측과 예보 기온입니다. 시간 자료가 없는 중기에는 일 최고·최저 기온을 표시합니다.")
-        case .apparent: String(localized: "기상청 산출식으로 기온과 습도 또는 풍속을 사용해 계산합니다. 입력이 부족하거나 적용 범위를 벗어난 시각은 비워 둡니다.")
+        case .apparent: String(localized: "기상청 산출식을 적용하며, 적용 범위를 벗어난 경우 실제 기온을 대체 추정값으로 사용합니다. 기온이나 필수 입력 자료가 없는 시각은 비워 둡니다.")
         case .probability: String(localized: "강수가 내릴 가능성입니다. 시간별 예보와 일별 최대값, 중기의 오전·오후 값을 구분합니다.")
         case .precipitation: String(localized: "표시 시각에 해당하는 1시간 강수량입니다. 막대는 각 구간의 수치이며, 범위·미만 예보는 따로 표시합니다.")
         case .wind: String(localized: "풍속과 바람이 불어오는 방향을 표시합니다. 정확한 풍속만 그래프에 사용합니다.")
@@ -443,7 +459,8 @@ struct ForecastDetailSeries: Identifiable {
         var coveredThrough = bounds.lowerBound
         for sample in samples {
             let start = max(bounds.lowerBound, sample.id.addingTimeInterval(-1800))
-            let end = min(bounds.upperBound, sample.id.addingTimeInterval(1800))
+            let trailingPad: TimeInterval = bounds.upperBound.timeIntervalSince(sample.id) <= 3600 ? 3600 : 1800
+            let end = min(bounds.upperBound, sample.id.addingTimeInterval(trailingPad))
             if start > coveredThrough { gaps.append(coveredThrough..<start) }
             coveredThrough = max(coveredThrough, end)
         }

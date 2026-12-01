@@ -275,35 +275,115 @@ public enum ApparentTemperatureFormula: String, Codable, Hashable, Sendable {
     case kmaWinterWindChillJAGTI
 }
 
-/// 체감온도 값. 공식 API 직접 제공값과 공식 산출식 기반 계산값을 명시적으로 구분한다.
-public enum ApparentTemperatureValue: Codable, Hashable, Sendable {
-    /// 공식 API 응답 필드로 직접 제공된 값
+/// 체감온도 값. 공식 API 직접 제공값, 기상청 산출식 계산값, 실제 기온 대체 추정값, 입력 부족, 기온 결측을 명시적으로 구분한다.
+public enum ApparentTemperatureValue: Hashable, Sendable {
+    /// 공식 API 응답 필드로 직접 제공된 체감온도
     case officialProvided(celsius: Double)
     /// 기상청 공식 산출식으로 계산한 추정값
     case calculated(celsius: Double, formula: ApparentTemperatureFormula)
-    /// 관측·예보 요소는 있으나 기상청 산출식 정의 구간 밖인 경우(예: 10~4월 기온 > 10°C 또는 풍속 < 1.3m/s)
-    case outsideFormulaDomain
-    /// 입력 기온·습도·풍속 결측으로 산출 불가
+    /// 공식 산출식 적용 범위 밖이지만 실제 기온과 필수 입력 데이터가 정상 존재하여 실제 기온을 사용한 대체 추정값
+    case airTemperatureFallback(celsius: Double)
+    /// 실제 기온은 존재하나 계산에 필요한 습도·정량 풍속 데이터가 부족한 상태
+    case insufficientInput
+    /// 실제 기온 데이터 자체가 없는 상태
     case unavailable
 
     public var celsiusValue: Double? {
         switch self {
-        case .officialProvided(let value), .calculated(let value, _):
+        case .officialProvided(let value),
+             .calculated(let value, _),
+             .airTemperatureFallback(let value):
             return value
-        case .outsideFormulaDomain, .unavailable:
+        case .insufficientInput, .unavailable:
             return nil
         }
+    }
+
+    public var isOfficialProvided: Bool {
+        if case .officialProvided = self { return true }
+        return false
     }
 
     public var isCalculatedEstimate: Bool {
         if case .calculated = self { return true }
         return false
     }
+
+    public var isAirTemperatureFallback: Bool {
+        if case .airTemperatureFallback = self { return true }
+        return false
+    }
 }
 
-/// 대한민국 기상청 공식 체감온도 산출기
+extension ApparentTemperatureValue: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case officialProvided
+        case calculated
+        case airTemperatureFallback
+        case insufficientInput
+        case unavailable
+        case outsideFormulaDomain
+    }
+
+    private struct CelsiusPayload: Codable {
+        let celsius: Double
+    }
+
+    private struct CalculatedPayload: Codable {
+        let celsius: Double
+        let formula: ApparentTemperatureFormula
+    }
+
+    private struct EmptyPayload: Codable {}
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        if container.contains(.officialProvided) {
+            let payload = try container.decode(CelsiusPayload.self, forKey: .officialProvided)
+            self = .officialProvided(celsius: payload.celsius)
+        } else if container.contains(.calculated) {
+            let payload = try container.decode(CalculatedPayload.self, forKey: .calculated)
+            self = .calculated(celsius: payload.celsius, formula: payload.formula)
+        } else if container.contains(.airTemperatureFallback) {
+            let payload = try container.decode(CelsiusPayload.self, forKey: .airTemperatureFallback)
+            self = .airTemperatureFallback(celsius: payload.celsius)
+        } else if container.contains(.insufficientInput) {
+            _ = try? container.decode(EmptyPayload.self, forKey: .insufficientInput)
+            self = .insufficientInput
+        } else if container.contains(.outsideFormulaDomain) {
+            // 구버전 캐시의 `outsideFormulaDomain`은 상위 스냅샷 디코딩 시 저장된 기온·풍속·습도로 재평가된다.
+            _ = try? container.decode(EmptyPayload.self, forKey: .outsideFormulaDomain)
+            self = .insufficientInput
+        } else if container.contains(.unavailable) {
+            _ = try? container.decode(EmptyPayload.self, forKey: .unavailable)
+            self = .unavailable
+        } else {
+            self = .unavailable
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .officialProvided(let celsius):
+            try container.encode(CelsiusPayload(celsius: celsius), forKey: .officialProvided)
+        case .calculated(let celsius, let formula):
+            try container.encode(CalculatedPayload(celsius: celsius, formula: formula), forKey: .calculated)
+        case .airTemperatureFallback(let celsius):
+            try container.encode(CelsiusPayload(celsius: celsius), forKey: .airTemperatureFallback)
+        case .insufficientInput:
+            try container.encode(EmptyPayload(), forKey: .insufficientInput)
+        case .unavailable:
+            try container.encode(EmptyPayload(), forKey: .unavailable)
+        }
+    }
+}
+
+/// 대한민국 기상청 공식 체감온도 산출기 및 대체 추정 정책
 /// - 여름철(5~9월, KST): Stull(2011) 습구온도 추정식 + 기상청 2022년 개정 체감온도 공식
-/// - 겨울철(10~4월, KST): JAG/TI 공식 (단, `Ta <= 10.0°C` 및 `V >= 1.3 m/s` 조건 만족 시에만 산출)
+/// - 겨울철(10~4월, KST): JAG/TI 공식 (`Ta <= 10.0°C` 및 `V >= 1.3 m/s` 조건 만족 시 공식 산출)
+/// - 공식 산출식 적용 범위를 벗어났으나 기온과 필수 입력값(여름 습도 / 겨울 정량 풍속)이 정상 존재하면
+///   공식 산출식을 임의 확장하지 않고 실제 기온을 대체 추정값(`.airTemperatureFallback`)으로 구분해 반환한다.
 public enum ApparentTemperatureCalculator {
     public static func calculate(
         temperatureCelsius: Double?,
@@ -318,7 +398,10 @@ public enum ApparentTemperatureCalculator {
         let month = KMACalendar.monthKST(for: referenceDate)
         if (5...9).contains(month) {
             guard let rhInt = humidityPercent, (0...100).contains(rhInt) else {
-                return .unavailable
+                return .insufficientInput
+            }
+            guard (-20.0...50.0).contains(ta), (5...100).contains(rhInt) else {
+                return .airTemperatureFallback(celsius: roundToTenths(ta))
             }
             let rh = Double(rhInt)
             let tw = wetBulbTemperatureStull(temperatureCelsius: ta, relativeHumidityPercent: rh)
@@ -330,16 +413,39 @@ public enum ApparentTemperatureCalculator {
                 + 3.0
             return .calculated(celsius: roundToTenths(raw), formula: .kmaSummerWetBulbStull)
         } else {
-            guard let windMetersPerSec = windSpeed.exactMetersPerSecond, windMetersPerSec.isFinite else {
-                return .unavailable
+            guard let windMetersPerSec = windSpeed.exactMetersPerSecond,
+                  windMetersPerSec.isFinite,
+                  windMetersPerSec >= 0 else {
+                return .insufficientInput
             }
             guard ta <= 10.0, windMetersPerSec >= 1.3 else {
-                return .outsideFormulaDomain
+                return .airTemperatureFallback(celsius: roundToTenths(ta))
             }
             let windKmPerHour = windMetersPerSec * 3.6
             let vPow = pow(windKmPerHour, 0.16)
             let raw = 13.12 + 0.6215 * ta - 11.37 * vPow + 0.3965 * vPow * ta
             return .calculated(celsius: roundToTenths(raw), formula: .kmaWinterWindChillJAGTI)
+        }
+    }
+
+    /// 기존 디스크 캐시에 저장된 구버전 상태(`outsideFormulaDomain` 등)를 저장된 관측·예보 입력값으로 안전하게 재평가한다.
+    public static func upgradedIfNeeded(
+        _ stored: ApparentTemperatureValue,
+        temperatureCelsius: Double?,
+        humidityPercent: Int?,
+        windSpeed: WindSpeedValue,
+        at referenceDate: Date
+    ) -> ApparentTemperatureValue {
+        switch stored {
+        case .officialProvided, .calculated, .airTemperatureFallback:
+            return stored
+        case .insufficientInput, .unavailable:
+            return calculate(
+                temperatureCelsius: temperatureCelsius,
+                humidityPercent: humidityPercent,
+                windSpeed: windSpeed,
+                at: referenceDate
+            )
         }
     }
 

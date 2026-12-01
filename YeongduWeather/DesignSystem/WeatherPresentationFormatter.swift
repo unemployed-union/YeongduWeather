@@ -202,7 +202,9 @@ public enum WeatherPresentationFormatter {
             return "체감 \(degreeText(celsius, unit: unit))"
         case .calculated(let celsius, _):
             return "체감 \(degreeText(celsius, unit: unit)) (산출식 추정)"
-        case .outsideFormulaDomain, .unavailable:
+        case .airTemperatureFallback(let celsius):
+            return "체감 \(degreeText(celsius, unit: unit)) (실제 기온 대체)"
+        case .insufficientInput, .unavailable:
             return nil
         }
     }
@@ -221,9 +223,20 @@ public enum WeatherPresentationFormatter {
             case .kmaWinterWindChillJAGTI:
                 return (degreeText(celsius, unit: unit), "기상청 겨울철(10~4월) 풍속냉각 산출식 계산값")
             }
-        case .outsideFormulaDomain:
-            return ("산출 기준 외", "겨울철(10~4월) 체감온도는 기온 10°C 이하·풍속 1.3m/s 이상일 때만 산출합니다.")
+        case .airTemperatureFallback(let celsius):
+            return (degreeText(celsius, unit: unit), "산출식 적용 범위 밖 · 실제 기온 대체 추정값")
+        case .insufficientInput, .unavailable:
+            return nil
+        }
+    }
+
+    public static func apparentTemperatureUnavailableReason(_ apparent: ApparentTemperatureValue) -> String? {
+        switch apparent {
+        case .insufficientInput:
+            return "체감온도 계산에 필요한 습도·풍속 자료가 부족합니다."
         case .unavailable:
+            return "기온 자료가 없어 체감온도를 표시할 수 없습니다."
+        case .officialProvided, .calculated, .airTemperatureFallback:
             return nil
         }
     }

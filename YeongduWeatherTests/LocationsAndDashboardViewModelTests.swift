@@ -145,13 +145,19 @@ struct LocationsAndDashboardViewModelTests {
         #expect(WeatherPresentationFormatter.precipitationText(.unavailable) == "데이터 없음")
         #expect(WeatherPresentationFormatter.windSpeedText(.unavailable) == "데이터 없음")
 
-        // 체감온도 출처 구분
+        // 체감온도 출처 구분 (공식 제공 / 산출식 계산 / 실제 기온 대체 / 입력 부족 / 기온 결측)
         let calc = ApparentTemperatureValue.calculated(celsius: -6.4, formula: .kmaWinterWindChillJAGTI)
         let official = ApparentTemperatureValue.officialProvided(celsius: -6.4)
+        let fallback = ApparentTemperatureValue.airTemperatureFallback(celsius: 4.0)
         #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(calc)?.contains("산출식 추정") == true)
         #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(official) == "체감 -6°")
-        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(.outsideFormulaDomain) == nil)
-        #expect(WeatherPresentationFormatter.apparentTemperatureDetail(.outsideFormulaDomain)?.headline == "산출 기준 외")
+        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(fallback) == "체감 4° (실제 기온 대체)")
+        #expect(WeatherPresentationFormatter.apparentTemperatureDetail(fallback)?.headline == "4°")
+        #expect(WeatherPresentationFormatter.apparentTemperatureDetail(fallback)?.caption.contains("실제 기온 대체") == true)
+        #expect(WeatherPresentationFormatter.apparentTemperatureHeroText(.insufficientInput) == nil)
+        #expect(WeatherPresentationFormatter.apparentTemperatureDetail(.insufficientInput) == nil)
+        #expect(WeatherPresentationFormatter.apparentTemperatureUnavailableReason(.insufficientInput)?.contains("습도·풍속") == true)
+        #expect(WeatherPresentationFormatter.apparentTemperatureUnavailableReason(.unavailable)?.contains("기온 자료") == true)
 
         // KST 낮(13:00) vs 밤(22:00) 배경 테마 구분
         let dayDate = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 26, hour: 13, minute: 0))

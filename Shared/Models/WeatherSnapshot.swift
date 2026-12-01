@@ -33,6 +33,47 @@ public struct CurrentConditions: Codable, Hashable, Sendable {
         self.condition = condition
         self.provenance = provenance
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case observedAt
+        case temperatureCelsius
+        case apparentTemperature
+        case humidityPercent
+        case precipitationType
+        case hourlyPrecipitation
+        case wind
+        case condition
+        case provenance
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let observedAt = try container.decode(Date.self, forKey: .observedAt)
+        let temperatureCelsius = try container.decodeIfPresent(Double.self, forKey: .temperatureCelsius)
+        let rawApparent = try container.decode(ApparentTemperatureValue.self, forKey: .apparentTemperature)
+        let humidityPercent = try container.decodeIfPresent(Int.self, forKey: .humidityPercent)
+        let precipitationType = try container.decodeIfPresent(PrecipitationType.self, forKey: .precipitationType)
+        let hourlyPrecipitation = try container.decode(PrecipitationAmount.self, forKey: .hourlyPrecipitation)
+        let wind = try container.decode(WindVector.self, forKey: .wind)
+        let condition = try container.decode(WeatherCondition.self, forKey: .condition)
+        let provenance = try container.decode(DataProvenance.self, forKey: .provenance)
+
+        self.observedAt = observedAt
+        self.temperatureCelsius = temperatureCelsius
+        self.apparentTemperature = ApparentTemperatureCalculator.upgradedIfNeeded(
+            rawApparent,
+            temperatureCelsius: temperatureCelsius,
+            humidityPercent: humidityPercent,
+            windSpeed: wind.speed,
+            at: observedAt
+        )
+        self.humidityPercent = humidityPercent
+        self.precipitationType = precipitationType
+        self.hourlyPrecipitation = hourlyPrecipitation
+        self.wind = wind
+        self.condition = condition
+        self.provenance = provenance
+    }
 }
 
 /// 시간별 예보에서 단기예보로 보완된 필드의 출처 기록
@@ -93,6 +134,56 @@ public struct HourlyForecast: Codable, Hashable, Sendable, Identifiable {
         self.validAt = validAt
         self.temperatureCelsius = temperatureCelsius
         self.apparentTemperature = apparentTemperature
+        self.condition = condition
+        self.precipitationProbabilityPercent = precipitationProbabilityPercent
+        self.hourlyPrecipitation = hourlyPrecipitation
+        self.hourlySnowfall = hourlySnowfall
+        self.humidityPercent = humidityPercent
+        self.wind = wind
+        self.waveHeightMeters = waveHeightMeters
+        self.primaryProvenance = primaryProvenance
+        self.supplementedFields = supplementedFields
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case validAt
+        case temperatureCelsius
+        case apparentTemperature
+        case condition
+        case precipitationProbabilityPercent
+        case hourlyPrecipitation
+        case hourlySnowfall
+        case humidityPercent
+        case wind
+        case waveHeightMeters
+        case primaryProvenance
+        case supplementedFields
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let validAt = try container.decode(Date.self, forKey: .validAt)
+        let temperatureCelsius = try container.decodeIfPresent(Double.self, forKey: .temperatureCelsius)
+        let rawApparent = try container.decode(ApparentTemperatureValue.self, forKey: .apparentTemperature)
+        let condition = try container.decode(WeatherCondition.self, forKey: .condition)
+        let precipitationProbabilityPercent = try container.decodeIfPresent(Int.self, forKey: .precipitationProbabilityPercent)
+        let hourlyPrecipitation = try container.decode(PrecipitationAmount.self, forKey: .hourlyPrecipitation)
+        let hourlySnowfall = try container.decode(SnowfallAmount.self, forKey: .hourlySnowfall)
+        let humidityPercent = try container.decodeIfPresent(Int.self, forKey: .humidityPercent)
+        let wind = try container.decode(WindVector.self, forKey: .wind)
+        let waveHeightMeters = try container.decodeIfPresent(Double.self, forKey: .waveHeightMeters)
+        let primaryProvenance = try container.decode(DataProvenance.self, forKey: .primaryProvenance)
+        let supplementedFields = try container.decodeIfPresent([SupplementedFieldProvenance].self, forKey: .supplementedFields) ?? []
+
+        self.validAt = validAt
+        self.temperatureCelsius = temperatureCelsius
+        self.apparentTemperature = ApparentTemperatureCalculator.upgradedIfNeeded(
+            rawApparent,
+            temperatureCelsius: temperatureCelsius,
+            humidityPercent: humidityPercent,
+            windSpeed: wind.speed,
+            at: validAt
+        )
         self.condition = condition
         self.precipitationProbabilityPercent = precipitationProbabilityPercent
         self.hourlyPrecipitation = hourlyPrecipitation

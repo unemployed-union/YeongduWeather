@@ -382,10 +382,21 @@ struct ConfiguredLockScreenWeatherView: View {
                            note: "최저 \(degrees(low)) · 최고 \(degrees(high))",
                            temperatureRange: range, temperature: weather.temperatureCelsius)
         case .apparent:
-            let observed = current?.apparentTemperature.celsiusValue
-            let forecast = upcoming?.apparentTemperature.celsiusValue
-            return Reading(value: degrees(observed ?? forecast), symbol: metric.symbol,
-                           note: observed != nil ? "관측 기반" : (forecast != nil ? "예보 기반" : nil))
+            let observedValue = current?.apparentTemperature
+            let forecastValue = upcoming?.apparentTemperature
+            let useObserved = observedValue?.celsiusValue != nil
+            let chosen = useObserved ? observedValue : forecastValue
+            let note: String? = switch chosen {
+            case .some(.officialProvided):
+                useObserved ? "관측 공식" : "예보 공식"
+            case .some(.calculated):
+                useObserved ? "관측 산출식" : "예보 산출식"
+            case .some(.airTemperatureFallback):
+                useObserved ? "관측 기온 대체" : "예보 기온 대체"
+            case .some(.insufficientInput), .some(.unavailable), .none:
+                nil
+            }
+            return Reading(value: degrees(chosen?.celsiusValue), symbol: metric.symbol, note: note)
         case .probability:
             let slot = weather.hourlySlots.first { $0.precipitationProbabilityPercent != nil }
             let percent = slot?.precipitationProbabilityPercent
