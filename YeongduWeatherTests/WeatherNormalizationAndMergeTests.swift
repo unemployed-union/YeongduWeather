@@ -162,6 +162,76 @@ struct WeatherNormalizationAndMergeTests {
         #expect(day4.maxPrecipitationProbabilityPercent == 70)
     }
 
+    @Test("당일 TMN·TMX는 02시 공식 예보와 같은 날짜 캐시로 보완하며 부분 시간열은 사용하지 않는다")
+    func todaysExtremaUseOnlyValidOfficialFallbackOrCompleteHours() throws {
+        let grid = try GridCoordinate.validated(nx: 58, ny: 83)
+        let now = try #require(KMACalendar.parseKST(dateString: "20261201", timeString: "2020"))
+        let calculator = KMABaseTimeCalculator()
+        let latest = calculator.latestAvailableSlot(for: .shortTermForecast, at: now)
+        let morning = try #require(calculator.availableMorningExtremaSlot(at: now))
+
+        func row(_ slot: KMABaseSlot, _ category: String, _ time: String, _ value: String) -> KMAForecastRawItem {
+            .init(baseDate: slot.baseDate, baseTime: slot.baseTime, category: category,
+                  fcstDate: slot.baseDate, fcstTime: time, fcstValue: value, nx: grid.nx, ny: grid.ny)
+        }
+
+        // 오전과 오후에 걸친 13개의 값도 하루를 모두 덮지 않는다.
+        let partial = (8...20).map { row(latest, "TMP", String(format: "%02d00", $0), "5") }
+        let newest = KMACollectedPayloads.TimedPayload(slot: latest, fetchedAt: now, isMockData: false, value: partial)
+        let earlier = KMACollectedPayloads.TimedPayload(slot: morning, fetchedAt: now, isMockData: false, value: [
+            row(morning, "TMN", "0600", "-3.5"), row(morning, "TMX", "1500", "12"),
+        ])
+        let collected = KMACollectedPayloads(grid: grid, midTermRegion: nil, generatedAt: now,
+                                             nowcast: .failure(.noData), ultraShortForecast: .failure(.noData),
+                                             shortTermForecast: .success(newest),
+                                             midLandForecast: .failure(.noData), midTemperatureForecast: .failure(.noData))
+        let missing = try #require(KMAWeatherNormalizer.normalize(collected).daily.first)
+        #expect(missing.minTemperature == nil)
+        #expect(missing.maxTemperature == nil)
+        #expect(KMAWeatherNormalizer.needsEarlierDailyExtrema(newest, cachedToday: nil, on: now))
+
+        let restored = try #require(KMAWeatherNormalizer.normalize(collected, earlierShortTerm: earlier).daily.first)
+        #expect(restored.minTemperature?.valueCelsius == -3.5)
+        #expect(restored.maxTemperature?.valueCelsius == 12)
+        #expect(restored.minTemperature?.source == .shortTermDailyExtrema)
+        #expect(restored.maxTemperature?.provenance.issuedAt == morning.issuedAt)
+        #expect(!KMAWeatherNormalizer.needsEarlierDailyExtrema(newest, cachedToday: restored, on: now))
+        #expect(KMAWeatherNormalizer.normalize(collected, cachedToday: restored).daily.first == restored)
+        #expect(calculator.availableMorningExtremaSlot(at: KMACalendar.addingDaysKST(1, to: KMACalendar.startOfDayKST(for: now))) == nil)
+    }
+
+    @Test("육상과 기온 발표 날짜가 다를 때 각 회차의 유효일로 병합한다")
+    func midTermCyclesUseIndependentKSTDates() throws {
+        let grid = try GridCoordinate.validated(nx: 58, ny: 83)
+        let region = try #require(MidTermRegionCatalog.regionCode(forAdministrativeCode: "5218000000"))
+        let now = try #require(KMACalendar.parseKST(dateString: "20261126", timeString: "0630"))
+        let calculator = KMABaseTimeCalculator()
+        let landSlot = calculator.latestAvailableSlot(for: .midTermLandForecast, at: now)
+        let tempSlot = calculator.previousSlot(before: calculator.latestAvailableSlot(for: .midTermTemperatureForecast, at: now))
+        let land = KMAMidLandRawItem(regId: region.landRegId, dayEntries: [
+            4: .init(dayOffset: 4, morningWeather: "맑음", afternoonWeather: "흐리고 비", allDayWeather: nil,
+                     morningRainProb: 10, afternoonRainProb: 65, allDayRainProb: nil),
+        ])
+        let temperature = KMAMidTemperatureRawItem(regId: region.temperatureRegId, dayTemperatures: [
+            4: .init(dayOffset: 4, minCelsius: 1, minLowMargin: nil, minHighMargin: nil,
+                     maxCelsius: 10, maxLowMargin: nil, maxHighMargin: nil),
+            5: .init(dayOffset: 5, minCelsius: 2, minLowMargin: nil, minHighMargin: nil,
+                     maxCelsius: 15, maxLowMargin: nil, maxHighMargin: nil),
+        ])
+        let collected = KMACollectedPayloads(grid: grid, midTermRegion: region, generatedAt: now,
+                                             nowcast: .failure(.noData), ultraShortForecast: .failure(.noData),
+                                             shortTermForecast: .failure(.noData),
+                                             midLandForecast: .success(.init(slot: landSlot, fetchedAt: now, isMockData: false, value: land)),
+                                             midTemperatureForecast: .success(.init(slot: tempSlot, fetchedAt: now, isMockData: false, value: temperature)))
+        let days = KMAWeatherNormalizer.normalize(collected).daily
+        #expect(days.map(\.dateKST) == ["2026-11-29", "2026-11-30"])
+        #expect(days.first?.maxTemperature?.valueCelsius == 10)
+        #expect(days.first?.morning == nil)
+        #expect(days.last?.morning?.condition.sky == .clear)
+        #expect(days.last?.maxTemperature?.valueCelsius == 15)
+        #expect(days.last?.maxPrecipitationProbabilityPercent == 65)
+    }
+
     @Test("기상청 여름철·겨울철 체감온도 공식 계산값과 공식 제공값, 정의 구간 밖 상태 구분 검증")
     func apparentTemperatureSeasonalFormulasAndDistinction() throws {
         // 여름철 (7월 KST): Ta = 33.0°C, RH = 70%

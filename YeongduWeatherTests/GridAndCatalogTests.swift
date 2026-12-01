@@ -33,12 +33,13 @@ struct GridAndCatalogTests {
         #expect(DomesticLocationCatalog.search(query: "안양비산동").first?.displayName.contains("안양시 동안구 비산") == true)
     }
 
-    @Test("중기 코드 없는 검색 결과도 정상 저장되며 단기 날씨를 조회한다")
-    func searchGridCanLoadShortTermWithoutMidTerm() async throws {
+    @Test("기존 저장 지역도 동일한 ID와 격자로 오늘부터 중기까지 10일을 조회한다")
+    func searchGridLoadsTenDaysFromStoredLocation() async throws {
         let location = try #require(DomesticLocationCatalog.search(query: "내장상동").first)
-        #expect(location.midTermRegion == nil)
-        let encoded = try JSONEncoder().encode(location)
-        #expect(try JSONDecoder().decode(WeatherLocation.self, from: encoded) == location)
+        let stored = WeatherLocation(id: location.id, displayName: location.displayName,
+                                     administrativeCode: location.administrativeCode, grid: location.grid)
+        let encoded = try JSONEncoder().encode(stored)
+        let decoded = try JSONDecoder().decode(WeatherLocation.self, from: encoded)
 
         let now = try #require(KMACalendar.parseKST(dateString: "20261201", timeString: "1420"))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -47,11 +48,47 @@ struct GridAndCatalogTests {
             configuration: .mockFixtures, accessMode: .readWrite, rootDirectoryURL: folder,
             appGroupIdentifier: nil, clock: FixedWeatherClock(now: now)
         )
-        let result = try await repository.weather(for: location)
+        let result = try await repository.weather(for: decoded)
         #expect(result.snapshot.grid == location.grid)
         #expect(result.snapshot.current != nil)
         #expect(!result.snapshot.hourly.isEmpty)
-        #expect(!result.snapshot.daily.isEmpty)
+        #expect(result.snapshot.midTermRegion?.landRegId == "11F10000")
+        #expect(result.snapshot.midTermRegion?.temperatureRegId == "11F10203")
+        let today = KMACalendar.startOfDayKST(for: now)
+        let expectedDays = (0..<10).map { KMACalendar.addingDaysKST($0, to: today) }
+        #expect(result.freshness.upcomingDailyForecasts.map(\.startOfDayKST) == expectedDays)
+        #expect(result.snapshot.daily.first?.minTemperature?.source == .shortTermDailyExtrema)
+        #expect(result.snapshot.daily.first?.maxTemperature?.source == .shortTermDailyExtrema)
+    }
+
+    @Test("검색명, 저장 지역 표시명과 중기 기온 지점을 독립적으로 유지한다")
+    func weatherLocationDisplayNameAndMidTermCodes() throws {
+        let examples = [
+            ("전북특별자치도 정읍시", "정읍시", "11F10000", "11F10203"),
+            ("경기도 안양시", "안양시", "11B00000", "11B20602"),
+            ("경기도 수원시", "수원시", "11B00000", "11B20601"),
+            ("서울특별시", "서울", "11B00000", "11B10101"),
+            ("부산광역시", "부산", "11H20000", "11H20201"),
+            ("제주특별자치도 제주시", "제주시", "11G00000", "11G00201"),
+            ("전북특별자치도 고창군", "고창군", "11F10000", "21F10601"),
+            ("강원특별자치도 고성군", "고성군", "11D20000", "11D20402"),
+            ("경상남도 고성군", "고성군", "11H20000", "11H20404"),
+            ("인천광역시 옹진군", "옹진군", "11B00000", ""),
+        ]
+        for (fullName, shortName, land, temp) in examples {
+            let match = try #require(DomesticLocationCatalog.search(query: fullName).first)
+            #expect(match.displayName == fullName)
+            #expect(DomesticLocationCatalog.shortDisplayName(for: match) == shortName)
+            let stored = try #require(DomesticLocationCatalog.location(for: match.id))
+            #expect(DomesticLocationCatalog.shortDisplayName(for: stored) == shortName)
+            let code = try #require(match.administrativeCode)
+            let region = try #require(MidTermRegionCatalog.regionCode(forAdministrativeCode: code))
+            #expect(region.landRegId == land)
+            #expect(region.temperatureRegId == temp)
+            #expect(MidTermRegionCatalog.isApproved(regionCode: region))
+        }
+        let home = WeatherLocation(id: "kr.busan", displayName: "우리 집", grid: try .validated(nx: 98, ny: 76))
+        #expect(DomesticLocationCatalog.shortDisplayName(for: home) == "우리 집")
     }
 
     @Test("기준점 (38°N, 126°E)이 정확히 (43, 136)으로 변환된다")

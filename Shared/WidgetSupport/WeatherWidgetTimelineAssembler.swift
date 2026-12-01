@@ -433,7 +433,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             if let fav = savedState.favorites.first(where: { $0.id == id }) {
                 return .resolved(ResolvedWidgetTarget(
                     location: fav,
-                    displayTitle: fav.displayName,
+                    displayTitle: DomesticLocationCatalog.shortDisplayName(for: fav),
                     isCurrentLocation: false,
                     isReducedAccuracy: false,
                     deepLinkURL: WeatherDeepLink.location(fav.id).url
@@ -442,7 +442,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             if let catalogLoc = DomesticLocationCatalog.location(for: id) {
                 return .resolved(ResolvedWidgetTarget(
                     location: catalogLoc,
-                    displayTitle: catalogLoc.displayName,
+                    displayTitle: DomesticLocationCatalog.shortDisplayName(for: catalogLoc),
                     isCurrentLocation: false,
                     isReducedAccuracy: false,
                     deepLinkURL: WeatherDeepLink.location(catalogLoc.id).url
@@ -557,7 +557,6 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
 
         let entryDayStart = KMACalendar.startOfDayKST(for: entryDate)
         let activeDay = snapshot.daily.first(where: { $0.startOfDayKST == entryDayStart })
-            ?? freshness.upcomingDailyForecasts.first
 
         let precipHeadline = makePrecipitationHeadline(
             visibleCurrent: isFutureProjectedSlot ? nil : freshness.visibleCurrentConditions
@@ -590,7 +589,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
             isMockData: snapshot.containsMockData,
             dataTimestamp: isForecastTemp ? matchingHourly?.validAt : freshness.visibleCurrentConditions?.observedAt,
             currentConditions: isFutureProjectedSlot ? nil : freshness.visibleCurrentConditions,
-            todayForecast: activeDay?.startOfDayKST == entryDayStart ? activeDay : nil
+            todayForecast: activeDay
         )
 
         return WeatherWidgetEntry(

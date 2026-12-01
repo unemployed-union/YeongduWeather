@@ -122,6 +122,13 @@ public struct KMABaseTimeCalculator: Sendable {
         return makeSlot(product: product, issuedAt: resolvedIssuedAt)
     }
 
+    /// 단기예보에서 당일 TMN/TMX를 모두 제공하는 02시 회차.
+    func availableMorningExtremaSlot(at referenceDate: Date) -> KMABaseSlot? {
+        let today = KMACalendar.startOfDayKST(for: referenceDate)
+        let slot = makeSlot(product: .shortTermForecast, issuedAt: KMACalendar.addingHoursKST(2, to: today))
+        return slot.availableAt <= referenceDate ? slot : nil
+    }
+
     /// 최신 회차 미등록(`NO_DATA`) 시 1회 되감기할 직전 발표 회차를 반환한다.
     public func previousSlot(before slot: KMABaseSlot) -> KMABaseSlot {
         let stepHours: Int

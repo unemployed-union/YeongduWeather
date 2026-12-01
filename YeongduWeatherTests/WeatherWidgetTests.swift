@@ -96,7 +96,7 @@ struct WeatherWidgetTests {
         #expect(await countingClient.callCount == 0)
         // 현재 시각 + 향후 5개 정시(10시~14시) 총 6개 타임라인 엔트리 생성
         #expect(plan.entries.count == 6)
-        #expect(plan.entries.first?.locationTitle == busan.displayName)
+        #expect(plan.entries.first?.locationTitle == "부산")
         #expect(plan.entries.first?.deepLinkURL == WeatherDeepLink.location(busan.id).url)
         #expect(plan.entries.first?.projectedWeather?.isForecastDerivedTemperature == false)
         let today = KMACalendar.startOfDayKST(for: now)
@@ -105,6 +105,7 @@ struct WeatherWidgetTests {
         let wind = entry.forLockScreen(.wind, windSpeedUnit: .knots)
         #expect(rain.lockScreenMetric == .probability)
         #expect(wind.lockScreenMetric == .wind)
+        #expect(wind.locationTitle == "부산")
         #expect(wind.windSpeedUnit == .knots)
         #expect(WeatherDeepLink(url: wind.deepLinkURL) == .location(busan.id))
         #expect(wind.deepLinkURL.absoluteString.contains("metric=wind"))
@@ -395,6 +396,32 @@ struct WeatherWidgetTests {
         #expect(recorded.lastFailure?.code == "BGTask_notPermitted")
     }
 
+    @Test("중기 권한이 없거나 기온 제공 지점이 없는 경우 지원되는 일별 예보만 반환한다")
+    func optionalMidTermRequestsKeepShortTermWeather() async throws {
+        let now = try #require(KMACalendar.parseKST(dateString: "20261201", timeString: "2020"))
+        let calculator = KMABaseTimeCalculator()
+        let locations = [("정읍시", true, true), ("옹진군", false, false)]
+        for (query, denyMidTerm, expectsTemperatureRequest) in locations {
+            let location = try #require(DomesticLocationCatalog.search(query: query).first)
+            let transport = CountingLiveSimulatingKMATransport(deniesMidTerm: denyMidTerm)
+            let engine = KMAWeatherGatewayEngine(
+                upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: transport),
+                baseTimeCalculator: calculator, clock: FixedWeatherClock(now: now)
+            )
+            let response = await engine.fetchNormalizedWeather(grid: location.grid, midTermRegion: location.midTermRegion)
+            #expect(response.snapshot.current != nil)
+            #expect(response.snapshot.daily.first?.minTemperature?.source == .shortTermDailyExtrema)
+            #expect(response.snapshot.daily.first?.maxTemperature?.source == .shortTermDailyExtrema)
+            #expect(await transport.operations.contains("getMidTa") == expectsTemperatureRequest)
+            let midDays = response.snapshot.daily.filter { day in
+                day.provenances.contains { $0.product == .midTermLandForecast }
+            }
+            #expect(midDays.isEmpty == denyMidTerm)
+            #expect(midDays.last?.minTemperature == nil)
+            #expect(midDays.last?.maxTemperature == nil)
+        }
+    }
+
     @Test("위젯 독립 KMA 갱신·공유 캐시 반영·초단기실황 선택적 재호출·프로세스 간 캐시 동기화 및 진단 분리 검증")
     func widgetIndependentRefreshSelectiveFetchAndCrossProcessSync() async throws {
         let sharedDir = try makeTempDirectory()
@@ -407,7 +434,7 @@ struct WeatherWidgetTests {
         let locationsStore = SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite)
         try locationsStore.save(SavedLocationsState(favorites: [seoul], selectedPage: .saved(seoul.id)))
 
-        // 1. 09:50 KST 앱 최초 조회: 공유 캐시가 비어 있으므로 6개 기상청 API 모두 호출 후 공유 디스크에 저장
+        // 1. 09:50 KST 첫 조회에서는 기본 상품들에 더해 누락된 당일 최저기온을 02시 단기예보에서 조회한다.
         let appClock = MutableTestClock(now: t0)
         let appEngine = KMAWeatherGatewayEngine(
             upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: transport),
@@ -421,10 +448,12 @@ struct WeatherWidgetTests {
         )
         let initialAppLoad = try await appRepo.weather(for: seoul, forceRefresh: false)
         #expect(initialAppLoad.source == .network)
-        #expect(await transport.operations.count == 6)
+        #expect(await transport.operations.count == 7)
+        #expect(await transport.shortTermBaseTimes.sorted() == ["0200", "0800"])
+        #expect(initialAppLoad.snapshot.daily.first?.minTemperature?.provenance.issuedAt == KMACalendar.parseKST(dateString: "20261127", timeString: "0200"))
         diagnostics.recordAPISuccess(actor: .app, at: t0)
 
-        // 2. 10:20 KST(30분 경과, 10:00 초단기실황만 새로 발표되고 초단기예보 09:30·단기 08:00·중기 06:00은 그대로인 시점):
+        // 2. 10:20 KST(30분 경과, 10:00 초단기실황만 새로 발표되고 초단기예보 09:30·단기 08:00·전날 중기 18:00은 그대로인 시점):
         // 콜드 실행된 Widget Extension이 독립적으로 KMA를 조회하되, 중기·단기·초단기예보 중복 호출 없이 getUltraSrtNcst 1건만 호출해 공유 캐시를 갱신한다.
         await transport.reset()
         let t1 = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 10, minute: 20))
@@ -665,15 +694,30 @@ private final class SpyBackgroundTaskScheduler: BackgroundTaskScheduling, @unche
 private actor CountingLiveSimulatingKMATransport: KMAUpstreamTransport {
     nonisolated let isMockTransport: Bool = false
     private let mock = KMAMockUpstreamTransport()
+    private let deniesMidTerm: Bool
     private(set) var operations: [String] = []
+    private(set) var shortTermBaseTimes: [String] = []
+
+    init(deniesMidTerm: Bool = false) {
+        self.deniesMidTerm = deniesMidTerm
+    }
 
     func reset() {
         operations.removeAll()
+        shortTermBaseTimes.removeAll()
     }
 
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        if let op = request.url?.lastPathComponent {
-            operations.append(op)
+        if let url = request.url {
+            operations.append(url.lastPathComponent)
+            if url.lastPathComponent == "getVilageFcst",
+               let baseTime = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "base_time" })?.value {
+                shortTermBaseTimes.append(baseTime)
+            }
+        }
+        if deniesMidTerm, request.url?.lastPathComponent.hasPrefix("getMid") == true {
+            throw KMAUpstreamError.authOrConfigurationFailure(code: "20", message: "SERVICE_ACCESS_DENIED")
         }
         return try await mock.send(request)
     }

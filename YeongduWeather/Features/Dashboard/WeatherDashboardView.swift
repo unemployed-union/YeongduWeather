@@ -106,7 +106,7 @@ public struct LocationWeatherPageView: View {
                 ?? "나의 위치"
         }
         if let loc = viewModel.location(for: page) {
-            return loc.displayName
+            return DomesticLocationCatalog.shortDisplayName(for: loc)
         }
         return "선택한 지역"
     }

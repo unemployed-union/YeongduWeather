@@ -35,7 +35,6 @@ public struct WeatherHeroHeaderView: View {
     private var todayForecast: DailyForecast? {
         let todayStart = KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt)
         return result.snapshot.daily.first(where: { $0.startOfDayKST == todayStart })
-            ?? result.freshness.upcomingDailyForecasts.first
     }
 
     public var body: some View {

@@ -103,9 +103,29 @@ public enum KMAWeatherNormalizer {
         var tmx: (Double, DataProvenance)?
     }
 
-    public static func normalize(_ collected: KMACollectedPayloads) -> WeatherSnapshot {
+    public static func normalize(
+        _ collected: KMACollectedPayloads,
+        cachedToday: DailyForecast? = nil,
+        earlierShortTerm: KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>? = nil
+    ) -> WeatherSnapshot {
         let ultraResult = parseForecastBuckets(from: collected.ultraShortForecast, product: .ultraShortForecast)
         let shortResult = parseForecastBuckets(from: collected.shortTermForecast, product: .shortTermForecast)
+        let today = KMACalendar.isoDateStringKST(for: collected.generatedAt)
+        var extremaByDate = shortResult.extremaByDateKST
+        var todayExtrema = extremaByDate[today] ?? ShortTermDailyExtremaBucket()
+        if let cachedToday, cachedToday.dateKST == today {
+            todayExtrema.tmn = todayExtrema.tmn ?? officialExtremum(cachedToday.minTemperature, for: today)
+            todayExtrema.tmx = todayExtrema.tmx ?? officialExtremum(cachedToday.maxTemperature, for: today)
+        }
+        if let earlierShortTerm {
+            let earlier = parseForecastBuckets(from: .success(earlierShortTerm), product: .shortTermForecast)
+                .extremaByDateKST[today]
+            todayExtrema.tmn = todayExtrema.tmn ?? earlier?.tmn
+            todayExtrema.tmx = todayExtrema.tmx ?? earlier?.tmx
+        }
+        if todayExtrema.tmn != nil || todayExtrema.tmx != nil {
+            extremaByDate[today] = todayExtrema
+        }
 
         // 1. 시간별 예보 병합 (초단기 유효 구간은 초단기 우선 + 동일 시각 단기로만 결측 보완, 이후 단기)
         let mergedHourly = mergeHourlyBuckets(
@@ -135,7 +155,7 @@ public enum KMAWeatherNormalizer {
             current: currentConditions,
             ultraBuckets: ultraResult.buckets,
             shortBuckets: shortResult.buckets,
-            shortExtremaByDate: shortResult.extremaByDateKST,
+            shortExtremaByDate: extremaByDate,
             shortOutcome: collected.shortTermForecast,
             midLandOutcome: collected.midLandForecast,
             midTempOutcome: collected.midTemperatureForecast
@@ -163,6 +183,29 @@ public enum KMAWeatherNormalizer {
                 midTermOutlook: outlookStatus
             )
         )
+    }
+
+    static func needsEarlierDailyExtrema(
+        _ payload: KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>,
+        cachedToday: DailyForecast?,
+        on date: Date
+    ) -> Bool {
+        let today = KMACalendar.isoDateStringKST(for: date)
+        let todayAPIKey = KMACalendar.baseDateString(for: date)
+        let available = Set(payload.value.lazy.filter {
+            $0.fcstDate == todayAPIKey && ($0.category == "TMN" || $0.category == "TMX")
+                && KMACalendar.parseKST(dateString: $0.fcstDate, timeString: $0.fcstTime) != nil
+                && KMAValueDecoder.decodeTemperature($0.fcstValue) != nil
+        }.map(\.category))
+        let minMissing = !available.contains("TMN") && officialExtremum(cachedToday?.minTemperature, for: today) == nil
+        let maxMissing = !available.contains("TMX") && officialExtremum(cachedToday?.maxTemperature, for: today) == nil
+        return minMissing || maxMissing
+    }
+
+    private static func officialExtremum(_ value: TemperatureExtrema?, for dateKST: String) -> (Double, DataProvenance)? {
+        guard let value, value.source == .shortTermDailyExtrema, let validAt = value.provenance.validAt,
+              KMACalendar.isoDateStringKST(for: validAt) == dateKST else { return nil }
+        return (value.valueCelsius, value.provenance)
     }
 
     /// 단기·초단기·중기 예보 회차가 이미 최신인 경우, 초단기실황(`getUltraSrtNcst`) 1건만 갱신해 기존 예보와 결합한다.
@@ -932,12 +975,15 @@ public enum KMAWeatherNormalizer {
             let amSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) < 12 }
             let pmSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) >= 12 }
 
-            // 일 최저·최고는 공식 TMN/TMX를 최우선 사용한다.
-            // TMN/TMX가 없는 확장 단기 구간에서는 오전·오후를 모두 포함한 최소 8개 슬롯 이상일 때만 도출하며, 저녁 잔여 1~2슬롯으로 임의 생성하지 않는다.
-            let hasFullDayCoverage = slots.count >= 8 && !amSlots.isEmpty && !pmSlots.isEmpty
+            // 공식 TMN/TMX가 없으면 모든 KST 정시 기온이 있을 때만 시간별 예보에서 도출한다.
             let slotTemps = slots.compactMap { slot -> (Double, DataProvenance)? in
                 guard let t = slot.temperature else { return nil }
                 return (t, slot.makeProvenance())
+            }
+
+            let temperatureTimes = Set(slotTemps.map { $0.1.validAt })
+            let hasFullDayCoverage = (0..<24).allSatisfy {
+                temperatureTimes.contains(KMACalendar.addingHoursKST($0, to: startOfDay))
             }
 
             let minTemp: TemperatureExtrema?
@@ -986,8 +1032,10 @@ public enum KMAWeatherNormalizer {
                     fetchedAt: firstSlot.fetchedAt,
                     isMockData: firstSlot.isMockData
                 ))
-            } else if let p = extrema?.tmn?.1 ?? extrema?.tmx?.1 {
-                provenances.append(p)
+            }
+            for provenance in [extrema?.tmn?.1, extrema?.tmx?.1].compactMap({ $0 })
+                where !provenances.contains(provenance) {
+                provenances.append(provenance)
             }
 
             result[dateKey] = DailyForecast(
@@ -1029,14 +1077,23 @@ public enum KMAWeatherNormalizer {
 
         var byDate: [String: DailyForecast] = [:]
 
-        for offset in 3...10 {
-            let landDay = landPayload?.value.dayEntries[offset]
-            let tempDay = tempPayload?.value.dayTemperatures[offset]
-            guard landDay != nil || tempDay != nil else { continue }
+        // 육상과 기온의 최신 회차는 서로 다른 KST 날짜로 되감길 수 있다.
+        let landByDate: [Date: KMAMidLandRawItem.DayEntry] = landPayload.map { payload in
+            let base = KMACalendar.startOfDayKST(for: payload.slot.issuedAt)
+            return Dictionary(uniqueKeysWithValues: payload.value.dayEntries.map { offset, entry in
+                (KMACalendar.addingDaysKST(offset, to: base), entry)
+            })
+        } ?? [:]
+        let tempByDate: [Date: KMAMidTemperatureRawItem.DayTemperature] = tempPayload.map { payload in
+            let base = KMACalendar.startOfDayKST(for: payload.slot.issuedAt)
+            return Dictionary(uniqueKeysWithValues: payload.value.dayTemperatures.map { offset, entry in
+                (KMACalendar.addingDaysKST(offset, to: base), entry)
+            })
+        } ?? [:]
 
-            let baseIssuedDate = landPayload?.slot.issuedAt ?? tempPayload!.slot.issuedAt
-            let issuedStartOfDay = KMACalendar.startOfDayKST(for: baseIssuedDate)
-            let targetStartOfDay = KMACalendar.addingDaysKST(offset, to: issuedStartOfDay)
+        for targetStartOfDay in Set(landByDate.keys).union(tempByDate.keys) {
+            let landDay = landByDate[targetStartOfDay]
+            let tempDay = tempByDate[targetStartOfDay]
             let dateKey = KMACalendar.isoDateStringKST(for: targetStartOfDay)
 
             var provenances: [DataProvenance] = []
@@ -1057,20 +1114,23 @@ public enum KMAWeatherNormalizer {
                 )
                 provenances.append(landProv)
 
-                if let wfAm = landDay.morningWeather {
+                if let wfAm = landDay.morningWeather.map(KMAValueDecoder.decodeMidTermCondition),
+                   wfAm.representativeSummary != .unknown {
                     morning = HalfDayForecast(
-                        condition: KMAValueDecoder.decodeMidTermCondition(wfAm),
+                        condition: wfAm,
                         precipitationProbabilityPercent: KMAValueDecoder.validatePercentage(landDay.morningRainProb)
                     )
                 }
-                if let wfPm = landDay.afternoonWeather {
+                if let wfPm = landDay.afternoonWeather.map(KMAValueDecoder.decodeMidTermCondition),
+                   wfPm.representativeSummary != .unknown {
                     afternoon = HalfDayForecast(
-                        condition: KMAValueDecoder.decodeMidTermCondition(wfPm),
+                        condition: wfPm,
                         precipitationProbabilityPercent: KMAValueDecoder.validatePercentage(landDay.afternoonRainProb)
                     )
                 }
-                if let wfAll = landDay.allDayWeather {
-                    allDayCondition = KMAValueDecoder.decodeMidTermCondition(wfAll)
+                if let wfAll = landDay.allDayWeather.map(KMAValueDecoder.decodeMidTermCondition),
+                   wfAll.representativeSummary != .unknown {
+                    allDayCondition = wfAll
                 }
 
                 let pops = [
@@ -1115,6 +1175,8 @@ public enum KMAWeatherNormalizer {
                 }
             }
 
+            guard morning != nil || afternoon != nil || allDayCondition != nil || maxPop != nil
+                    || minTemp != nil || maxTemp != nil else { continue }
             byDate[dateKey] = DailyForecast(
                 dateKST: dateKey,
                 startOfDayKST: targetStartOfDay,

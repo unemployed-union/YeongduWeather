@@ -32,6 +32,7 @@ struct InlineAccessoryWeatherView: View {
     }
 
     private var shortLocationName: String {
+        guard entry.isCurrentLocation else { return entry.locationTitle }
         let cleaned = entry.locationTitle
             .replacingOccurrences(of: "특별시", with: "")
             .replacingOccurrences(of: "광역시", with: "")

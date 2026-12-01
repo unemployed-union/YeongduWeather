@@ -1,5 +1,21 @@
 # YeongduWeather 인수인계
 
+## 저장 지역 표시명 및 10일 일별 예보
+
+2026-12-01 (KST). 검색 결과는 상위 행정구역을 포함한 전체 이름을 유지한다. 저장 지역의 화면 표시명은 공식 격자표의 행정구역 계층에서 구한다. 특별시·광역시·특별자치시 자체의 명칭은 간략히 표시한다. ID, 저장된 이름, 격자, 사용자 지정명은 그대로 유지하며 현재 위치는 기존 이름 설정을 사용한다.
+
+- `DomesticLocationCatalog.swift`의 `shortDisplayName(for:)`을 대시보드, 지역 목록, 상세 화면 연결, 홈·잠금 위젯에서 사용한다.
+- `MidTermRegionCatalog.swift`는 공식 육상 권역과 기온 지점 코드를 분리한다. 전국 행정구역의 육상 코드를 반환하고, 해당 기온 지점이 없는 행정구역은 육상예보만 조회한다. 기온값은 다른 도시로 대체하지 않는다. `WeatherRepository.swift`는 저장된 행정구역 코드에서 중기 코드를 다시 구하므로 재등록이 필요 없다.
+- `KMAWeatherGatewayEngine.swift`, `KMABaseTimeCalculator.swift`, `KMAWeatherNormalizer.swift`는 각 응답의 발표일(KST)과 실제 유효일로 단기·중기를 병합한다. 중복일에는 단기 값을 우선하며 중기 장애 시 단기는 계속 표시한다. 2026-11-26 이후 중기 18시 단일 회차 및 기존 배포 지연 정책을 유지한다. 일별 목록은 오늘부터 최대 10일이며, 정보가 있는 날짜 수를 카드 제목에 표시한다.
+- 최신 회차의 당일 TMN/TMX를 우선하고, 누락된 값은 같은 격자·유효일의 공식 캐시, 필요 시 당일 02시 회차 한 번으로 보완한다. 24개 정시 온도가 모두 유효할 때만 시간별 극값을 계산한다. 오늘 값에 내일 예보를 대신 표시하지 않는다. 막대와 오늘 위치 점의 공통 온도 범위는 표시되는 날짜와 현재 기온으로 계산한다.
+- 중기예보는 공공데이터포털의 별도 서비스 활용신청이 필요하다. 활용승인 뒤 동일 일반 인증키를 사용한다. 코드 출처는 중기예보 활용가이드 261127과 별첨 지점표(2025.12), 단기예보 TMN/TMX 제공 시각은 단기예보 활용가이드 261019의 회차별 표를 따랐다. [공공데이터포털 중기예보](https://www.data.go.kr/data/15059468/openapi.do) · [공공데이터포털 단기예보](https://www.data.go.kr/data/15084084/openapi.do)
+- iPhone 18 Pro 시뮬레이터 회귀 테스트 53개와 앱·위젯 서명 없는 Release 통합 빌드가 통과했다. 공식 지점표의 육상·기온 코드 178종과 대조했다. 저장·신규 표시명, 정읍 10일 날짜, 중기 서비스 거부 폴백, 발표일 차이, 당일 최고·최저의 02시 회차·캐시 재사용, 오프라인 반환과 위젯 타임라인을 픽스처로 검증했다. 격리된 SwiftUI 픽스처 UI 테스트에서 정읍시의 짧은 제목, 요약 최고·최저, 10일 예보 제목과 10번째 행까지의 스크롤을 확인했다. UI 결과는 `/tmp/yeongdu-jeongeup-forecast-ui-recheck.xcresult`에 있다. 후속 검증 범위는 실제 인증키의 상품별 응답과 실기기 홈·잠금 화면 위젯 표시다.
+
+```sh
+xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test
+xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+```
+
 ## 잠금 화면 직사각형 현재 날씨 가독성
 
 - 후속 캡처 기준으로 기온·아이콘·상태·최고·최저를 17pt로 통일했다. 세로 공간에 따라 전체 글자를 줄이던 분기는 제거하고 한 줄의 가로 공간이 부족할 때만 상태와 최고·최저 글자가 줄어든다. 실기기에서 캘린더와 나란히 비교하는 검증은 남아 있다.

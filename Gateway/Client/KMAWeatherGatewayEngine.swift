@@ -522,14 +522,15 @@ public actor KMAWeatherGatewayEngine {
                 try await upstreamClient.fetchMidLandForecast(regId: region.landRegId, slot: slot)
             }
 
-            async let tempTask = fetchWithSingleRewind(
-                product: .midTermTemperatureForecast,
-                targetKey: region.temperatureRegId,
-                at: now,
-                ttlSeconds: 6 * 3600
-            ) { [upstreamClient] slot in
-                try await upstreamClient.fetchMidTemperatureForecast(regId: region.temperatureRegId, slot: slot)
-            }
+            async let tempTask: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>? =
+                region.hasTemperatureForecast ? fetchWithSingleRewind(
+                    product: .midTermTemperatureForecast,
+                    targetKey: region.temperatureRegId,
+                    at: now,
+                    ttlSeconds: 6 * 3600
+                ) { [upstreamClient] slot in
+                    try await upstreamClient.fetchMidTemperatureForecast(regId: region.temperatureRegId, slot: slot)
+                } : nil
 
             async let outlookTask = fetchWithSingleRewind(
                 product: .midTermOutlook,
@@ -549,19 +550,40 @@ public actor KMAWeatherGatewayEngine {
             midOutlookOutcome = nil
         }
 
+        let shortResult = await shortOutcome
+        let today = KMACalendar.startOfDayKST(for: now)
+        let cachedToday = reusableExisting?.daily.first(where: { $0.startOfDayKST == today })
+        var earlierShortTerm: KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>?
+        if case .success(let latest) = shortResult,
+           let morningSlot = baseTimeCalculator.availableMorningExtremaSlot(at: now),
+           morningSlot.issuedAt < latest.slot.issuedAt,
+           KMAWeatherNormalizer.needsEarlierDailyExtrema(latest, cachedToday: cachedToday, on: now) {
+            let fallback = await fetchSlotCached(
+                slot: morningSlot, targetKey: gridKey, at: now,
+                ttlSeconds: KMACalendar.addingDaysKST(1, to: today).timeIntervalSince(now)
+            ) { [upstreamClient] slot in
+                try await upstreamClient.fetchShortTermForecast(grid: grid, slot: slot)
+            }
+            earlierShortTerm = try? fallback.get()
+        }
+
         let collected = await KMACollectedPayloads(
             grid: grid,
             midTermRegion: validatedRegion,
             generatedAt: now,
             nowcast: nowcastOutcome,
             ultraShortForecast: ultraOutcome,
-            shortTermForecast: shortOutcome,
+            shortTermForecast: shortResult,
             midLandForecast: midLandOutcome,
             midTemperatureForecast: midTempOutcome,
             midOutlook: midOutlookOutcome
         )
 
-        let normalized = KMAWeatherNormalizer.normalize(collected)
+        let normalized = KMAWeatherNormalizer.normalize(
+            collected,
+            cachedToday: (try? shortResult.get()) == nil ? nil : cachedToday,
+            earlierShortTerm: earlierShortTerm
+        )
         let snapshot: WeatherSnapshot
         if isMidTermFresh, let existing = reusableExisting {
             snapshot = KMAWeatherNormalizer.preservingFreshMidTerm(into: normalized, from: existing)
@@ -590,10 +612,10 @@ public actor KMAWeatherGatewayEngine {
         let expectedOutlook = calculator.latestAvailableSlot(for: .midTermOutlook, at: now).issuedAt
 
         let allMidProvenances = snapshot.daily.flatMap(\.provenances)
-        guard let latestLand = allMidProvenances.filter({ $0.product == .midTermLandForecast }).map(\.issuedAt).max(),
-              let latestTemp = allMidProvenances.filter({ $0.product == .midTermTemperatureForecast }).map(\.issuedAt).max(),
-              latestLand >= expectedLand,
-              latestTemp >= expectedTemp else {
+        let latestLand = allMidProvenances.filter { $0.product == .midTermLandForecast }.map(\.issuedAt).max()
+        let latestTemp = allMidProvenances.filter { $0.product == .midTermTemperatureForecast }.map(\.issuedAt).max()
+        guard latestLand.map({ $0 >= expectedLand }) == true,
+              !region.hasTemperatureForecast || latestTemp.map({ $0 >= expectedTemp }) == true else {
             return false
         }
 

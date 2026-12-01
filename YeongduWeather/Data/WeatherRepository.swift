@@ -71,7 +71,9 @@ public actor WeatherRepository {
         for location: WeatherLocation,
         forceRefresh: Bool = false
     ) async throws -> WeatherLoadResult {
-        let region = location.midTermRegion ?? MidTermRegionCatalog.regionCode(for: location.id)
+        let region = location.administrativeCode.flatMap(MidTermRegionCatalog.regionCode(forAdministrativeCode:))
+            ?? location.midTermRegion
+            ?? MidTermRegionCatalog.regionCode(for: location.id)
         return try await weather(
             for: location.grid,
             midTermRegion: region,
@@ -92,7 +94,7 @@ public actor WeatherRepository {
            !cachePolicy.shouldRefresh(
                envelope: cached.envelope,
                at: now,
-               forceRefresh: forceRefresh,
+               forceRefresh: forceRefresh || (midTermRegion != nil && midTermRegion != cached.envelope.snapshot.midTermRegion),
                baseTimeCalculator: baseTimeCalculator
            ) {
             return makeResult(

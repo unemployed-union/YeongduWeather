@@ -175,7 +175,7 @@ public final class WeatherAppViewModel {
         guard data.supports(topic, preferences: preferences) else { return }
         let title = page == .currentLocation
             ? currentLocationContext?.displayName(for: preferences.currentLocationNameStyle) ?? location.displayName
-            : location.displayName
+            : DomesticLocationCatalog.shortDisplayName(for: location)
         dashboardDetailRequest = ForecastDetailRequest(locationName: title, initialDay: data.today, data: data, initialTopic: topic)
     }
 

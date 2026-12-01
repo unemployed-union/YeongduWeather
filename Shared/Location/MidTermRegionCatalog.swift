@@ -2,7 +2,7 @@ import Foundation
 
 /// 기상청 중기예보 조회용 지역 코드 묶음.
 /// - `landRegId`: 중기육상예보(`getMidLandFcst`) 광역 구역 코드
-/// - `temperatureRegId`: 중기기온예보(`getMidTa`) 도시별 구역 코드
+/// - `temperatureRegId`: 중기기온예보(`getMidTa`) 도시별 구역 코드. 해당 지점이 없으면 빈 문자열.
 /// - `outlookStationId`: 중기전망조회(`getMidFcst`) 지점 코드
 public struct MidTermRegionCode: Codable, Hashable, Sendable {
     public let landRegId: String
@@ -10,6 +10,8 @@ public struct MidTermRegionCode: Codable, Hashable, Sendable {
     public let temperatureRegId: String
     public let temperatureRegionName: String
     public let outlookStationId: String
+
+    public var hasTemperatureForecast: Bool { !temperatureRegId.isEmpty }
 
     public init(
         landRegId: String,
@@ -30,7 +32,7 @@ public struct MidTermRegionCode: Codable, Hashable, Sendable {
 /// 비관측 해상·국외 격자를 임의로 인접 도시에 매핑하지 않으며, 등록된 국내 육상/도서 지점만 반환한다.
 public enum MidTermRegionCatalog {
     /// 매핑표 기준일 (KST)
-    public static let referenceDateKST = "2026-11-26"
+    public static let referenceDateKST = "2026-11-27"
 
     public struct Entry: Sendable, Equatable {
         public let location: WeatherLocation
@@ -91,16 +93,6 @@ public enum MidTermRegionCatalog {
         Dictionary(uniqueKeysWithValues: entries.map { ($0.location.id, $0) })
     }()
 
-    private static let byAdminCode: [String: Entry] = {
-        var map: [String: Entry] = [:]
-        for entry in entries {
-            if let code = entry.location.administrativeCode {
-                map[code] = entry
-            }
-        }
-        return map
-    }()
-
     private static let byGrid: [GridCoordinate: Entry] = {
         var map: [GridCoordinate: Entry] = [:]
         for entry in entries where map[entry.location.grid] == nil {
@@ -111,6 +103,9 @@ public enum MidTermRegionCatalog {
 
     private static let approvedLandIds: Set<String> = Set(entries.map(\.regionCode.landRegId))
     private static let approvedTemperatureIds: Set<String> = Set(entries.map(\.regionCode.temperatureRegId))
+        .union(temperatureByDistrict.values.map(\.id))
+        .union(temperatureByMetro.values.map(\.id))
+        .union(temperatureByLocality.values.map(\.id))
     private static let approvedOutlookStationIds: Set<String> = Set(entries.map(\.regionCode.outlookStationId)).union(["108"])
 
     public static func location(for id: LocationID) -> WeatherLocation? {
@@ -121,33 +116,263 @@ public enum MidTermRegionCatalog {
         byLocationID[id]?.regionCode
     }
 
+    // 출처: 공공데이터포털 중기예보 활용가이드 261127의 육상/기온 구역표 및 별첨 지점표(2025.12).
+    // 기온 지점은 시군구 코드로 연결하고 공식 지점이 없는 지역은 육상예보만 사용한다.
+    private static let temperatureByDistrict: [String: (id: String, name: String)] = [
+        "12110": ("21F20801", "목포"),
+        "12130": ("11F20401", "여수"),
+        "12150": ("11F20405", "순천"),
+        "12170": ("11F20503", "나주"),
+        "12190": ("11F20402", "광양"),
+        "12710": ("11F20504", "담양"),
+        "12720": ("11F20602", "곡성"),
+        "12730": ("11F20601", "구례"),
+        "12740": ("11F20403", "고흥"),
+        "12750": ("11F20404", "보성"),
+        "12760": ("11F20505", "화순"),
+        "12770": ("11F20304", "장흥"),
+        "12780": ("11F20303", "강진"),
+        "12790": ("11F20302", "해남"),
+        "12800": ("21F20802", "영암"),
+        "12810": ("21F20804", "무안"),
+        "12820": ("21F20101", "함평"),
+        "12830": ("21F20102", "영광"),
+        "12840": ("11F20502", "장성"),
+        "12850": ("11F20301", "완도"),
+        "12860": ("21F20201", "진도"),
+        "12870": ("21F20803", "신안"),
+        "27720": ("11H10707", "군위"),
+        "28710": ("11B20101", "강화"),
+        "41110": ("11B20601", "수원"),
+        "41111": ("11B20601", "수원"),
+        "41113": ("11B20601", "수원"),
+        "41115": ("11B20601", "수원"),
+        "41117": ("11B20601", "수원"),
+        "41130": ("11B20605", "성남"),
+        "41131": ("11B20605", "성남"),
+        "41133": ("11B20605", "성남"),
+        "41135": ("11B20605", "성남"),
+        "41150": ("11B20301", "의정부"),
+        "41170": ("11B20602", "안양"),
+        "41171": ("11B20602", "안양"),
+        "41173": ("11B20602", "안양"),
+        "41190": ("11B20204", "부천"),
+        "41192": ("11B20204", "부천"),
+        "41194": ("11B20204", "부천"),
+        "41196": ("11B20204", "부천"),
+        "41210": ("11B10103", "광명"),
+        "41220": ("11B20606", "평택"),
+        "41250": ("11B20401", "동두천"),
+        "41271": ("11B20203", "안산"),
+        "41273": ("11B20203", "안산"),
+        "41280": ("11B20302", "고양"),
+        "41281": ("11B20302", "고양"),
+        "41285": ("11B20302", "고양"),
+        "41287": ("11B20302", "고양"),
+        "41290": ("11B10102", "과천"),
+        "41310": ("11B20501", "구리"),
+        "41360": ("11B20502", "남양주"),
+        "41370": ("11B20603", "오산"),
+        "41390": ("11B20202", "시흥"),
+        "41410": ("11B20610", "군포"),
+        "41430": ("11B20609", "의왕"),
+        "41450": ("11B20504", "하남"),
+        "41460": ("11B20612", "용인"),
+        "41461": ("11B20612", "용인"),
+        "41463": ("11B20612", "용인"),
+        "41465": ("11B20612", "용인"),
+        "41480": ("11B20305", "파주"),
+        "41500": ("11B20701", "이천"),
+        "41550": ("11B20611", "안성"),
+        "41570": ("11B20102", "김포"),
+        "41591": ("11B20604", "화성"),
+        "41593": ("11B20604", "화성"),
+        "41595": ("11B20604", "화성"),
+        "41597": ("11B20604", "화성"),
+        "41610": ("11B20702", "광주"),
+        "41630": ("11B20304", "양주"),
+        "41650": ("11B20403", "포천"),
+        "41670": ("11B20703", "여주"),
+        "41800": ("11B20402", "연천"),
+        "41820": ("11B20404", "가평"),
+        "41830": ("11B20503", "양평"),
+        "43110": ("11C10301", "청주"),
+        "43111": ("11C10301", "청주"),
+        "43112": ("11C10301", "청주"),
+        "43113": ("11C10301", "청주"),
+        "43114": ("11C10301", "청주"),
+        "43130": ("11C10101", "충주"),
+        "43150": ("11C10201", "제천"),
+        "43720": ("11C10302", "보은"),
+        "43730": ("11C10403", "옥천"),
+        "43740": ("11C10402", "영동"),
+        "43745": ("11C10304", "증평"),
+        "43750": ("11C10102", "진천"),
+        "43760": ("11C10303", "괴산"),
+        "43770": ("11C10103", "음성"),
+        "43800": ("11C10202", "단양"),
+        "44130": ("11C20301", "천안"),
+        "44131": ("11C20301", "천안"),
+        "44133": ("11C20301", "천안"),
+        "44150": ("11C20402", "공주"),
+        "44180": ("11C20201", "보령"),
+        "44200": ("11C20302", "아산"),
+        "44210": ("11C20101", "서산"),
+        "44230": ("11C20602", "논산"),
+        "44250": ("11C20403", "계룡"),
+        "44270": ("11C20103", "당진"),
+        "44710": ("11C20601", "금산"),
+        "44760": ("11C20501", "부여"),
+        "44770": ("11C20202", "서천"),
+        "44790": ("11C20502", "청양"),
+        "44800": ("11C20104", "홍성"),
+        "44810": ("11C20303", "예산"),
+        "44825": ("11C20102", "태안"),
+        "47110": ("11H10201", "포항"),
+        "47111": ("11H10201", "포항"),
+        "47113": ("11H10201", "포항"),
+        "47130": ("11H10202", "경주"),
+        "47150": ("11H10601", "김천"),
+        "47170": ("11H10501", "안동"),
+        "47190": ("11H10602", "구미"),
+        "47210": ("11H10401", "영주"),
+        "47230": ("11H10702", "영천"),
+        "47250": ("11H10302", "상주"),
+        "47280": ("11H10301", "문경"),
+        "47290": ("11H10703", "경산"),
+        "47720": ("11H10707", "군위"), // 대구 편입 전 저장 코드
+        "47730": ("11H10502", "의성"),
+        "47750": ("11H10503", "청송"),
+        "47760": ("11H10403", "영양"),
+        "47770": ("11H10102", "영덕"),
+        "47820": ("11H10704", "청도"),
+        "47830": ("11H10604", "고령"),
+        "47840": ("11H10605", "성주"),
+        "47850": ("11H10705", "칠곡"),
+        "47900": ("11H10303", "예천"),
+        "47920": ("11H10402", "봉화"),
+        "47930": ("11H10101", "울진"),
+        "47940": ("11E00101", "울릉도"),
+        "48120": ("11H20301", "창원"),
+        "48121": ("11H20301", "창원"),
+        "48123": ("11H20301", "창원"),
+        "48125": ("11H20301", "창원"),
+        "48127": ("11H20301", "창원"),
+        "48129": ("11H20301", "창원"),
+        "48170": ("11H20701", "진주"),
+        "48220": ("11H20401", "통영"),
+        "48240": ("11H20402", "사천"),
+        "48250": ("11H20304", "김해"),
+        "48270": ("11H20601", "밀양"),
+        "48310": ("11H20403", "거제"),
+        "48330": ("11H20102", "양산"),
+        "48720": ("11H20602", "의령"),
+        "48730": ("11H20603", "함안"),
+        "48740": ("11H20604", "창녕"),
+        "48820": ("11H20404", "고성"),
+        "48840": ("11H20405", "남해"),
+        "48850": ("11H20704", "하동"),
+        "48860": ("11H20703", "산청"),
+        "48870": ("11H20501", "함양"),
+        "48880": ("11H20502", "거창"),
+        "48890": ("11H20503", "합천"),
+        "50110": ("11G00201", "제주"),
+        "50130": ("11G00401", "서귀포"),
+        "51110": ("11D10301", "춘천"),
+        "51130": ("11D10401", "원주"),
+        "51150": ("11D20501", "강릉"),
+        "51170": ("11D20601", "동해"),
+        "51190": ("11D20301", "태백"),
+        "51210": ("11D20401", "속초"),
+        "51230": ("11D20602", "삼척"),
+        "51720": ("11D10302", "홍천"),
+        "51730": ("11D10402", "횡성"),
+        "51750": ("11D10501", "영월"),
+        "51760": ("11D10503", "평창"),
+        "51770": ("11D10502", "정선"),
+        "51780": ("11D10101", "철원"),
+        "51790": ("11D10102", "화천"),
+        "51800": ("11D10202", "양구"),
+        "51810": ("11D10201", "인제"),
+        "51820": ("11D20402", "고성"),
+        "51830": ("11D20403", "양양"),
+        "52110": ("11F10201", "전주"),
+        "52111": ("11F10201", "전주"),
+        "52113": ("11F10201", "전주"),
+        "52130": ("21F10501", "군산"),
+        "52140": ("11F10202", "익산"),
+        "52180": ("11F10203", "정읍"),
+        "52190": ("11F10401", "남원"),
+        "52210": ("21F10502", "김제"),
+        "52710": ("11F10204", "완주"),
+        "52720": ("11F10303", "진안"),
+        "52730": ("11F10302", "무주"),
+        "52740": ("11F10301", "장수"),
+        "52750": ("11F10402", "임실"),
+        "52770": ("11F10403", "순창"),
+        "52790": ("21F10601", "고창"),
+        "52800": ("21F10602", "부안"),
+    ]
+
+    private static let temperatureByMetro: [String: (id: String, name: String)] = [
+        "11": ("11B10101", "서울"),
+        "26": ("11H20201", "부산"),
+        "27": ("11H10701", "대구"),
+        "28": ("11B20201", "인천"),
+        "29": ("11F20501", "광주"),
+        "30": ("11C20401", "대전"),
+        "31": ("11H20101", "울산"),
+        "36": ("11C20404", "세종"),
+    ]
+
+    private static let temperatureByLocality: [String: (id: String, name: String)] = [
+        "2872033000": ("11A00101", "백령도"),
+        "4794025027": ("11E00102", "독도"), // 기존 저장 코드
+        "4794033000": ("11E00102", "독도"),
+        "5011032000": ("11G00800", "추자도"),
+        "5176038000": ("11D20201", "대관령"),
+        "5013025900": ("11G00101", "성산"),
+    ]
+
     public static func regionCode(forAdministrativeCode code: String) -> MidTermRegionCode? {
-        if let exact = byAdminCode[code] {
-            return exact.regionCode
-        }
-        // 시·도 상위 2자리 행정코드 매핑 (광역 기본 대표 코드)
-        guard code.count >= 2 else { return nil }
-        let prefix2 = String(code.prefix(2))
-        switch prefix2 {
-        case "11": return byLocationID["kr.seoul"]?.regionCode
-        case "26": return byLocationID["kr.busan"]?.regionCode
-        case "27": return byLocationID["kr.daegu"]?.regionCode
-        case "28": return byLocationID["kr.incheon"]?.regionCode
-        case "29": return byLocationID["kr.gwangju"]?.regionCode
-        case "30": return byLocationID["kr.daejeon"]?.regionCode
-        case "31": return byLocationID["kr.ulsan"]?.regionCode
-        case "36": return byLocationID["kr.sejong"]?.regionCode
-        case "41": return byLocationID["kr.gyeonggi.suwon"]?.regionCode
-        case "43": return byLocationID["kr.chungbuk.cheongju"]?.regionCode
-        case "44": return byLocationID["kr.chungnam.cheonan"]?.regionCode
-        case "46": return byLocationID["kr.jeonnam.mokpo"]?.regionCode
-        case "47": return byLocationID["kr.gyeongbuk.andong"]?.regionCode
-        case "48": return byLocationID["kr.gyeongnam.changwon"]?.regionCode
-        case "50": return byLocationID["kr.jeju"]?.regionCode
-        case "51": return byLocationID["kr.gangwon.chuncheon"]?.regionCode
-        case "52": return byLocationID["kr.jeonbuk.jeonju"]?.regionCode
+        guard code.count == 10, code.allSatisfy(\.isASCII), code.allSatisfy(\.isNumber) else { return nil }
+        let province = String(code.prefix(2))
+        let district = String(code.prefix(5))
+        let land: (String, String, String)
+        switch province {
+        case "11", "28", "41": land = LandZone.seoulIncheonGyeonggi
+        case "51", "42":
+            let east = ["150", "170", "190", "210", "230", "820", "830"]
+            land = east.contains(String(district.dropFirst(2))) || code == "5176038000"
+                ? LandZone.gangwonYeongdong : LandZone.gangwonYeongseo
+        case "30", "36", "44": land = LandZone.daejeonSejongChungnam
+        case "43": land = LandZone.chungbuk
+        case "12", "29", "46": land = LandZone.gwangjuJeonnam
+        case "45", "52": land = LandZone.jeonbuk
+        case "27", "47": land = LandZone.daeguGyeongbuk
+        case "26", "31", "48": land = LandZone.busanUlsanGyeongnam
+        case "50": land = LandZone.jeju
         default: return nil
         }
+
+        let modernDistrict: String
+        switch province {
+        case "42": modernDistrict = "51" + district.dropFirst(2)
+        case "45": modernDistrict = "52" + district.dropFirst(2)
+        case "46": modernDistrict = "12" + district.dropFirst(2)
+        default: modernDistrict = district
+        }
+
+        let gwangjuDistricts = ["12210", "12240", "12270", "12300", "12330"]
+        let metro = gwangjuDistricts.contains(district) ? "29" : province
+        let countyWithoutStation = ["26710", "27710", "28720", "31710"].contains(district)
+        let temperature = temperatureByLocality[code] ?? temperatureByDistrict[modernDistrict]
+            ?? (countyWithoutStation ? nil : temperatureByMetro[metro])
+        return MidTermRegionCode(
+            landRegId: land.0, landRegionName: land.1,
+            temperatureRegId: temperature?.id ?? "", temperatureRegionName: temperature?.name ?? "",
+            outlookStationId: land.2
+        )
     }
 
     /// 정확히 등록된 격자에 대해서만 중기예보 지역 코드를 반환한다.
@@ -158,7 +383,7 @@ public enum MidTermRegionCatalog {
 
     public static func isApproved(regionCode: MidTermRegionCode) -> Bool {
         approvedLandIds.contains(regionCode.landRegId)
-            && approvedTemperatureIds.contains(regionCode.temperatureRegId)
+            && (!regionCode.hasTemperatureForecast || approvedTemperatureIds.contains(regionCode.temperatureRegId))
             && approvedOutlookStationIds.contains(regionCode.outlookStationId)
     }
 

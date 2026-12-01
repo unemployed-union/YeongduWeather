@@ -26,13 +26,13 @@ public struct DailyForecastCardView: View {
     }
 
     private var overallTemperatureSpan: (min: Double, max: Double)? {
-        var lows = displayedDays.compactMap { $0.minTemperature?.valueCelsius }
-        var highs = displayedDays.compactMap { $0.maxTemperature?.valueCelsius }
-        if let currentTemperatureCelsius {
-            lows.append(currentTemperatureCelsius)
-            highs.append(currentTemperatureCelsius)
+        var temperatures = displayedDays.flatMap {
+            [$0.minTemperature?.valueCelsius, $0.maxTemperature?.valueCelsius].compactMap { $0 }
         }
-        guard let minVal = lows.min(), let maxVal = highs.max() else {
+        if let currentTemperatureCelsius {
+            temperatures.append(currentTemperatureCelsius)
+        }
+        guard let minVal = temperatures.min(), let maxVal = temperatures.max() else {
             return nil
         }
         return (minVal, max(maxVal, minVal + 1.0))

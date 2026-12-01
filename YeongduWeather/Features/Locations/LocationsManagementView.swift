@@ -102,7 +102,7 @@ public struct LocationsManagementView: View {
                         dismiss()
                     } label: {
                         SavedLocationCardRow(
-                            title: location.displayName,
+                            title: DomesticLocationCatalog.shortDisplayName(for: location),
                             subtitle: location.midTermRegion?.landRegionName ?? "격자 (\(location.grid.nx), \(location.grid.ny))",
                             badge: nil,
                             result: viewModel.weatherResult(for: location)
