@@ -1,8 +1,8 @@
 # YeongduWeather 리팩터링 계획서
 
 > 작성일: 2026-12-02 (KST)
-> 기준 커밋: `828880b` (`main`)
-> 범위: 설계·구조 분석 및 단계별 리팩터링 계획 수립 (본 단계에서는 기능 코드 수정 및 대규모 빌드 미수행)
+> 기준 커밋: `828880b` (`main`) · 반영 커밋: `ac33b4f` (R1), `2292dff` (R2), `fc65a97` (R3), `70dc341` (R4)
+> 상태: **P0 전 항목 및 P1·주요 P2 항목 리팩터링 완료** (57개 테스트 및 Release 성능·통합 빌드 통과)
 > 참고 문서: `AGENTS.md`, `ARCHITECTURE.md`, `HANDOFF.md`, `WEATHER_METRICS.md`, `PERFORMANCE.md`
 
 ---
@@ -400,3 +400,21 @@
 | **성능 회귀 게이트 (Release)** | `xcodebuild ... -configuration Release -only-testing:'YeongduWeatherTests/LocationsAndDashboardViewModelTests/measureDashboardSwipePerformanceMetrics()' test` | `sibling_observation_invalidations == 0`, `swipe_loading_churn_count == 0`, `swipe_widget_reloads == 0`, `swipe_location_requests == 0`, `cold_shortDisplayName_ms < 100 ms`, `sync_selectedPage_max_ms < 1.0 ms` |
 | **앱·위젯 통합 빌드** | `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` | `BUILD SUCCEEDED` (Swift 6 동시성 경고 신규 증가 없음) |
 | **실기기 Instruments 확인 (R2/R4 후 권장)** | Release/Profile 빌드 + `DashboardPerformance` `OSSignposter` | Animation Hitches / SwiftUI / Core Animation 히치 악화 없음 |
+
+---
+
+## 6. 실행 결과 요약 (2026-12-02 반영 완료)
+
+> 작업 트리의 사용자 미커밋 로컬 서명 설정(`YeongduWeather.xcodeproj/project.pbxproj` 내 `DEVELOPMENT_TEAM` 등)을 Git에 유출하거나 훼손하지 않기 위해, 물리적 신규 `.swift` 파일 추가 없이 기존 타깃 연결 파일 내부의 명확한 타입·확장 경계로 책임 분리와 중복 제거를 완수했다.
+
+| 단계 | 커밋 | 완료 내역 | 검증 결과 |
+|---|---|---|---|
+| **Phase R1** | `ac33b4f` | `AppGroupJSONFileIO` 도입(4개 App Group 저장소의 경로·원자 쓰기·`completeUntilFirstUserAuthentication` 통합), `WeatherSnapshotStore.prune()` `writeLock` 동기화 적용(`concurrentSaveAndPruneSafety` 테스트 추가), `WeatherBackgroundRefreshManager.handleAppRefreshTask` 및 `WeatherRefreshDiagnosticsStore.recordLoadResult` 통합(`backgroundTaskEntryPointKeychainPolicies` 테스트 추가) | `WeatherRepositoryAndCacheTests` + `WeatherWidgetTests` 통과 |
+| **Phase R2** | `2292dff` | `WeatherDeepLink.requestedMetric(from:)` 및 `ForecastDetailTopic(deepLinkMetric:)` 분리, `WeatherAppViewModel`의 설정 변경 헬퍼·딥 링크 내비게이션·`refreshCurrentLocation`(5분 재사용·행정명 병합·폴백 복구) 분해, `KMASettingsModel`/`KMAWarningsState` DI 및 구버전 호환 `KMAJSONCoding` 적용, `WeatherPresentationFormatter`(`koreanWeekdayKST`, `fullDateKST`, `timestampKST`, `highLowSummaryText`) 단일화 | `LocationsAndDashboardViewModelTests` 통과 |
+| **Phase R3** | `fc65a97` | `KMADynamicCodingKey` 공통 컨테이너 디코더 추출, `KMAValueDecoder.parseBoundedAmount`로 강수량·적설량 범위/정성 파서 통합, `KMAWeatherNormalizer`의 일별·시간별 병합 대형 함수 분해(`supplementTodayAllDayConditionIfNeeded`, `mergeBoundaryDailyForecast`, `resolveDailySectionAvailability`, `resolveShortTermDailyExtrema`, `mergeSlotWind`), `parseRetryAfterSeconds` 정적 락 보호 `DateFormatter` 전환 및 `WeatherGatewayClient` 역할 문서화 | `KMAResponseParsingTests`, `KMABaseTimeAndBoundaryTests`, `WeatherNormalizationAndMergeTests`, `GridAndCatalogTests` 통과 |
+| **Phase R4** | `70dc341` | `ForecastDetailView`의 대표 측정값·포맷·빈 상태 문구·출처 수집 로직을 `ForecastDetailData` 계층으로 이동, `HomeWidgetContentContainer`로 홈 위젯 3종 폴백 분기 단일화, `TemperatureRangeBarGeometry`로 앱(`Canvas`)·위젯(`Capsule`) 범위 막대 기하 수식 공통화, `WeatherPageContentStack` 명명 정리 | Release 성능 게이트 통과, 전체 **57개 테스트 통과**, `generic/platform=iOS` Release 빌드 통과 |
+
+### 남아 있는 선택적 개선 후보
+
+1. **물리적 파일 분리 (`project.pbxproj` 정리 시점 이후 선택)**: 로컬 서명 설정 정리 이후 필요할 경우에만 `KMASettingsModel`/`KMAWarningsView` 및 `KMAUpstreamClient`/`KMAConnectionValidator`/`KMAValueDecoder`를 별도 파일로 이동 가능(현재는 동일 모듈 내 명확한 타입·`MARK` 경계로 이미 격리 완료).
+2. **`WeatherMetricsGridView` 타일 요약 모델화 (`P2-4`)**: 향후 ASOS(기압·시정·이슬점), 자외선, 일출·일몰 등 신규 기상청/공공데이터 지표를 실제 연결하는 시점에 타일 요약 구조체를 함께 도입하는 것이 가장 자연스럽다.

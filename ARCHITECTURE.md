@@ -2,7 +2,7 @@
 
 ## 의존성과 디렉터리
 
-SwiftUI 화면 → `@MainActor @Observable` 화면 모델 → `WeatherRepository` → App Group 저장소와 기상청 HTTPS 직접 요청. 화면 모델은 선택한 지역과 화면 상태를 소유한다. 저장소는 `actor`로 캐시·진행 중 요청을 관리한다. 공급자별 응답 변환은 앱에 내장된 기존 엔진에서 수행하고, 앱과 위젯은 동일한 버전의 전송 모델과 캐시 계약을 사용한다.
+SwiftUI 화면 → `@MainActor @Observable` 화면 모델(`WeatherAppViewModel` + 페이지별 격리 `PagePhaseBox`) → `WeatherRepository` → App Group 저장소(`AppGroupJSONFileIO`)와 내장 기상청 엔진(`EmbeddedGatewayWeatherClient` → `KMAWeatherGatewayEngine`). 화면 모델은 선택한 지역과 페이지별 격리 상태를 소유하며, 상세 화면(`ForecastDetailView`)은 순수 데이터·출처 모델(`ForecastDetailData`)을 소비한다. 저장소는 `actor`로 캐시·진행 중 요청을 관리한다. 공급자별 응답 변환은 내장 엔진에서 수행하며(향후 별도 서버형 게이트웨이 확장 계약으로 `GatewayHTTPWeatherClient` 유지), 앱·백그라운드·위젯은 동일한 전송 모델과 캐시·진단 계약을 공유한다.
 
 ```text
 YeongduWeather.xcodeproj/         앱과 위젯 타깃, 공유 빌드 스킴
@@ -46,16 +46,16 @@ YeongduWeatherUITests/           XCTest UI
 ## 앱·위젯의 캐싱과 갱신
 
 1. **게이트웨이** — `(상품, 격자/지역 코드, 발표 회차)`로 원본을 중복 제거하고 같은 키의 진행 중 요청을 합친다. 섹션과 정규화 스키마 버전으로 캐시와 ETag를 관리한다. 조회가 몰리는 발표 경계에는 지터와 호출량 제한을 둔다. 최신 회차 미등록은 짧게 캐시한다. 인증 실패는 정상 자료처럼 캐시하지 않는다.
-2. **앱** — 메모리에서 즉시 그린 뒤, App Group 파일의 마지막 정상 스냅샷과 조건부 HTTPS 응답 순으로 갱신한다. 앱 진입·지역 이동·수동 갱신·기회가 주어진 백그라운드 실행에서 필요 시 가져온다. 동일 격자 요청을 합치고, 지역 이동 후 완료된 이전 요청은 그 지역 저장에만 쓴다.
-3. **공유 저장** — 두 타깃에 동일한 App Groups Capability와 등록한 ID를 설정한다. 앱은 `Caches/Weather/v1/` 아래 격자별 JSON, App Group의 Application Support 아래 버전이 있는 지역 카탈로그와 마지막 위치 참조를 관리한다. 정밀 위·경도 이력은 저장하지 않는다. 앱이 파일을 임시 쓰기 후 원자 교체하며, 위젯은 읽기 전용이다. 파일이 삭제되거나 스키마가 다르면 캐시 미스로 복구한다. 슬롯별 오래된 응답은 새 섹션을 덮어쓰지 않는다. 사용 시간과 용량 기준으로 스냅샷을 정리하고 지역·개인정보 삭제 시 관련 참조를 제거한다. [Apple App Groups 설정](https://developer.apple.com/documentation/xcode/configuring-app-groups)
-4. **위젯** — `WidgetConfigurationIntent`의 `AppEntity`와 `EntityQuery`에서 저장 지역을 선택한다. `AppIntentConfiguration`과 `AppIntentTimelineProvider`는 설정별 같은 격자 스냅샷을 읽고, 프로덕션 위젯은 등록 여부를 확인한 뒤 실제 스냅샷만 읽는다. 캐시가 없으면 앱에서 날씨를 갱신하도록 안내한다. 시각별 예보 엔트리를 만들고 `.after`로 보통 30~60분 후 재조회 기회를 요청한다. 앱은 공유 파일이 변경된 뒤 `WidgetCenter.reloadTimelines(ofKind:)`를 요청한다. 위치 옵션은 우선 마지막으로 확인한 격자·확인 시각을 사용한다. 나중에 위젯 직접 위치 사용이 필요하면 앱 권한과 별도로 `NSWidgetWantsLocation` 및 `authorizedForWidgetUpdates`를 검증한다. 위젯 링크의 지역 ID는 앱 카탈로그에 대조한다. [구성형 위젯](https://developer.apple.com/documentation/widgetkit/making-a-configurable-widget), [WidgetKit 갱신](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date), [위젯 위치 접근](https://developer.apple.com/documentation/widgetkit/accessing-location-information-in-widgets)
+2. **앱** — 메모리에서 즉시 그린 뒤, App Group 파일의 마지막 정상 스냅샷과 조건부 HTTPS 응답 순으로 갱신한다. 앱 진입·지역 이동(디바운스 후)·수동 갱신·기회가 주어진 백그라운드 실행(`WeatherBackgroundRefreshManager.handleAppRefreshTask`)에서 필요 시 가져온다. 동일 격자 요청을 합치고, 지역 이동 후 완료된 이전 요청은 그 지역 저장에만 쓴다. 선택 페이지는 스와이프 정착 후 백그라운드로 지연 저장하고 `.inactive`/`.background` 전환 시 즉시 플러시한다.
+3. **공유 저장** — 두 타깃에 동일한 App Groups Capability와 등록한 ID를 설정한다. 앱은 `Caches/Weather/v1/` 아래 격자별 JSON(`WeatherSnapshotStore`), App Group의 Application Support 아래 버전이 있는 지역 상태(`SavedLocationsStore`), 설정(`WeatherPreferencesStore`), 갱신 진단(`WeatherRefreshDiagnosticsStore`)을 공통 `AppGroupJSONFileIO`(락 동기화 + 임시 파일 쓰기 + 원자 교체 + `completeUntilFirstUserAuthentication` 보호)로 관리한다. 정밀 위·경도 이력은 저장하지 않는다. 파일이 삭제되거나 스키마가 다르면 캐시 미스로 복구한다. 슬롯별 오래된 응답은 새 섹션을 덮어쓰지 않는다. 사용 시간과 용량 기준으로 스냅샷을 정리하고 지역·개인정보 삭제 시 관련 참조를 제거한다. [Apple App Groups 설정](https://developer.apple.com/documentation/xcode/configuring-app-groups)
+4. **위젯** — `WidgetConfigurationIntent`의 `AppEntity`와 `EntityQuery`에서 저장 지역을 선택한다. `AppIntentConfiguration`과 `AppIntentTimelineProvider`는 설정별 같은 격자 스냅샷을 우선 읽고, 공유 Keychain의 인증키로 보수적 주기 내 독립 기상청 갱신(실황 전용 빠른 경로 및 신선 중기 보존 포함)도 수행한다. 시각별 예보 엔트리를 만들고 `.after`로 보통 30~60분 후 재조회 기회를 요청한다. 앱은 실제 기상 데이터나 지역/설정이 변경된 뒤에만 `WidgetCenter.reloadTimelines(ofKind:)`를 요청한다. 위치 옵션은 우선 마지막으로 확인한 격자·확인 시각을 사용하며 `NSWidgetWantsLocation` 및 `authorizedForWidgetUpdates`도 확인한다. 위젯 링크의 지역 ID와 상세 지표 쿼리(`metric=...`)는 앱 카탈로그 및 지원 지표에 대조한다. [구성형 위젯](https://developer.apple.com/documentation/widgetkit/making-a-configurable-widget), [WidgetKit 갱신](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date), [위젯 위치 접근](https://developer.apple.com/documentation/widgetkit/accessing-location-information-in-widgets)
 
 신선도는 갱신 성공 여부 및 자료 시각을 기준으로 섹션마다 계산한다. 첫 정책으로 실황은 관측 후 90분이 지나면 시각과 함께 오래된 자료로 표시하고, 6시간이 지나면 현재값을 숨긴다. 예보는 유효 시각이 지난 슬롯을 제외하고, 기대하는 최신 회차가 아직 없거나 갱신에 실패하면 저장 자료 표기를 붙인다. 만료된 특보는 활성 목록에서 제거하고 최신 상태를 조회하지 못하면 확인 불가를 표시한다. iOS의 위젯 갱신 예산과 백그라운드 일정에 따라 요청한 시각은 지연될 수 있다. [WidgetKit 갱신](https://developer.apple.com/documentation/widgetkit/keeping-a-widget-up-to-date), [BackgroundTasks 예약](https://developer.apple.com/documentation/backgroundtasks/bgtaskrequest/earliestbegindate)
 
 ## 인증 정보와 개인정보
 
 - 최초 실행 및 설정에서 후보 키로 단기·중기·특보를 각각 조회한다. 단기예보 데이터 검증에 성공하면 교체할 수 있다. 연결 상태와 확인 시각만 로컬 설정에 저장한다.
-- `KMAKeychainStore`는 앱 전용 `afterFirstUnlockThisDeviceOnly` 항목을 사용한다. 위젯에는 App Group에 저장한 등록 여부만 전달한다. 두 타깃은 같은 App Group 및 개발 팀에 연결하며 별도 Keychain Access Group을 사용하지 않는다.
+- `KMAKeychainStore`는 앱과 위젯이 공유하는 Keychain Sharing 그룹(`$(AppIdentifierPrefix)xyz.yeongdu.yeongduweather.shared`) 및 `afterFirstUnlockThisDeviceOnly` 접근성을 사용하여 첫 잠금 해제 이후 백그라운드·위젯 프로세스에서도 안전하게 조회한다. App Group 등록 플래그(`KMAWidgetSetup`)도 함께 동기화한다.
 - 직접 요청은 비영구 URLSession을 사용하고 리디렉션을 거부한다. 키는 쿼리 값으로 한 번만 인코딩한다. 로그와 화면 오류에는 요청 URL과 응답의 자유 형식 오류 문자열을 전달하지 않는다.
 - 기상 특보는 설정에서 전국의 최근 발표 목록을 표시한다. 현재 발효 여부나 사용자의 지역에 해당하는 특보를 목록 제목에서 추정하지 않는다.
 

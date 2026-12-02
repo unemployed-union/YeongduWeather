@@ -1,5 +1,21 @@
 # YeongduWeather 인수인계
 
+## 코드 구조·책임 경계 및 가독성 리팩터링 완료
+
+2026-12-02 (KST). `REFACTORING_PLAN.md`의 P0·P1 및 핵심 P2 항목을 4개의 독립 영역 커밋(`ac33b4f`, `2292dff`, `fc65a97`, `70dc341`)으로 나누어 단계별로 구현·검증했다. 사용자의 미커밋 `project.pbxproj`(`DEVELOPMENT_TEAM` 등 로컬 서명 설정)와 `AGENTS.md`를 보존하기 위해 타깃 파일 구성을 건드리지 않고 기존 파일 내 명확한 타입·함수 경계로 개선했다.
+
+- **주요 개선 내역**
+  - **공유 저장소 동시성 및 백그라운드 경계 통합 (`ac33b4f`)**: `Shared/Storage/WeatherSnapshotStore.swift`에 `AppGroupJSONFileIO`를 도입해 4개 App Group JSON 저장소(`WeatherSnapshotStore`, `WeatherRefreshDiagnosticsStore`, `WeatherPreferencesStore`, `SavedLocationsStore`)의 경로 해석·`NSLock` 동기화·원자적 임시 파일 교체·`completeUntilFirstUserAuthentication` 보호를 통일하고 `WeatherSnapshotStore.prune()`의 락 누락 경합을 수정했다. 또한 `YeongduWeatherApp.backgroundTask`의 Keychain 분기·재예약 오케스트레이션을 `WeatherBackgroundRefreshManager.handleAppRefreshTask`로 이관하고, 앱·백그라운드·위젯 3곳의 조회 결과 진단 기록을 `WeatherRefreshDiagnosticsStore.recordLoadResult`로 단일화했다.
+  - **화면 모델·설정 DI 및 KST 포맷 단일화 (`2292dff`)**: `WeatherDeepLink.requestedMetric(from:)`과 `ForecastDetailTopic(deepLinkMetric:)`으로 위젯 딥 링크 해석을 분리하고, `WeatherAppViewModel.refreshCurrentLocation`을 5분 재사용(`tryReuseRecentCurrentLocation`)·행정명 병합(`mergedCurrentLocationContext`)·마지막 위치 폴백(`recoverWeatherFromLastKnownLocation`)으로 분해했다. `KMASettingsModel`과 `KMAWarningsState`에 의존성 주입 생성자와 구버전 호환 `KMAJSONCoding`을 적용했으며, 분산되어 있던 KST 타임스탬프·요일·전체 날짜·최고/최저 문자열을 `WeatherPresentationFormatter`로 통합했다.
+  - **게이트웨이 파서·정규화·클라이언트 가독성 개선 (`fc65a97`)**: `KMAResponseParser.swift`의 중기 동적 키 컨테이너 헬퍼(`KMADynamicCodingKey`)와 강수/적설 범위·정성 파서(`parseBoundedAmount`)를 통합했다. `KMAWeatherNormalizer.swift`의 대형 병합 함수들을 단일 목적 단계(`supplementTodayAllDayConditionIfNeeded`, `mergeBoundaryDailyForecast`, `resolveDailySectionAvailability`, `resolveShortTermDailyExtrema`, `mergeSlotWind`)로 분해하고, `KMAUpstreamClient.parseRetryAfterSeconds`의 매 호출 `DateFormatter()` 생성을 락 보호 정적 인스턴스로 전환했다.
+  - **상세 화면 데이터 분리·위젯 중복 제거 (`70dc341`)**: `ForecastDetailView`에 있던 대표 측정값 선택·수치 문자열 변환·빈 상태 문구·출처 수집을 `ForecastDetailData` 계층으로 이동했다. 홈 위젯 3종의 중복 폴백 분기를 `HomeWidgetContentContainer`로 통합하고, 일별 기온 범위 막대의 정규화·클램핑 수식을 `TemperatureRangeBarGeometry`로 추출해 앱(`Canvas` 유지)과 위젯(`Capsule`)이 공유하도록 했으며 `WeatherWeatherContentStack` 오타를 `WeatherPageContentStack`으로 정리했다.
+- **검증 결과**
+  - **성능 회귀 게이트(Release)**: `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:'YeongduWeatherTests/LocationsAndDashboardViewModelTests/measureDashboardSwipePerformanceMetrics()' test` 통과 (`PagePhaseBox` 격리·스와이프 위젯 리로드 0·로딩 전환 0·현재 위치 재요청 0 유지)
+  - **전체 단위·회귀 테스트**: `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test` (**57개 테스트 전체 통과** — 동시 `save`/`prune` 경합 테스트 및 백그라운드 Keychain 정책 테스트 신규 2건 포함)
+  - **기기용 Release 통합 빌드**: `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+- **남은 선택 후보 및 다음 단계**
+  - 코드상 미해결 기능·성능 회귀 없음. 향후 신규 기상 API(ASOS, 자외선, 일출·일몰 등) 확장 시 `WeatherMetricsGridView` 타일 요약 헬퍼 도입 및 실기기 ProMotion(120Hz) Instruments 프로파일링 확인을 권장한다.
+
 ## 코드 가독성·유지보수성 리팩터링 계획 수립
 
 2026-12-02 (KST). 기능 코드 변경 및 빌드 없이 전체 코드베이스(46개 Swift 파일, 17,332 LOC)를 13개 관점에서 분석하고 우선순위(`P0`/`P1`/`P2`/`유지`)와 5단계 실행 로드맵(R1~R5)을 `REFACTORING_PLAN.md`에 수립했다.
