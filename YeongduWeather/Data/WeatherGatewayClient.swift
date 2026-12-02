@@ -154,8 +154,9 @@ public struct URLSessionGatewayHTTPTransport: GatewayHTTPTransport {
     }
 }
 
-/// Phase 1 아키텍처의 공개 게이트웨이(`GET /v1/weather?nx=…&ny=…`) HTTP 클라이언트.
-/// 클라이언트에는 기상청 서비스 키를 일절 포함하지 않는다.
+/// 외부 배포형 게이트웨이 서버(`GET /v1/weather?nx=…&ny=…`) 연동 옵션을 위한 HTTP 클라이언트.
+/// 기본 프로덕션 경로(`.directKMA`)는 `EmbeddedGatewayWeatherClient`를 사용하며,
+/// 향후 별도 서버형 게이트웨이를 연결할 때만 이 클라이언트를 사용한다(클라이언트 내부에 서비스 키 미포함).
 public struct GatewayHTTPWeatherClient: WeatherGatewayFetching {
     public let gatewayBaseURL: URL
     public let transport: any GatewayHTTPTransport
@@ -292,8 +293,8 @@ public struct GatewayHTTPWeatherClient: WeatherGatewayFetching {
     }
 }
 
-/// 로컬 또는 Mock `KMAWeatherGatewayEngine`을 직접 구동하는 어댑터.
-/// API 키가 없는 개발·시뮬레이터·위젯 프리뷰 환경에서 Mock 픽스처로 동일한 정규화 파이프라인을 실행한다.
+/// 기기 내장 `KMAWeatherGatewayEngine`을 직접 구동하는 기본 프로덕션(및 Mock 픽스처) 어댑터.
+/// 앱과 위젯 모두 동일한 정규화·병합·부분 갱신(`existingSnapshot`) 파이프라인을 실행한다.
 public struct EmbeddedGatewayWeatherClient: WeatherGatewayFetching {
     private let engine: KMAWeatherGatewayEngine
 

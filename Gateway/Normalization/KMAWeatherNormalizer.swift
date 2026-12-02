@@ -705,54 +705,19 @@ public enum KMAWeatherNormalizer {
             snow = .unavailable
         }
 
-        let windSpeed: WindSpeedValue
-        var windSupplemented = false
-        if case .unavailable = primary.windSpeed {
-            if let suppWsd = supplement?.windSpeed, case .unavailable = suppWsd {
-                windSpeed = .unavailable
-            } else if let suppWsd = supplement?.windSpeed {
-                windSpeed = suppWsd
-                windSupplemented = true
-            } else {
-                windSpeed = .unavailable
-            }
-        } else {
-            windSpeed = primary.windSpeed
-        }
-
-        let windDir: Double?
-        if let dir = primary.windDirection {
-            windDir = dir
-        } else if let suppDir = supplement?.windDirection {
-            windDir = suppDir
-            windSupplemented = true
-        } else {
-            windDir = nil
-        }
-
-        if windSupplemented, let suppProv {
+        let (wind, didSupplementWind) = mergeSlotWind(primary: primary, supplement: supplement)
+        if didSupplementWind, let suppProv {
             supplemented.append(SupplementedFieldProvenance(field: .wind, provenance: suppProv))
         }
-
-        let wind = WindVector(
-            directionDegrees: windDir,
-            speed: windSpeed,
-            eastWestComponent: primary.eastWestWind ?? supplement?.eastWestWind,
-            northSouthComponent: primary.northSouthWind ?? supplement?.northSouthWind
-        )
 
         let apparent = ApparentTemperatureCalculator.calculate(
             temperatureCelsius: temp,
             humidityPercent: reh,
-            windSpeed: windSpeed,
+            windSpeed: wind.speed,
             at: primary.validAt
         )
 
-        var skyProv: DataProvenance?
-        if primary.sky == nil, supplement?.sky != nil {
-            skyProv = suppProv
-        }
-
+        let skyProv = (primary.sky == nil && supplement?.sky != nil) ? suppProv : nil
         let condition = WeatherCondition(
             sky: sky,
             precipitation: pty,
@@ -774,6 +739,46 @@ public enum KMAWeatherNormalizer {
             primaryProvenance: primary.makeProvenance(),
             supplementedFields: supplemented
         )
+    }
+
+    private static func mergeSlotWind(
+        primary: RawSlotBucket,
+        supplement: RawSlotBucket?
+    ) -> (wind: WindVector, didSupplement: Bool) {
+        var didSupplement = false
+        let windSpeed: WindSpeedValue
+        if case .unavailable = primary.windSpeed {
+            if let suppWsd = supplement?.windSpeed {
+                if case .unavailable = suppWsd {
+                    windSpeed = .unavailable
+                } else {
+                    windSpeed = suppWsd
+                    didSupplement = true
+                }
+            } else {
+                windSpeed = .unavailable
+            }
+        } else {
+            windSpeed = primary.windSpeed
+        }
+
+        let windDir: Double?
+        if let dir = primary.windDirection {
+            windDir = dir
+        } else if let suppDir = supplement?.windDirection {
+            windDir = suppDir
+            didSupplement = true
+        } else {
+            windDir = nil
+        }
+
+        let vector = WindVector(
+            directionDegrees: windDir,
+            speed: windSpeed,
+            eastWestComponent: primary.eastWestWind ?? supplement?.eastWestWind,
+            northSouthComponent: primary.northSouthWind ?? supplement?.northSouthWind
+        )
+        return (vector, didSupplement)
     }
 
     private static func computeHourlyStatus(
@@ -814,43 +819,19 @@ public enum KMAWeatherNormalizer {
         midTempOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>?
     ) -> ([DailyForecast], WeatherSectionAvailability) {
         let today = KMACalendar.startOfDayKST(for: referenceDate)
-        let todayKey = KMACalendar.isoDateStringKST(for: today)
-        let tomorrow = KMACalendar.addingDaysKST(1, to: today)
-        let todayRange = today..<tomorrow
         var shortDailyByDate = buildShortTermDailyMap(
             grid: grid,
             shortBuckets: shortBuckets,
             shortExtremaByDate: shortExtremaByDate,
             today: today
         )
-        let shortToday = shortDailyByDate[todayKey]
-        if shortToday?.allDayCondition == nil {
-            let slots = ultraBuckets.values.filter { todayRange.contains($0.validAt) }.sorted { $0.validAt < $1.validAt }
-            let observed = current.flatMap { todayRange.contains($0.observedAt) ? $0 : nil }
-            let forecastCondition = summarizeCondition(from: slots).flatMap {
-                $0.representativeSummary == .unknown ? nil : $0
-            }
-            let observedCondition = observed.map { observation in
-                let condition = observation.condition
-                if let skyTime = condition.skyProvenance?.validAt, !todayRange.contains(skyTime) {
-                    return WeatherCondition(precipitation: observation.precipitationType)
-                }
-                return condition
-            }
-            if forecastCondition != nil || observed?.temperatureCelsius != nil
-                || observedCondition.map({ $0.representativeSummary != .unknown }) == true {
-                let condition = forecastCondition ?? observedCondition
-                let sources = forecastCondition != nil ? slots.first.map { [$0.makeProvenance()] } ?? []
-                    : [observed?.provenance, observedCondition?.skyProvenance].compactMap { $0 }
-                shortDailyByDate[todayKey] = DailyForecast(
-                    dateKST: todayKey, startOfDayKST: today, resolution: .grid5km(grid),
-                    minTemperature: shortToday?.minTemperature, maxTemperature: shortToday?.maxTemperature,
-                    morning: shortToday?.morning, afternoon: shortToday?.afternoon, allDayCondition: condition,
-                    maxPrecipitationProbabilityPercent: shortToday?.maxPrecipitationProbabilityPercent,
-                    provenances: (shortToday?.provenances ?? []) + sources
-                )
-            }
-        }
+        supplementTodayAllDayConditionIfNeeded(
+            in: &shortDailyByDate,
+            grid: grid,
+            today: today,
+            current: current,
+            ultraBuckets: ultraBuckets
+        )
 
         let midDailyByDate = buildMidTermDailyMap(
             region: midTermRegion,
@@ -860,90 +841,177 @@ public enum KMAWeatherNormalizer {
 
         let allDateKeys = Set(shortDailyByDate.keys).union(midDailyByDate.keys).sorted()
         var mergedList: [DailyForecast] = []
+        mergedList.reserveCapacity(allDateKeys.count)
 
         for dateKey in allDateKeys {
             switch (shortDailyByDate[dateKey], midDailyByDate[dateKey]) {
             case (let shortDay?, nil):
                 mergedList.append(shortDay)
-
             case (nil, let midDay?):
                 mergedList.append(midDay)
-
             case (let shortDay?, let midDay?):
-                // 경계 날짜 병합: 단기 격자 값을 우선하되, 단기에 빠진 반일·최고/최저 기온만 중기 광역 값으로 보완하고 해상도를 명시한다.
-                let usedMidMin = shortDay.minTemperature == nil && midDay.minTemperature != nil
-                let usedMidMax = shortDay.maxTemperature == nil && midDay.maxTemperature != nil
-                let usedMidMorning = shortDay.morning == nil && midDay.morning != nil
-                let usedMidAfternoon = shortDay.afternoon == nil && midDay.afternoon != nil
-                let usedMidAllDay = shortDay.allDayCondition == nil && shortDay.morning == nil && shortDay.afternoon == nil && midDay.allDayCondition != nil
-
-                let didMergeRegional = usedMidMin || usedMidMax || usedMidMorning || usedMidAfternoon || usedMidAllDay
-                let resolution: ForecastSpatialResolution
-                if didMergeRegional, let region = midTermRegion {
-                    resolution = .mergedGridAndRegional(
+                mergedList.append(
+                    mergeBoundaryDailyForecast(
+                        dateKey: dateKey,
+                        shortDay: shortDay,
+                        midDay: midDay,
                         grid: grid,
-                        landRegId: region.landRegId,
-                        temperatureRegId: region.temperatureRegId
+                        midTermRegion: midTermRegion
                     )
-                } else {
-                    resolution = shortDay.resolution
-                }
-
-                let morning = shortDay.morning ?? midDay.morning
-                let afternoon = shortDay.afternoon ?? midDay.afternoon
-                let allDay = shortDay.allDayCondition ?? (morning == nil && afternoon == nil ? midDay.allDayCondition : nil)
-
-                let maxPopCandidates = [
-                    shortDay.maxPrecipitationProbabilityPercent,
-                    usedMidMorning ? midDay.morning?.precipitationProbabilityPercent : nil,
-                    usedMidAfternoon ? midDay.afternoon?.precipitationProbabilityPercent : nil,
-                ].compactMap { $0 }
-
-                var provenances = shortDay.provenances
-                if didMergeRegional {
-                    for p in midDay.provenances where !provenances.contains(p) {
-                        provenances.append(p)
-                    }
-                }
-
-                mergedList.append(DailyForecast(
-                    dateKST: dateKey,
-                    startOfDayKST: shortDay.startOfDayKST,
-                    resolution: resolution,
-                    minTemperature: shortDay.minTemperature ?? midDay.minTemperature,
-                    maxTemperature: shortDay.maxTemperature ?? midDay.maxTemperature,
-                    morning: morning,
-                    afternoon: afternoon,
-                    allDayCondition: allDay,
-                    maxPrecipitationProbabilityPercent: maxPopCandidates.max() ?? shortDay.maxPrecipitationProbabilityPercent,
-                    provenances: provenances
-                ))
-
+                )
             case (nil, nil):
                 break
             }
         }
 
         mergedList.sort { $0.startOfDayKST < $1.startOfDayKST }
+        let availability = resolveDailySectionAvailability(
+            mergedDays: mergedList,
+            shortOutcome: shortOutcome,
+            midLandOutcome: midLandOutcome,
+            midTempOutcome: midTempOutcome
+        )
+        return (mergedList, availability)
+    }
 
-        if mergedList.isEmpty {
-            if case .failure(let err) = shortOutcome {
-                return ([], .unavailable(reason: err.failureKind))
+    private static func supplementTodayAllDayConditionIfNeeded(
+        in shortDailyByDate: inout [String: DailyForecast],
+        grid: GridCoordinate,
+        today: Date,
+        current: CurrentConditions?,
+        ultraBuckets: [Date: RawSlotBucket]
+    ) {
+        let todayKey = KMACalendar.isoDateStringKST(for: today)
+        let shortToday = shortDailyByDate[todayKey]
+        guard shortToday?.allDayCondition == nil else { return }
+
+        let tomorrow = KMACalendar.addingDaysKST(1, to: today)
+        let todayRange = today..<tomorrow
+        let todayUltraSlots = ultraBuckets.values
+            .filter { todayRange.contains($0.validAt) }
+            .sorted { $0.validAt < $1.validAt }
+        let observedToday = current.flatMap { todayRange.contains($0.observedAt) ? $0 : nil }
+
+        let forecastCondition = summarizeCondition(from: todayUltraSlots).flatMap {
+            $0.representativeSummary == .unknown ? nil : $0
+        }
+        let observedCondition = observedToday.map { observation -> WeatherCondition in
+            let condition = observation.condition
+            if let skyTime = condition.skyProvenance?.validAt, !todayRange.contains(skyTime) {
+                return WeatherCondition(precipitation: observation.precipitationType)
             }
-            return ([], .unavailable(reason: .noData))
+            return condition
         }
 
+        let hasKnownObservedCondition = observedCondition.map { $0.representativeSummary != .unknown } ?? false
+        guard forecastCondition != nil || observedToday?.temperatureCelsius != nil || hasKnownObservedCondition else {
+            return
+        }
+
+        let resolvedCondition = forecastCondition ?? observedCondition
+        let supplementalSources: [DataProvenance] = {
+            if forecastCondition != nil {
+                return todayUltraSlots.first.map { [$0.makeProvenance()] } ?? []
+            }
+            return [observedToday?.provenance, observedCondition?.skyProvenance].compactMap { $0 }
+        }()
+
+        shortDailyByDate[todayKey] = DailyForecast(
+            dateKST: todayKey,
+            startOfDayKST: today,
+            resolution: .grid5km(grid),
+            minTemperature: shortToday?.minTemperature,
+            maxTemperature: shortToday?.maxTemperature,
+            morning: shortToday?.morning,
+            afternoon: shortToday?.afternoon,
+            allDayCondition: resolvedCondition,
+            maxPrecipitationProbabilityPercent: shortToday?.maxPrecipitationProbabilityPercent,
+            provenances: (shortToday?.provenances ?? []) + supplementalSources
+        )
+    }
+
+    /// 경계 날짜 병합: 단기 격자 값을 우선하되, 단기에 빠진 반일·최고/최저 기온만 중기 광역 값으로 보완하고 해상도를 명시한다.
+    private static func mergeBoundaryDailyForecast(
+        dateKey: String,
+        shortDay: DailyForecast,
+        midDay: DailyForecast,
+        grid: GridCoordinate,
+        midTermRegion: MidTermRegionCode?
+    ) -> DailyForecast {
+        let usedMidMin = shortDay.minTemperature == nil && midDay.minTemperature != nil
+        let usedMidMax = shortDay.maxTemperature == nil && midDay.maxTemperature != nil
+        let usedMidMorning = shortDay.morning == nil && midDay.morning != nil
+        let usedMidAfternoon = shortDay.afternoon == nil && midDay.afternoon != nil
+        let usedMidAllDay = shortDay.allDayCondition == nil
+            && shortDay.morning == nil
+            && shortDay.afternoon == nil
+            && midDay.allDayCondition != nil
+
+        let didMergeRegional = usedMidMin || usedMidMax || usedMidMorning || usedMidAfternoon || usedMidAllDay
+        let resolution: ForecastSpatialResolution
+        if didMergeRegional, let region = midTermRegion {
+            resolution = .mergedGridAndRegional(
+                grid: grid,
+                landRegId: region.landRegId,
+                temperatureRegId: region.temperatureRegId
+            )
+        } else {
+            resolution = shortDay.resolution
+        }
+
+        let morning = shortDay.morning ?? midDay.morning
+        let afternoon = shortDay.afternoon ?? midDay.afternoon
+        let allDay = shortDay.allDayCondition ?? (morning == nil && afternoon == nil ? midDay.allDayCondition : nil)
+
+        let maxPopCandidates = [
+            shortDay.maxPrecipitationProbabilityPercent,
+            usedMidMorning ? midDay.morning?.precipitationProbabilityPercent : nil,
+            usedMidAfternoon ? midDay.afternoon?.precipitationProbabilityPercent : nil,
+        ].compactMap { $0 }
+
+        var provenances = shortDay.provenances
+        if didMergeRegional {
+            for p in midDay.provenances where !provenances.contains(p) {
+                provenances.append(p)
+            }
+        }
+
+        return DailyForecast(
+            dateKST: dateKey,
+            startOfDayKST: shortDay.startOfDayKST,
+            resolution: resolution,
+            minTemperature: shortDay.minTemperature ?? midDay.minTemperature,
+            maxTemperature: shortDay.maxTemperature ?? midDay.maxTemperature,
+            morning: morning,
+            afternoon: afternoon,
+            allDayCondition: allDay,
+            maxPrecipitationProbabilityPercent: maxPopCandidates.max() ?? shortDay.maxPrecipitationProbabilityPercent,
+            provenances: provenances
+        )
+    }
+
+    private static func resolveDailySectionAvailability(
+        mergedDays: [DailyForecast],
+        shortOutcome: Result<KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>, KMAUpstreamError>,
+        midLandOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidLandRawItem>, KMAUpstreamError>?,
+        midTempOutcome: Result<KMACollectedPayloads.TimedPayload<KMAMidTemperatureRawItem>, KMAUpstreamError>?
+    ) -> WeatherSectionAvailability {
+        if mergedDays.isEmpty {
+            if case .failure(let err) = shortOutcome {
+                return .unavailable(reason: err.failureKind)
+            }
+            return .unavailable(reason: .noData)
+        }
         if case .failure(let err) = shortOutcome {
-            return (mergedList, .partial(reason: err.failureKind))
+            return .partial(reason: err.failureKind)
         }
         if let midLandOutcome, case .failure(let err) = midLandOutcome {
-            return (mergedList, .partial(reason: err.failureKind))
+            return .partial(reason: err.failureKind)
         }
         if let midTempOutcome, case .failure(let err) = midTempOutcome {
-            return (mergedList, .partial(reason: err.failureKind))
+            return .partial(reason: err.failureKind)
         }
-
-        return (mergedList, .available)
+        return .available
     }
 
     private static func buildShortTermDailyMap(
@@ -975,42 +1043,11 @@ public enum KMAWeatherNormalizer {
             let amSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) < 12 }
             let pmSlots = slots.filter { KMACalendar.hourKST(for: $0.validAt) >= 12 }
 
-            // 공식 TMN/TMX가 없으면 모든 KST 정시 기온이 있을 때만 시간별 예보에서 도출한다.
-            let slotTemps = slots.compactMap { slot -> (Double, DataProvenance)? in
-                guard let t = slot.temperature else { return nil }
-                return (t, slot.makeProvenance())
-            }
-
-            let temperatureTimes = Set(slotTemps.map { $0.1.validAt })
-            let hasFullDayCoverage = (0..<24).allSatisfy {
-                temperatureTimes.contains(KMACalendar.addingHoursKST($0, to: startOfDay))
-            }
-
-            let minTemp: TemperatureExtrema?
-            if let (tmn, prov) = extrema?.tmn {
-                minTemp = TemperatureExtrema(valueCelsius: tmn, source: .shortTermDailyExtrema, provenance: prov)
-            } else if hasFullDayCoverage, let minPair = slotTemps.min(by: { $0.0 < $1.0 }) {
-                minTemp = TemperatureExtrema(
-                    valueCelsius: minPair.0,
-                    source: .shortTermFullDaySlots(slotCount: slotTemps.count),
-                    provenance: minPair.1
-                )
-            } else {
-                minTemp = nil
-            }
-
-            let maxTemp: TemperatureExtrema?
-            if let (tmx, prov) = extrema?.tmx {
-                maxTemp = TemperatureExtrema(valueCelsius: tmx, source: .shortTermDailyExtrema, provenance: prov)
-            } else if hasFullDayCoverage, let maxPair = slotTemps.max(by: { $0.0 < $1.0 }) {
-                maxTemp = TemperatureExtrema(
-                    valueCelsius: maxPair.0,
-                    source: .shortTermFullDaySlots(slotCount: slotTemps.count),
-                    provenance: maxPair.1
-                )
-            } else {
-                maxTemp = nil
-            }
+            let (minTemp, maxTemp) = resolveShortTermDailyExtrema(
+                extrema: extrema,
+                slots: slots,
+                startOfDay: startOfDay
+            )
 
             let morning = summarizeHalfDay(from: amSlots)
             let afternoon = summarizeHalfDay(from: pmSlots)
@@ -1053,6 +1090,50 @@ public enum KMAWeatherNormalizer {
         }
 
         return result
+    }
+
+    /// 공식 TMN/TMX를 우선 사용하고, 누락 시 해당 날짜 24개 KST 정시 기온이 모두 존재할 때만 시간별 극값을 도출한다.
+    private static func resolveShortTermDailyExtrema(
+        extrema: ShortTermDailyExtremaBucket?,
+        slots: [RawSlotBucket],
+        startOfDay: Date
+    ) -> (min: TemperatureExtrema?, max: TemperatureExtrema?) {
+        let slotTemps = slots.compactMap { slot -> (celsius: Double, provenance: DataProvenance)? in
+            guard let t = slot.temperature else { return nil }
+            return (t, slot.makeProvenance())
+        }
+        let coveredHours = Set(slotTemps.map { $0.provenance.validAt })
+        let hasFullDayCoverage = (0..<24).allSatisfy {
+            coveredHours.contains(KMACalendar.addingHoursKST($0, to: startOfDay))
+        }
+
+        let minTemp: TemperatureExtrema?
+        if let (tmn, prov) = extrema?.tmn {
+            minTemp = TemperatureExtrema(valueCelsius: tmn, source: .shortTermDailyExtrema, provenance: prov)
+        } else if hasFullDayCoverage, let minPair = slotTemps.min(by: { $0.celsius < $1.celsius }) {
+            minTemp = TemperatureExtrema(
+                valueCelsius: minPair.celsius,
+                source: .shortTermFullDaySlots(slotCount: slotTemps.count),
+                provenance: minPair.provenance
+            )
+        } else {
+            minTemp = nil
+        }
+
+        let maxTemp: TemperatureExtrema?
+        if let (tmx, prov) = extrema?.tmx {
+            maxTemp = TemperatureExtrema(valueCelsius: tmx, source: .shortTermDailyExtrema, provenance: prov)
+        } else if hasFullDayCoverage, let maxPair = slotTemps.max(by: { $0.celsius < $1.celsius }) {
+            maxTemp = TemperatureExtrema(
+                valueCelsius: maxPair.celsius,
+                source: .shortTermFullDaySlots(slotCount: slotTemps.count),
+                provenance: maxPair.provenance
+            )
+        } else {
+            maxTemp = nil
+        }
+
+        return (minTemp, maxTemp)
     }
 
     private static func buildMidTermDailyMap(

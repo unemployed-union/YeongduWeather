@@ -270,6 +270,58 @@ public struct KMAForecastVersionRawItem: Decodable, Hashable, Sendable {
     }
 }
 
+private struct KMADynamicCodingKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+
+    init(string: String) {
+        self.stringValue = string
+    }
+
+    init?(stringValue: String) {
+        self.stringValue = stringValue
+    }
+
+    init?(intValue: Int) {
+        return nil
+    }
+}
+
+private extension KeyedDecodingContainer where K == KMADynamicCodingKey {
+    func decodeTrimmedString(forKey key: String) -> String? {
+        let codingKey = KMADynamicCodingKey(string: key)
+        guard let raw = try? decodeIfPresent(FlexibleString.self, forKey: codingKey)?.value else {
+            return nil
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    func decodeFlexibleInt(forKey key: String) -> Int? {
+        let codingKey = KMADynamicCodingKey(string: key)
+        return try? decodeIfPresent(FlexibleInt.self, forKey: codingKey)?.value
+    }
+
+    func decodeValidTemperature(forKey key: String) -> Double? {
+        let codingKey = KMADynamicCodingKey(string: key)
+        guard let raw = try? decodeIfPresent(FlexibleString.self, forKey: codingKey)?.value else {
+            return nil
+        }
+        return KMAValueDecoder.decodeTemperature(raw)
+    }
+
+    func decodeValidMargin(forKey key: String) -> Double? {
+        let codingKey = KMADynamicCodingKey(string: key)
+        guard let raw = try? decodeIfPresent(FlexibleString.self, forKey: codingKey)?.value,
+              let value = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              value.isFinite,
+              abs(value) < 900 else {
+            return nil
+        }
+        return value
+    }
+}
+
 /// 중기육상예보 원본 항목 (`getMidLandFcst`).
 /// 회차·제도 변경에 따라 `3일 후` 또는 `4일 후`부터 시작하거나 `10일 후` 이전에 끝날 수 있으므로 동적 키로 3~10일 필드를 모두 수용한다.
 public struct KMAMidLandRawItem: Decodable, Hashable, Sendable {
@@ -286,35 +338,26 @@ public struct KMAMidLandRawItem: Decodable, Hashable, Sendable {
     public let regId: String
     public let dayEntries: [Int: DayEntry]
 
-    private struct DynamicKey: CodingKey {
-        var stringValue: String
-        var intValue: Int? { nil }
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-
     public init(regId: String, dayEntries: [Int: DayEntry]) {
         self.regId = regId
         self.dayEntries = dayEntries
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: DynamicKey.self)
-        guard let regKey = DynamicKey(stringValue: "regId") else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Missing regId key"))
-        }
-        self.regId = (try? c.decode(FlexibleString.self, forKey: regKey).value) ?? ""
+        let container = try decoder.container(keyedBy: KMADynamicCodingKey.self)
+        self.regId = (try? container.decode(FlexibleString.self, forKey: KMADynamicCodingKey(string: "regId")).value) ?? ""
 
         var entries: [Int: DayEntry] = [:]
         for offset in 3...10 {
-            let wfAm = Self.decodeOptionalString(c, key: "wf\(offset)Am")
-            let wfPm = Self.decodeOptionalString(c, key: "wf\(offset)Pm")
-            let wfAll = Self.decodeOptionalString(c, key: "wf\(offset)")
-            let rnAm = Self.decodeOptionalInt(c, key: "rnSt\(offset)Am")
-            let rnPm = Self.decodeOptionalInt(c, key: "rnSt\(offset)Pm")
-            let rnAll = Self.decodeOptionalInt(c, key: "rnSt\(offset)")
+            let wfAm = container.decodeTrimmedString(forKey: "wf\(offset)Am")
+            let wfPm = container.decodeTrimmedString(forKey: "wf\(offset)Pm")
+            let wfAll = container.decodeTrimmedString(forKey: "wf\(offset)")
+            let rnAm = container.decodeFlexibleInt(forKey: "rnSt\(offset)Am")
+            let rnPm = container.decodeFlexibleInt(forKey: "rnSt\(offset)Pm")
+            let rnAll = container.decodeFlexibleInt(forKey: "rnSt\(offset)")
 
-            if wfAm != nil || wfPm != nil || wfAll != nil || rnAm != nil || rnPm != nil || rnAll != nil {
+            let hasAnyField = wfAm != nil || wfPm != nil || wfAll != nil || rnAm != nil || rnPm != nil || rnAll != nil
+            if hasAnyField {
                 entries[offset] = DayEntry(
                     dayOffset: offset,
                     morningWeather: wfAm,
@@ -327,23 +370,6 @@ public struct KMAMidLandRawItem: Decodable, Hashable, Sendable {
             }
         }
         self.dayEntries = entries
-    }
-
-    private static func decodeOptionalString(_ c: KeyedDecodingContainer<DynamicKey>, key: String) -> String? {
-        guard let k = DynamicKey(stringValue: key),
-              let raw = try? c.decodeIfPresent(FlexibleString.self, forKey: k)?.value else {
-            return nil
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func decodeOptionalInt(_ c: KeyedDecodingContainer<DynamicKey>, key: String) -> Int? {
-        guard let k = DynamicKey(stringValue: key) else { return nil }
-        if let intVal = try? c.decodeIfPresent(FlexibleInt.self, forKey: k)?.value {
-            return intVal
-        }
-        return nil
     }
 }
 
@@ -362,33 +388,23 @@ public struct KMAMidTemperatureRawItem: Decodable, Hashable, Sendable {
     public let regId: String
     public let dayTemperatures: [Int: DayTemperature]
 
-    private struct DynamicKey: CodingKey {
-        var stringValue: String
-        var intValue: Int? { nil }
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-
     public init(regId: String, dayTemperatures: [Int: DayTemperature]) {
         self.regId = regId
         self.dayTemperatures = dayTemperatures
     }
 
     public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: DynamicKey.self)
-        guard let regKey = DynamicKey(stringValue: "regId") else {
-            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Missing regId key"))
-        }
-        self.regId = (try? c.decode(FlexibleString.self, forKey: regKey).value) ?? ""
+        let container = try decoder.container(keyedBy: KMADynamicCodingKey.self)
+        self.regId = (try? container.decode(FlexibleString.self, forKey: KMADynamicCodingKey(string: "regId")).value) ?? ""
 
         var entries: [Int: DayTemperature] = [:]
         for offset in 3...10 {
-            let taMin = Self.decodeValidTemperature(c, key: "taMin\(offset)")
-            let taMinLow = Self.decodeValidMargin(c, key: "taMin\(offset)Low")
-            let taMinHigh = Self.decodeValidMargin(c, key: "taMin\(offset)High")
-            let taMax = Self.decodeValidTemperature(c, key: "taMax\(offset)")
-            let taMaxLow = Self.decodeValidMargin(c, key: "taMax\(offset)Low")
-            let taMaxHigh = Self.decodeValidMargin(c, key: "taMax\(offset)High")
+            let taMin = container.decodeValidTemperature(forKey: "taMin\(offset)")
+            let taMinLow = container.decodeValidMargin(forKey: "taMin\(offset)Low")
+            let taMinHigh = container.decodeValidMargin(forKey: "taMin\(offset)High")
+            let taMax = container.decodeValidTemperature(forKey: "taMax\(offset)")
+            let taMaxLow = container.decodeValidMargin(forKey: "taMax\(offset)Low")
+            let taMaxHigh = container.decodeValidMargin(forKey: "taMax\(offset)High")
 
             if taMin != nil || taMax != nil {
                 entries[offset] = DayTemperature(
@@ -403,24 +419,6 @@ public struct KMAMidTemperatureRawItem: Decodable, Hashable, Sendable {
             }
         }
         self.dayTemperatures = entries
-    }
-
-    private static func decodeValidTemperature(_ c: KeyedDecodingContainer<DynamicKey>, key: String) -> Double? {
-        guard let k = DynamicKey(stringValue: key),
-              let raw = try? c.decodeIfPresent(FlexibleString.self, forKey: k)?.value else {
-            return nil
-        }
-        return KMAValueDecoder.decodeTemperature(raw)
-    }
-
-    private static func decodeValidMargin(_ c: KeyedDecodingContainer<DynamicKey>, key: String) -> Double? {
-        guard let k = DynamicKey(stringValue: key),
-              let raw = try? c.decodeIfPresent(FlexibleString.self, forKey: k)?.value,
-              let value = Double(raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              value.isFinite, abs(value) < 900 else {
-            return nil
-        }
-        return value
     }
 }
 
@@ -696,112 +694,114 @@ public enum KMAValueDecoder {
         return .unknown(rawValue: trimmed)
     }
 
-    /// 1시간 강수량 (`RN1`, `PCP`)
-    public static func decodePrecipitationAmount(_ raw: String) -> PrecipitationAmount {
+    private enum ParsedBoundedAmount {
+        case unavailable
+        case zero
+        case exact(Double)
+        case under(Double)
+        case atLeast(Double)
+        case range(min: Double, max: Double)
+        case qualitative(String)
+    }
+
+    private static func parseBoundedAmount(
+        _ raw: String,
+        unitSuffix: String,
+        zeroKeyword: String
+    ) -> ParsedBoundedAmount {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "-", trimmed.lowercased() != "null" else {
             return .unavailable
         }
-
-        if trimmed == "강수없음" {
-            return .none
+        if trimmed == zeroKeyword {
+            return .zero
         }
-
         if let plainNum = Double(trimmed) {
             if isMissingSentinel(plainNum) || plainNum < 0 {
                 return .unavailable
             }
-            return plainNum == 0 ? .none : .millimeters(plainNum)
+            return plainNum == 0 ? .zero : .exact(plainNum)
         }
 
         let normalized = trimmed.replacingOccurrences(of: " ", with: "")
-        if normalized.hasSuffix("mm미만") {
-            let numberPart = normalized.replacingOccurrences(of: "mm미만", with: "")
+        let underSuffix = "\(unitSuffix)미만"
+        if normalized.hasSuffix(underSuffix) {
+            let numberPart = String(normalized.dropLast(underSuffix.count))
             if let threshold = Double(numberPart), threshold > 0, !isMissingSentinel(threshold) {
-                return .underMillimeters(threshold)
+                return .under(threshold)
             }
         }
-        if normalized.hasSuffix("mm이상") {
-            let numberPart = normalized.replacingOccurrences(of: "mm이상", with: "")
+
+        let atLeastSuffix = "\(unitSuffix)이상"
+        if normalized.hasSuffix(atLeastSuffix) {
+            let numberPart = String(normalized.dropLast(atLeastSuffix.count))
             if let threshold = Double(numberPart), threshold > 0, !isMissingSentinel(threshold) {
-                return .atLeastMillimeters(threshold)
+                return .atLeast(threshold)
             }
         }
-        if normalized.contains("~") && normalized.hasSuffix("mm") {
-            let body = normalized.replacingOccurrences(of: "mm", with: "")
+
+        if normalized.contains("~") && normalized.hasSuffix(unitSuffix) {
+            let body = normalized.replacingOccurrences(of: unitSuffix, with: "")
             let parts = body.split(separator: "~")
             if parts.count == 2,
-               let minVal = Double(parts[0].replacingOccurrences(of: "mm", with: "")),
-               let maxVal = Double(parts[1].replacingOccurrences(of: "mm", with: "")),
+               let minVal = Double(parts[0]),
+               let maxVal = Double(parts[1]),
                !isMissingSentinel(minVal), !isMissingSentinel(maxVal), minVal <= maxVal {
-                return .rangeMillimeters(min: minVal, max: maxVal)
+                return .range(min: minVal, max: maxVal)
             }
         }
-        if normalized.hasSuffix("mm") {
-            let numberPart = String(normalized.dropLast(2))
+
+        if normalized.hasSuffix(unitSuffix) {
+            let numberPart = String(normalized.dropLast(unitSuffix.count))
             if let val = Double(numberPart) {
                 if isMissingSentinel(val) || val < 0 {
                     return .unavailable
                 }
-                return val == 0 ? .none : .millimeters(val)
+                return val == 0 ? .zero : .exact(val)
             }
         }
 
         return .qualitative(trimmed)
     }
 
+    /// 1시간 강수량 (`RN1`, `PCP`)
+    public static func decodePrecipitationAmount(_ raw: String) -> PrecipitationAmount {
+        switch parseBoundedAmount(raw, unitSuffix: "mm", zeroKeyword: "강수없음") {
+        case .unavailable:
+            return .unavailable
+        case .zero:
+            return .none
+        case .exact(let mm):
+            return .millimeters(mm)
+        case .under(let threshold):
+            return .underMillimeters(threshold)
+        case .atLeast(let threshold):
+            return .atLeastMillimeters(threshold)
+        case .range(let minVal, let maxVal):
+            return .rangeMillimeters(min: minVal, max: maxVal)
+        case .qualitative(let text):
+            return .qualitative(text)
+        }
+    }
+
     /// 1시간 신적설 (`SNO`)
     public static func decodeSnowfallAmount(_ raw: String) -> SnowfallAmount {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "-", trimmed.lowercased() != "null" else {
+        switch parseBoundedAmount(raw, unitSuffix: "cm", zeroKeyword: "적설없음") {
+        case .unavailable:
             return .unavailable
-        }
-
-        if trimmed == "적설없음" {
+        case .zero:
             return .none
+        case .exact(let cm):
+            return .centimeters(cm)
+        case .under(let threshold):
+            return .underCentimeters(threshold)
+        case .atLeast(let threshold):
+            return .atLeastCentimeters(threshold)
+        case .range(let minVal, let maxVal):
+            return .rangeCentimeters(min: minVal, max: maxVal)
+        case .qualitative(let text):
+            return .qualitative(text)
         }
-
-        if let plainNum = Double(trimmed) {
-            if isMissingSentinel(plainNum) || plainNum < 0 {
-                return .unavailable
-            }
-            return plainNum == 0 ? .none : .centimeters(plainNum)
-        }
-
-        let normalized = trimmed.replacingOccurrences(of: " ", with: "")
-        if normalized.hasSuffix("cm미만") {
-            let numberPart = normalized.replacingOccurrences(of: "cm미만", with: "")
-            if let threshold = Double(numberPart), threshold > 0, !isMissingSentinel(threshold) {
-                return .underCentimeters(threshold)
-            }
-        }
-        if normalized.hasSuffix("cm이상") {
-            let numberPart = normalized.replacingOccurrences(of: "cm이상", with: "")
-            if let threshold = Double(numberPart), threshold > 0, !isMissingSentinel(threshold) {
-                return .atLeastCentimeters(threshold)
-            }
-        }
-        if normalized.contains("~") && normalized.hasSuffix("cm") {
-            let body = normalized.replacingOccurrences(of: "cm", with: "")
-            let parts = body.split(separator: "~")
-            if parts.count == 2,
-               let minVal = Double(parts[0].replacingOccurrences(of: "cm", with: "")),
-               let maxVal = Double(parts[1].replacingOccurrences(of: "cm", with: "")),
-               !isMissingSentinel(minVal), !isMissingSentinel(maxVal), minVal <= maxVal {
-                return .rangeCentimeters(min: minVal, max: maxVal)
-            }
-        }
-        if normalized.hasSuffix("cm") {
-            let numberPart = String(normalized.dropLast(2))
-            if let val = Double(numberPart) {
-                if isMissingSentinel(val) || val < 0 {
-                    return .unavailable
-                }
-                return val == 0 ? .none : .centimeters(val)
-            }
-        }
-
-        return .qualitative(trimmed)
     }
 
     /// 풍속 (`WSD`, 단위 m/s, 정성·구간 코드 포함)

@@ -332,17 +332,25 @@ public struct KMAUpstreamClient: Sendable {
         }
     }
 
+    private static let httpDateFormatterLock = NSLock()
+    nonisolated(unsafe) private static let httpDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = KMACalendar.utcTimeZone
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        return formatter
+    }()
+
     public static func parseRetryAfterSeconds(from response: HTTPURLResponse, now: Date = Date()) -> Int? {
         let headerValue = response.value(forHTTPHeaderField: "Retry-After")?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let headerValue, !headerValue.isEmpty else { return nil }
         if let seconds = Int(headerValue), seconds >= 0 {
             return seconds
         }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = KMACalendar.utcTimeZone
-        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
-        if let retryDate = formatter.date(from: headerValue) {
+        let parsedDate = httpDateFormatterLock.withLock {
+            httpDateFormatter.date(from: headerValue)
+        }
+        if let retryDate = parsedDate {
             return max(0, Int(ceil(retryDate.timeIntervalSince(now))))
         }
         return nil
@@ -553,19 +561,18 @@ public actor KMAWeatherGatewayEngine {
         let shortResult = await shortOutcome
         let today = KMACalendar.startOfDayKST(for: now)
         let cachedToday = reusableExisting?.daily.first(where: { $0.startOfDayKST == today })
-        var earlierShortTerm: KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>?
-        if case .success(let latest) = shortResult,
-           let morningSlot = baseTimeCalculator.availableMorningExtremaSlot(at: now),
-           morningSlot.issuedAt < latest.slot.issuedAt,
-           KMAWeatherNormalizer.needsEarlierDailyExtrema(latest, cachedToday: cachedToday, on: now) {
-            let fallback = await fetchSlotCached(
-                slot: morningSlot, targetKey: gridKey, at: now,
-                ttlSeconds: KMACalendar.addingDaysKST(1, to: today).timeIntervalSince(now)
-            ) { [upstreamClient] slot in
-                try await upstreamClient.fetchShortTermForecast(grid: grid, slot: slot)
-            }
-            earlierShortTerm = try? fallback.get()
-        }
+        let shortTermSucceeded: Bool = {
+            if case .success = shortResult { return true }
+            return false
+        }()
+        let earlierShortTerm = await fetchMorningExtremaFallbackIfNeeded(
+            shortResult: shortResult,
+            grid: grid,
+            gridKey: gridKey,
+            today: today,
+            cachedToday: cachedToday,
+            at: now
+        )
 
         let collected = await KMACollectedPayloads(
             grid: grid,
@@ -581,7 +588,7 @@ public actor KMAWeatherGatewayEngine {
 
         let normalized = KMAWeatherNormalizer.normalize(
             collected,
-            cachedToday: (try? shortResult.get()) == nil ? nil : cachedToday,
+            cachedToday: shortTermSucceeded ? cachedToday : nil,
             earlierShortTerm: earlierShortTerm
         )
         let snapshot: WeatherSnapshot
@@ -596,6 +603,32 @@ public actor KMAWeatherGatewayEngine {
             snapshot: snapshot,
             etag: etag
         )
+    }
+
+    private func fetchMorningExtremaFallbackIfNeeded(
+        shortResult: Result<KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>, KMAUpstreamError>,
+        grid: GridCoordinate,
+        gridKey: String,
+        today: Date,
+        cachedToday: DailyForecast?,
+        at now: Date
+    ) async -> KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>? {
+        guard case .success(let latest) = shortResult,
+              let morningSlot = baseTimeCalculator.availableMorningExtremaSlot(at: now),
+              morningSlot.issuedAt < latest.slot.issuedAt,
+              KMAWeatherNormalizer.needsEarlierDailyExtrema(latest, cachedToday: cachedToday, on: now) else {
+            return nil
+        }
+
+        let fallback = await fetchSlotCached(
+            slot: morningSlot,
+            targetKey: gridKey,
+            at: now,
+            ttlSeconds: KMACalendar.addingDaysKST(1, to: today).timeIntervalSince(now)
+        ) { [upstreamClient] slot in
+            try await upstreamClient.fetchShortTermForecast(grid: grid, slot: slot)
+        }
+        return try? fallback.get()
     }
 
     private static func hasFreshMidTerm(
