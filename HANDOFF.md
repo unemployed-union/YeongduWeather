@@ -1,5 +1,17 @@
 # YeongduWeather 인수인계
 
+## 코드 가독성·유지보수성 리팩터링 계획 수립
+
+2026-12-02 (KST). 기능 코드 변경 및 빌드 없이 전체 코드베이스(46개 Swift 파일, 17,332 LOC)를 13개 관점에서 분석하고 우선순위(`P0`/`P1`/`P2`/`유지`)와 5단계 실행 로드맵(R1~R5)을 `REFACTORING_PLAN.md`에 수립했다.
+
+- **핵심 도출 항목**
+  - **P0 (2건)**: `WeatherSnapshotStore.prune()`의 `writeLock` 누락 경합 수정 및 4개 App Group JSON 저장소의 원자 파일 쓰기 통합(`P0-1`), `YeongduWeatherApp.backgroundTask`·`WeatherBackgroundRefreshManager`·`WeatherWidgetTimelineAssembler`·`WeatherAppViewModel`에 3중 분산된 Keychain 예외 처리 및 `WeatherLoadResult` 진단 기록 통합(`P0-2`).
+  - **P1 (8건)**: `WeatherAppViewModel` 딥 링크·현재 위치 헬퍼 정리(`P1-1`), `WeatherSettingsView.swift` 내 `KMASettingsModel`/`KMAWarningsState` 분리 및 DI 테스트화(`P1-2`), `KMAWeatherGatewayEngine.swift` 4개 책임 분리(`P1-3`), `KMAWeatherNormalizer.swift` 대형 병합 함수 분해(`P1-4`), `ForecastDetailView` 계산 로직을 `ForecastDetailData`로 이동(`P1-5`), `KMAResponseParser.swift` DTO/파서/값 디코더 분리(`P1-6`), 홈 위젯 폴백 중복 제거 및 기온 범위 막대 수식만 공통화(`P1-7`), KST 타임스탬프·요일 포맷 중복 및 `parseRetryAfterSeconds` `DateFormatter` 매 호출 생성 제거(`P1-8`).
+  - **P2 (4건) 및 유지 (7개 영역)**: 대시보드 크롬 분리, `GatewayHTTPWeatherClient` 정책 정리, 위젯 문자열 헬퍼 통합, `WeatherMetricsGridView` 요약 헬퍼 정리. `KMACalendar`·`GridCoordinate`·`WeatherRepository`·`DomesticLocationCatalog`·`WeatherBackdrop` 등은 현재 구조 유지.
+  - **성능 보호 기준**: `PagePhaseBox` 격리, `selectedPage` 지연 저장, `shortNameByID` 분리, `.loading`/5분 위치 재사용, `WeatherAtmosphereView` 유지, `CompactHeaderMaskModifier`, `TemperatureRangeBarView` `Canvas` 유지 등 7개 금지 패턴과 Release 성능 회귀 게이트를 명시했다.
+- **변경 파일**: `REFACTORING_PLAN.md` (신규), `HANDOFF.md` (갱신). 기능 코드 및 빌드 미변경.
+- **다음 단계 작업 범위**: `REFACTORING_PLAN.md`의 **Phase R1 (`P0-1`, `P0-2`)** 부터 단계별로 구현·테스트·커밋을 진행한다.
+
 ## 메인 화면 지역 전환 및 스크롤 성능 개선
 
 2026-12-02 (KST). 메인 화면(`WeatherDashboardView`) 좌우 지역 전환 시 미세한 프레임 저하·끊김의 근본 원인을 분석·계측하고, 기존 디자인·애니메이션·반투명 재질을 유지한 채 최소 범위로 최적화했다. 상세 분석·전후 실측 비교·남은 병목은 `PERFORMANCE.md`에 정리했다.
