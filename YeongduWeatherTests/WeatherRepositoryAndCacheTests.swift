@@ -257,7 +257,46 @@ struct WeatherRepositoryAndCacheTests {
         let saved = try store.save(realEnvelope)
         #expect(!saved.snapshot.containsMockData)
         #expect(saved.snapshot.hourly.isEmpty)
+    }
 
+    @Test("동시 save·prune 실행 시 경합이나 파일 손상 없이 최신 스냅샷을 안전하게 유지한다")
+    func concurrentSaveAndPruneSafety() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = WeatherSnapshotStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil, accessMode: .readWrite)
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 12, minute: 0))
+        let baseGrid = try #require(GridCoordinate(nx: 60, ny: 127))
+        let baseSnapshot = try await makeSampleSnapshot(grid: baseGrid, at: now)
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for idx in 0..<18 {
+                let grid = try #require(GridCoordinate(nx: 55 + (idx % 12), ny: 120 + (idx % 6)))
+                let snap = WeatherSnapshot(
+                    grid: grid,
+                    midTermRegion: baseSnapshot.midTermRegion,
+                    generatedAt: now.addingTimeInterval(TimeInterval(idx)),
+                    current: baseSnapshot.current,
+                    hourly: baseSnapshot.hourly,
+                    daily: baseSnapshot.daily,
+                    midTermOutlook: baseSnapshot.midTermOutlook,
+                    sectionStatuses: baseSnapshot.sectionStatuses
+                )
+                group.addTask {
+                    _ = try store.save(StoredWeatherEnvelope(savedAt: now, snapshot: snap))
+                    store.prune(maxAgeSeconds: 7 * 86_400, maxSnapshotCount: 6, referenceDate: now)
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        let remainingFiles = try FileManager.default.contentsOfDirectory(
+            at: store.directoryURL,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ).filter { $0.pathExtension == "json" }
+        #expect(!remainingFiles.isEmpty)
+        #expect(remainingFiles.count <= 6)
     }
 
     private func makeSampleSnapshot(grid: GridCoordinate, at now: Date) async throws -> WeatherSnapshot {

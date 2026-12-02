@@ -119,6 +119,7 @@ public struct WeatherPreferencesStore: Sendable {
     }
 
     public static let relativePath = "Application Support/Preferences/v1/preferences.json"
+    private static let writeLock = NSLock()
 
     public let fileURL: URL
     public let accessMode: AccessMode
@@ -128,24 +129,17 @@ public struct WeatherPreferencesStore: Sendable {
         appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
         accessMode: AccessMode = .readWrite
     ) {
-        let baseURL: URL = {
-            if let rootDirectoryURL {
-                return rootDirectoryURL
-            }
-            if let appGroupIdentifier,
-               let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-                return groupURL
-            }
-            return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        }()
+        let baseURL = AppGroupJSONFileIO.resolveBaseDirectoryURL(
+            rootDirectoryURL: rootDirectoryURL,
+            appGroupIdentifier: appGroupIdentifier,
+            fallbackSearchPath: .applicationSupportDirectory
+        )
         self.fileURL = baseURL.appendingPathComponent(Self.relativePath, isDirectory: false)
         self.accessMode = accessMode
     }
 
     public func load() -> WeatherPreferences {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? KMAJSONCoding.makeDecoder().decode(WeatherPreferences.self, from: data),
+        guard let decoded = AppGroupJSONFileIO.decodeIfPresent(WeatherPreferences.self, from: fileURL),
               decoded.schemaVersion == WeatherPreferences.currentSchemaVersion else {
             return .default
         }
@@ -157,25 +151,14 @@ public struct WeatherPreferencesStore: Sendable {
         guard accessMode == .readWrite else {
             return preferences
         }
-        let directory = fileURL.deletingLastPathComponent()
-        let fm = FileManager.default
-        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-
-        let data = try KMAJSONCoding.makeEncoder(prettyPrinted: true).encode(preferences)
-        let tempURL = directory.appendingPathComponent(".tmp_preferences_\(UUID().uuidString).json")
-        try data.write(to: tempURL, options: .atomic)
-
-        do {
-            if fm.fileExists(atPath: fileURL.path) {
-                _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
-            } else {
-                try fm.moveItem(at: tempURL, to: fileURL)
-            }
-        } catch {
-            try? fm.removeItem(at: tempURL)
-            throw error
+        try Self.writeLock.withLock {
+            try AppGroupJSONFileIO.writeAtomically(
+                preferences,
+                to: fileURL,
+                tempPrefix: ".tmp_preferences",
+                prettyPrinted: true
+            )
         }
-
         return preferences
     }
 }

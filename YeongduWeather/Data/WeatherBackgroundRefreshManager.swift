@@ -98,6 +98,68 @@ public enum WeatherBackgroundRefreshManager {
         }
     }
 
+    /// `BGAppRefreshTask` 실행 진입점:
+    /// 인증키 상태 확인(미등록 시 재예약 중단, 기기 잠금 시 재예약 유지 및 진단 기록)과
+    /// 다음 갱신 예약, 상위 지역 동기화를 일관된 경계에서 수행한다.
+    @discardableResult
+    public static func handleAppRefreshTask(
+        repository: WeatherRepository,
+        locationsStore: SavedLocationsStore,
+        credentialProvider: (any KMACredentialProviding)? = nil,
+        scheduler: any BackgroundTaskScheduling = SystemBackgroundTaskScheduler(),
+        diagnosticsStore: WeatherRefreshDiagnosticsStore = .shared,
+        clock: any WeatherClock = SystemWeatherClock()
+    ) async -> Bool {
+        let now = clock.now
+        let resolvedCredentials: any KMACredentialProviding = credentialProvider ?? KMAKeychainStore()
+        do {
+            _ = try resolvedCredentials.serviceKey()
+        } catch KMACredentialError.missingServiceKey, KMACredentialError.emptyServiceKey {
+            return false
+        } catch let credentialError as KMACredentialError {
+            _ = await scheduleNextRefresh(
+                after: now,
+                preserveExistingRequest: false,
+                scheduler: scheduler,
+                diagnosticsStore: diagnosticsStore
+            )
+            diagnosticsStore.recordFailure(
+                actor: .backgroundTask,
+                code: credentialError.diagnosticCode,
+                reason: credentialError.diagnosticReason,
+                at: now
+            )
+            return false
+        } catch {
+            _ = await scheduleNextRefresh(
+                after: now,
+                preserveExistingRequest: false,
+                scheduler: scheduler,
+                diagnosticsStore: diagnosticsStore
+            )
+            diagnosticsStore.recordFailure(
+                actor: .backgroundTask,
+                code: "KEYCHAIN_UNAVAILABLE",
+                reason: "기기 잠금 상태 등으로 인증키 접근 실패",
+                at: now
+            )
+            return false
+        }
+
+        _ = await scheduleNextRefresh(
+            after: now,
+            preserveExistingRequest: false,
+            scheduler: scheduler,
+            diagnosticsStore: diagnosticsStore
+        )
+        return await performRefresh(
+            repository: repository,
+            locationsStore: locationsStore,
+            diagnosticsStore: diagnosticsStore,
+            clock: clock
+        )
+    }
+
     /// 백그라운드 갱신 시 실행되는 경량 동기화:
     /// 중복 격자를 제거한 상위 최대 3개 지역만 갱신하여 배터리·네트워크·API 호출량을 절약한다.
     public static func performRefresh(
@@ -109,22 +171,7 @@ public enum WeatherBackgroundRefreshManager {
         let startedAt = clock.now
         diagnosticsStore.recordBackgroundTaskExecuted(at: startedAt)
 
-        let state = locationsStore.load()
-        var candidateLocations: [WeatherLocation] = []
-
-        if state.isCurrentLocationPageEnabled, let current = state.lastKnownCurrentLocation {
-            candidateLocations.append(current.location)
-        }
-
-        if case .saved(let selectedID) = state.selectedPage,
-           let selectedLoc = state.favorites.first(where: { $0.id == selectedID }) {
-            candidateLocations.append(selectedLoc)
-        }
-
-        candidateLocations.append(contentsOf: state.favorites)
-
-        var seenGrids = Set<GridCoordinate>()
-        let uniqueTargets = candidateLocations.filter { seenGrids.insert($0.grid).inserted }.prefix(3)
+        let uniqueTargets = prioritizedUniqueTargets(from: locationsStore.load(), limit: 3)
 
         var refreshedAny = false
         for target in uniqueTargets {
@@ -140,17 +187,10 @@ public enum WeatherBackgroundRefreshManager {
 
             do {
                 let loaded = try await repository.weather(for: target, forceRefresh: false)
-                switch loaded.source {
-                case .network:
+                if case .network = loaded.source {
                     refreshedAny = true
-                    if !loaded.snapshot.containsMockData {
-                        diagnosticsStore.recordAPISuccess(actor: .backgroundTask, at: clock.now)
-                    }
-                case .cachedFallbackAfterFailure(let serviceError):
-                    diagnosticsStore.recordServiceError(serviceError, actor: .backgroundTask, at: clock.now)
-                case .memoryCache, .diskCache:
-                    break
                 }
+                diagnosticsStore.recordLoadResult(loaded, actor: .backgroundTask, at: clock.now)
             } catch is CancellationError {
                 diagnosticsStore.recordFailure(
                     actor: .backgroundTask,
@@ -181,6 +221,21 @@ public enum WeatherBackgroundRefreshManager {
             }
         }
         return refreshedAny
+    }
+
+    private static func prioritizedUniqueTargets(from state: SavedLocationsState, limit: Int) -> [WeatherLocation] {
+        var candidates: [WeatherLocation] = []
+        if state.isCurrentLocationPageEnabled, let current = state.lastKnownCurrentLocation {
+            candidates.append(current.location)
+        }
+        if case .saved(let selectedID) = state.selectedPage,
+           let selectedLoc = state.favorites.first(where: { $0.id == selectedID }) {
+            candidates.append(selectedLoc)
+        }
+        candidates.append(contentsOf: state.favorites)
+
+        var seenGrids = Set<GridCoordinate>()
+        return Array(candidates.filter { seenGrids.insert($0.grid).inserted }.prefix(limit))
     }
 
     public static func describeScheduleError(_ error: Error) -> (code: String, reason: String) {

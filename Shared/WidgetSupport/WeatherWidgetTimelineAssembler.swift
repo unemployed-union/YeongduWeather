@@ -293,16 +293,7 @@ public struct WeatherWidgetTimelineAssembler: Sendable {
                 let suggested = min(max(loadResult.nextSuggestedRefreshAt, floorReload), ceilingReload)
 
                 diagnosticsStore.recordWidgetTimelineGenerated(at: clock.now, nextReloadAt: suggested)
-                switch loadResult.source {
-                case .network:
-                    if !loadResult.snapshot.containsMockData {
-                        diagnosticsStore.recordAPISuccess(actor: .widgetExtension, at: clock.now)
-                    }
-                case .cachedFallbackAfterFailure(let serviceError):
-                    diagnosticsStore.recordServiceError(serviceError, actor: .widgetExtension, at: clock.now)
-                case .memoryCache, .diskCache:
-                    break
-                }
+                diagnosticsStore.recordLoadResult(loadResult, actor: .widgetExtension, at: clock.now)
 
                 let entries = Self.buildProjectedEntries(
                     from: loadResult.snapshot,

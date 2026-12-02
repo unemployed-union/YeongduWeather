@@ -1,5 +1,61 @@
 import Foundation
 
+/// App Group 컨테이너 경로 해석과 첫 잠금 해제 이후 접근 가능한 원자적 JSON 파일 교체를 공통 수행한다.
+enum AppGroupJSONFileIO {
+    static func resolveBaseDirectoryURL(
+        rootDirectoryURL: URL?,
+        appGroupIdentifier: String?,
+        fallbackSearchPath: FileManager.SearchPathDirectory
+    ) -> URL {
+        if let rootDirectoryURL {
+            return rootDirectoryURL
+        }
+        if let appGroupIdentifier,
+           let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
+            return groupURL
+        }
+        return FileManager.default.urls(for: fallbackSearchPath, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+    }
+
+    static func decodeIfPresent<Value: Decodable>(_ type: Value.Type, from fileURL: URL) -> Value? {
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return nil
+        }
+        return try? KMAJSONCoding.makeDecoder().decode(type, from: data)
+    }
+
+    static func writeAtomically<Value: Encodable>(
+        _ value: Value,
+        to fileURL: URL,
+        tempPrefix: String,
+        prettyPrinted: Bool = false
+    ) throws {
+        let directory = fileURL.deletingLastPathComponent()
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let data = try KMAJSONCoding.makeEncoder(prettyPrinted: prettyPrinted).encode(value)
+        let tempURL = directory.appendingPathComponent("\(tempPrefix)_\(UUID().uuidString).json")
+        try data.write(to: tempURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+
+        do {
+            if fm.fileExists(atPath: fileURL.path) {
+                _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
+            } else {
+                try fm.moveItem(at: tempURL, to: fileURL)
+            }
+            try? fm.setAttributes(
+                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                ofItemAtPath: fileURL.path
+            )
+        } catch {
+            try? fm.removeItem(at: tempURL)
+            throw error
+        }
+    }
+}
+
 /// 디스크·메모리 캐시에 보관하는 스냅샷 봉투
 public struct StoredWeatherEnvelope: Codable, Hashable, Sendable {
     public let schemaVersion: Int
@@ -43,17 +99,11 @@ public struct WeatherSnapshotStore: Sendable {
         appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
         accessMode: AccessMode = .readWrite
     ) {
-        let baseURL: URL = {
-            if let rootDirectoryURL {
-                return rootDirectoryURL
-            }
-            if let appGroupIdentifier,
-               let groupURL = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
-                return groupURL
-            }
-            return FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
-        }()
+        let baseURL = AppGroupJSONFileIO.resolveBaseDirectoryURL(
+            rootDirectoryURL: rootDirectoryURL,
+            appGroupIdentifier: appGroupIdentifier,
+            fallbackSearchPath: .cachesDirectory
+        )
         self.directoryURL = baseURL.appendingPathComponent(Self.relativeSubpath, isDirectory: true)
         self.accessMode = accessMode
     }
@@ -63,14 +113,8 @@ public struct WeatherSnapshotStore: Sendable {
     }
 
     public func load(for grid: GridCoordinate) -> StoredWeatherEnvelope? {
-        let targetURL = fileURL(for: grid)
-        guard let data = try? Data(contentsOf: targetURL) else {
-            return nil
-        }
-        guard let envelope = try? KMAJSONCoding.makeDecoder().decode(StoredWeatherEnvelope.self, from: data) else {
-            return nil
-        }
-        guard envelope.schemaVersion == WeatherSnapshot.currentSchemaVersion,
+        guard let envelope = AppGroupJSONFileIO.decodeIfPresent(StoredWeatherEnvelope.self, from: fileURL(for: grid)),
+              envelope.schemaVersion == WeatherSnapshot.currentSchemaVersion,
               envelope.snapshot.schemaVersion == WeatherSnapshot.currentSchemaVersion,
               envelope.snapshot.grid == grid else {
             return nil
@@ -91,9 +135,6 @@ public struct WeatherSnapshotStore: Sendable {
         }
 
         return try Self.writeLock.withLock {
-            let fm = FileManager.default
-            try fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-
             let grid = incoming.snapshot.grid
             let mergedEnvelope: StoredWeatherEnvelope
             if let existing = load(for: grid),
@@ -103,26 +144,11 @@ public struct WeatherSnapshotStore: Sendable {
                 mergedEnvelope = incoming
             }
 
-            let data = try KMAJSONCoding.makeEncoder().encode(mergedEnvelope)
-            let targetURL = fileURL(for: grid)
-            let tempURL = directoryURL.appendingPathComponent(".tmp_\(grid.nx)_\(grid.ny)_\(UUID().uuidString).json")
-
-            try data.write(to: tempURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            do {
-                if fm.fileExists(atPath: targetURL.path) {
-                    _ = try fm.replaceItemAt(targetURL, withItemAt: tempURL)
-                } else {
-                    try fm.moveItem(at: tempURL, to: targetURL)
-                }
-                try? fm.setAttributes(
-                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                    ofItemAtPath: targetURL.path
-                )
-            } catch {
-                try? fm.removeItem(at: tempURL)
-                throw error
-            }
-
+            try AppGroupJSONFileIO.writeAtomically(
+                mergedEnvelope,
+                to: fileURL(for: grid),
+                tempPrefix: ".tmp_\(grid.nx)_\(grid.ny)"
+            )
             return mergedEnvelope
         }
     }
@@ -148,32 +174,34 @@ public struct WeatherSnapshotStore: Sendable {
         referenceDate: Date = Date()
     ) {
         guard accessMode == .readWrite else { return }
-        let fm = FileManager.default
-        guard let urls = try? fm.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.contentModificationDateKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return
-        }
-
-        let jsonFiles = urls.filter { $0.pathExtension == "json" }
-        var remaining: [(url: URL, modifiedAt: Date)] = []
-
-        for url in jsonFiles {
-            let modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            if referenceDate.timeIntervalSince(modDate) > maxAgeSeconds {
-                try? fm.removeItem(at: url)
-            } else {
-                remaining.append((url, modDate))
+        Self.writeLock.withLock {
+            let fm = FileManager.default
+            guard let urls = try? fm.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                return
             }
-        }
 
-        if remaining.count > maxSnapshotCount {
-            let sortedOldestFirst = remaining.sorted { $0.modifiedAt < $1.modifiedAt }
-            let overflow = sortedOldestFirst.prefix(remaining.count - maxSnapshotCount)
-            for item in overflow {
-                try? fm.removeItem(at: item.url)
+            let jsonFiles = urls.filter { $0.pathExtension == "json" }
+            var remaining: [(url: URL, modifiedAt: Date)] = []
+
+            for url in jsonFiles {
+                let modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                if referenceDate.timeIntervalSince(modDate) > maxAgeSeconds {
+                    try? fm.removeItem(at: url)
+                } else {
+                    remaining.append((url, modDate))
+                }
+            }
+
+            if remaining.count > maxSnapshotCount {
+                let sortedOldestFirst = remaining.sorted { $0.modifiedAt < $1.modifiedAt }
+                let overflow = sortedOldestFirst.prefix(remaining.count - maxSnapshotCount)
+                for item in overflow {
+                    try? fm.removeItem(at: item.url)
+                }
             }
         }
     }
@@ -406,8 +434,7 @@ public struct WeatherRefreshDiagnosticsStore: Sendable {
 
     public func load() -> WeatherRefreshDiagnostics {
         guard let fileURL,
-              let data = try? Data(contentsOf: fileURL),
-              let decoded = try? KMAJSONCoding.makeDecoder().decode(WeatherRefreshDiagnostics.self, from: data),
+              let decoded = AppGroupJSONFileIO.decodeIfPresent(WeatherRefreshDiagnostics.self, from: fileURL),
               decoded.schemaVersion == WeatherRefreshDiagnostics.currentSchemaVersion else {
             return WeatherRefreshDiagnostics()
         }
@@ -419,27 +446,21 @@ public struct WeatherRefreshDiagnosticsStore: Sendable {
         Self.writeLock.withLock {
             var current = load()
             transform(&current)
+            try? AppGroupJSONFileIO.writeAtomically(current, to: fileURL, tempPrefix: ".tmp_diag")
+        }
+    }
 
-            let directory = fileURL.deletingLastPathComponent()
-            let fm = FileManager.default
-            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
-            guard let data = try? KMAJSONCoding.makeEncoder().encode(current) else { return }
-
-            let tempURL = directory.appendingPathComponent(".tmp_diag_\(UUID().uuidString).json")
-            do {
-                try data.write(to: tempURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                if fm.fileExists(atPath: fileURL.path) {
-                    _ = try fm.replaceItemAt(fileURL, withItemAt: tempURL)
-                } else {
-                    try fm.moveItem(at: tempURL, to: fileURL)
-                }
-                try? fm.setAttributes(
-                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                    ofItemAtPath: fileURL.path
-                )
-            } catch {
-                try? fm.removeItem(at: tempURL)
+    /// 앱·백그라운드·위젯 조회 결과(`WeatherLoadResult.source`)에 따라 성공 또는 폴백 실패 진단을 일관되게 기록한다.
+    public func recordLoadResult(_ result: WeatherLoadResult, actor: WeatherRefreshActor, at date: Date) {
+        switch result.source {
+        case .network:
+            if !result.snapshot.containsMockData {
+                recordAPISuccess(actor: actor, at: date)
             }
+        case .cachedFallbackAfterFailure(let serviceError):
+            recordServiceError(serviceError, actor: actor, at: date)
+        case .memoryCache, .diskCache:
+            break
         }
     }
 

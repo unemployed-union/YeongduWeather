@@ -72,48 +72,7 @@ struct YeongduWeatherApp: App {
                 }
         }
         .backgroundTask(.appRefresh(WeatherBackgroundRefreshManager.taskIdentifier)) {
-            let now = Date()
-            do {
-                _ = try KMAKeychainStore().serviceKey()
-            } catch KMACredentialError.missingServiceKey, KMACredentialError.emptyServiceKey {
-                return
-            } catch let credError as KMACredentialError {
-                _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
-                    after: now,
-                    preserveExistingRequest: false,
-                    scheduler: SystemBackgroundTaskScheduler(),
-                    diagnosticsStore: .shared
-                )
-                WeatherRefreshDiagnosticsStore.shared.recordFailure(
-                    actor: .backgroundTask,
-                    code: credError.diagnosticCode,
-                    reason: credError.diagnosticReason,
-                    at: now
-                )
-                return
-            } catch {
-                _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
-                    after: now,
-                    preserveExistingRequest: false,
-                    scheduler: SystemBackgroundTaskScheduler(),
-                    diagnosticsStore: .shared
-                )
-                WeatherRefreshDiagnosticsStore.shared.recordFailure(
-                    actor: .backgroundTask,
-                    code: "KEYCHAIN_UNAVAILABLE",
-                    reason: "기기 잠금 상태 등으로 인증키 접근 실패",
-                    at: now
-                )
-                return
-            }
-
-            _ = await WeatherBackgroundRefreshManager.scheduleNextRefresh(
-                after: now,
-                preserveExistingRequest: false,
-                scheduler: SystemBackgroundTaskScheduler(),
-                diagnosticsStore: .shared
-            )
-            _ = await WeatherBackgroundRefreshManager.performRefresh(
+            await WeatherBackgroundRefreshManager.handleAppRefreshTask(
                 repository: repository,
                 locationsStore: locationsStore
             )

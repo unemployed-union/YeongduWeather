@@ -605,6 +605,81 @@ struct WeatherWidgetTests {
             #expect(testKeychain.migrateAccessibilityIfNeeded() == false)
         }
     }
+
+    @Test("백그라운드 작업 진입점: 키 미등록 시 재예약 중단, 잠금 시 재예약 및 진단 기록, 정상 키 시 갱신 수행")
+    func backgroundTaskEntryPointKeychainPolicies() async throws {
+        let sharedDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: sharedDir) }
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 14, minute: 0))
+        let seoul = try #require(MidTermRegionCatalog.location(for: "kr.seoul"))
+        let locStore = SavedLocationsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite)
+        _ = try locStore.save(SavedLocationsState(
+            favorites: [seoul],
+            selectedPage: .saved(seoul.id),
+            isCurrentLocationPageEnabled: false,
+            lastKnownCurrentLocation: nil
+        ))
+
+        let diagnostics = WeatherRefreshDiagnosticsStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil)
+        let scheduler = SpyBackgroundTaskScheduler()
+        let liveSimTransport = CountingLiveSimulatingKMATransport()
+        let engine = KMAWeatherGatewayEngine(
+            upstreamClient: KMAUpstreamClient(credentialProvider: MockKMACredentialProvider(), transport: liveSimTransport),
+            clock: FixedWeatherClock(now: now)
+        )
+        let repo = WeatherRepository(
+            client: EmbeddedGatewayWeatherClient(engine: engine),
+            store: WeatherSnapshotStore(rootDirectoryURL: sharedDir, appGroupIdentifier: nil, accessMode: .readWrite),
+            clock: FixedWeatherClock(now: now),
+            allowsMockData: false
+        )
+
+        struct MissingCredentialStub: KMACredentialProviding {
+            func serviceKey() throws -> String {
+                throw KMACredentialError.missingServiceKey
+            }
+        }
+
+        // 1. 키 미등록 -> 재예약도 하지 않고 종료
+        let missingRefreshed = await WeatherBackgroundRefreshManager.handleAppRefreshTask(
+            repository: repo,
+            locationsStore: locStore,
+            credentialProvider: MissingCredentialStub(),
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics,
+            clock: FixedWeatherClock(now: now)
+        )
+        #expect(missingRefreshed == false)
+        #expect(scheduler.submitCount == 0)
+
+        // 2. 키체인 잠금 -> 다음 백그라운드 갱신을 재예약하고 잠금 진단 코드 기록
+        let lockedRefreshed = await WeatherBackgroundRefreshManager.handleAppRefreshTask(
+            repository: repo,
+            locationsStore: locStore,
+            credentialProvider: LockedCredentialStub(),
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics,
+            clock: FixedWeatherClock(now: now)
+        )
+        #expect(lockedRefreshed == false)
+        #expect(scheduler.submitCount == 1)
+        let expectedLockedCode = KMACredentialError.keychainLocked(status: errSecInteractionNotAllowed).diagnosticCode
+        #expect(diagnostics.load().lastFailure?.code == expectedLockedCode)
+
+        // 3. 정상 키 -> 재예약 + 실제 격자 날씨 갱신 수행
+        let validRefreshed = await WeatherBackgroundRefreshManager.handleAppRefreshTask(
+            repository: repo,
+            locationsStore: locStore,
+            credentialProvider: MockKMACredentialProvider(),
+            scheduler: scheduler,
+            diagnosticsStore: diagnostics,
+            clock: FixedWeatherClock(now: now)
+        )
+        #expect(validRefreshed == true)
+        #expect(scheduler.submitCount == 2)
+        #expect(diagnostics.load().lastBackgroundTaskAPISuccessAt == now)
+    }
 }
 
 private struct StubWidgetLocationProvider: WidgetLocationSnapshotProviding {
