@@ -190,23 +190,37 @@ extension EnvironmentValues {
     @Entry var kmaSettings: KMASettingsModel? = nil
 }
 
+// MARK: - KMA 인증키 설정 상태 모델
+
 @MainActor
 @Observable
 final class KMASettingsModel {
-    private let keychain = KMAKeychainStore()
-    private let defaults = UserDefaults.standard
+    private let keychain: KMAKeychainStore
+    private let defaults: UserDefaults
+    private let appGroupIdentifier: String?
+    private let widgetReloader: any WidgetReloadNotifying
     private let reportKey = "kma-connection-report-v1"
-    private let widgetReloader = SystemWidgetReloadNotifier()
 
     private(set) var hasKey = false
     private(set) var keychainUnavailable = false
     private(set) var report: KMAConnectionReport?
     private(set) var revision = 0
 
-    init() {
+    init(
+        keychain: KMAKeychainStore = KMAKeychainStore(),
+        defaults: UserDefaults = .standard,
+        appGroupIdentifier: String? = WeatherSnapshotStore.defaultAppGroupIdentifier,
+        widgetReloader: any WidgetReloadNotifying = SystemWidgetReloadNotifier()
+    ) {
+        self.keychain = keychain
+        self.defaults = defaults
+        self.appGroupIdentifier = appGroupIdentifier
+        self.widgetReloader = widgetReloader
+
         reloadKeychainState()
         if hasKey, let data = defaults.data(forKey: reportKey) {
-            report = try? JSONDecoder().decode(KMAConnectionReport.self, from: data)
+            report = (try? KMAJSONCoding.makeDecoder().decode(KMAConnectionReport.self, from: data))
+                ?? (try? JSONDecoder().decode(KMAConnectionReport.self, from: data))
         }
     }
 
@@ -241,7 +255,7 @@ final class KMASettingsModel {
 
     func storeReport(_ report: KMAConnectionReport) {
         self.report = report
-        defaults.set(try? JSONEncoder().encode(report), forKey: reportKey)
+        defaults.set(try? KMAJSONCoding.makeEncoder().encode(report), forKey: reportKey)
     }
 
     func delete() throws {
@@ -254,7 +268,8 @@ final class KMASettingsModel {
     }
 
     private func publishWidgetState(forceReload: Bool = false) {
-        guard let shared = UserDefaults(suiteName: WeatherSnapshotStore.defaultAppGroupIdentifier) else { return }
+        guard let appGroupIdentifier,
+              let shared = UserDefaults(suiteName: appGroupIdentifier) else { return }
         let changed = shared.bool(forKey: KMAWidgetSetup.flag) != hasKey
         if changed { shared.set(hasKey, forKey: KMAWidgetSetup.flag) }
         if changed || forceReload { widgetReloader.notifyWeatherWidgetsNeedsReload() }
@@ -527,7 +542,7 @@ struct KMASetupView: View {
     }
 
     private func formatDiagnosticTimestamp(_ date: Date) -> String {
-        "\(KMACalendar.isoDateStringKST(for: date)) \(WeatherPresentationFormatter.clockHMStringKST(for: date)) KST"
+        WeatherPresentationFormatter.timestampKST(for: date)
     }
 
     private func hideRegisteredKey() {
@@ -597,7 +612,7 @@ struct KMAWarningsContent: View {
                 Link("기상청 특보 발효 현황",
                      destination: URL(string: "https://www.weather.go.kr/w/weather/warning/status.do")!)
                 if let date = state.updatedAt {
-                    LabeledContent("마지막 조회", value: "\(KMACalendar.isoDateStringKST(for: date)) \(WeatherPresentationFormatter.clockHMStringKST(for: date)) KST")
+                    LabeledContent("마지막 조회", value: WeatherPresentationFormatter.timestampKST(for: date))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -622,11 +637,27 @@ struct KMAWarningsContent: View {
     }
 }
 
+// MARK: - 기상특보 조회 상태 모델
+
 @MainActor @Observable
 final class KMAWarningsState {
+    private let fetchBulletins: @Sendable (Date) async throws -> [KMAWarningBulletin]
+    private let clock: any WeatherClock
+
     private(set) var bulletins: [KMAWarningBulletin] = []
     private(set) var status = KMAConnectionStatus.unset
     private(set) var updatedAt: Date?
+
+    init(
+        fetchBulletins: (@Sendable (Date) async throws -> [KMAWarningBulletin])? = nil,
+        clock: any WeatherClock = SystemWeatherClock()
+    ) {
+        self.clock = clock
+        self.fetchBulletins = fetchBulletins ?? { date in
+            let client = KMAUpstreamClient(credentialProvider: KMAKeychainStore(), transport: URLSessionKMATransport())
+            return try await client.fetchWarningBulletins(at: date)
+        }
+    }
 
     func loadIfNeeded() async {
         if status == .unset { await reload() }
@@ -636,9 +667,8 @@ final class KMAWarningsState {
         guard status != .checking else { return }
         let previousStatus = status
         status = .checking
-        let client = KMAUpstreamClient(credentialProvider: KMAKeychainStore(), transport: URLSessionKMATransport())
         do {
-            let results = try await client.fetchWarningBulletins(at: Date())
+            let results = try await fetchBulletins(clock.now)
             try Task.checkCancellation()
             finish(with: results)
         } catch KMAUpstreamError.noData {
@@ -651,7 +681,7 @@ final class KMAWarningsState {
 
     private func finish(with results: [KMAWarningBulletin]) {
         bulletins = results
-        updatedAt = Date()
+        updatedAt = clock.now
         status = .connected
     }
 }

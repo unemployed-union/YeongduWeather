@@ -251,6 +251,27 @@ enum ForecastDetailTopic: String, CaseIterable, Identifiable {
     case conditions, temperature, apparent, probability, precipitation, wind, humidity, snow, wave
     case lightning, sunrise, outlook, warnings
 
+    /// 잠금 화면 위젯 딥 링크 지표(`metric=...`)에 대응하는 상세 화면 주제를 반환한다.
+    /// 현재 날씨(`.conditions`) 선택은 메인 대시보드로만 이동하므로 `nil`을 반환한다.
+    init?(deepLinkMetric: LockScreenWeatherMetric) {
+        switch deepLinkMetric {
+        case .conditions:
+            return nil
+        case .hourly, .daily:
+            self = .conditions
+        case .temperature:
+            self = .temperature
+        case .apparent:
+            self = .apparent
+        case .probability:
+            self = .probability
+        case .humidity:
+            self = .humidity
+        case .wind:
+            self = .wind
+        }
+    }
+
     var id: Self { self }
     var primaryMetric: ForecastDetailMetric? { self == .conditions ? .temperature : ForecastDetailMetric(rawValue: rawValue) }
     var metrics: [ForecastDetailMetric] {

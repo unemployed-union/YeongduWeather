@@ -324,6 +324,8 @@ public enum WeatherPresentationFormatter {
 
     // MARK: - KST 시각·요일 포맷
 
+    private static let koreanWeekdaySymbols = ["일", "월", "화", "수", "목", "금", "토"]
+
     public static func hourSlotLabelKST(for validAt: Date, now: Date) -> String {
         let nowComps = KMACalendar.components(for: now)
         let slotComps = KMACalendar.components(for: validAt)
@@ -346,23 +348,20 @@ public enum WeatherPresentationFormatter {
         }
     }
 
+    public static func koreanWeekdayKST(for date: Date) -> String {
+        let index = KMACalendar.gregorianKST.component(.weekday, from: date) - 1
+        guard koreanWeekdaySymbols.indices.contains(index) else {
+            return KMACalendar.isoDateStringKST(for: date)
+        }
+        return koreanWeekdaySymbols[index]
+    }
+
     public static func dayRowTitleKST(for startOfDayKST: Date, now: Date) -> String {
         let todayStart = KMACalendar.startOfDayKST(for: now)
         if startOfDayKST == todayStart {
             return "오늘"
         }
-
-        let weekday = KMACalendar.gregorianKST.component(.weekday, from: startOfDayKST)
-        switch weekday {
-        case 1: return "일"
-        case 2: return "월"
-        case 3: return "화"
-        case 4: return "수"
-        case 5: return "목"
-        case 6: return "금"
-        case 7: return "토"
-        default: return KMACalendar.isoDateStringKST(for: startOfDayKST)
-        }
+        return koreanWeekdayKST(for: startOfDayKST)
     }
 
     public static func shortMonthDayKST(for date: Date) -> String {
@@ -370,9 +369,26 @@ public enum WeatherPresentationFormatter {
         return "\(comps.month ?? 1)/\(comps.day ?? 1)"
     }
 
+    public static func fullDateKST(for date: Date) -> String {
+        let comps = KMACalendar.components(for: date)
+        return "\(comps.year ?? 0)년 \(comps.month ?? 0)월 \(comps.day ?? 0)일 \(koreanWeekdayKST(for: date))요일"
+    }
+
     public static func clockHMStringKST(for date: Date) -> String {
         let comps = KMACalendar.components(for: date)
         return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+    }
+
+    public static func timestampKST(for date: Date) -> String {
+        "\(KMACalendar.isoDateStringKST(for: date)) \(clockHMStringKST(for: date)) KST"
+    }
+
+    public static func highLowSummaryText(
+        highCelsius: Double?,
+        lowCelsius: Double?,
+        unit: TemperatureUnit = .celsius
+    ) -> String {
+        "최고:\(degreeText(highCelsius, unit: unit)) 최저:\(degreeText(lowCelsius, unit: unit))"
     }
 
     private static func cleanNumber(_ value: Double) -> String {

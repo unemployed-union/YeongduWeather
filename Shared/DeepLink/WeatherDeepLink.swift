@@ -59,4 +59,15 @@ public enum WeatherDeepLink: Equatable, Hashable, Sendable {
             return nil
         }
     }
+
+    /// 잠금 화면 위젯 등에서 요청한 상세 지표 쿼리(`metric=...`)를 해석한다.
+    public static func requestedMetric(from url: URL) -> LockScreenWeatherMetric? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == WeatherWidgetConstants.urlScheme,
+              components.host?.lowercased() == WeatherWidgetConstants.urlHost,
+              let rawMetric = components.queryItems?.first(where: { $0.name == "metric" })?.value else {
+            return nil
+        }
+        return LockScreenWeatherMetric(rawValue: rawMetric)
+    }
 }

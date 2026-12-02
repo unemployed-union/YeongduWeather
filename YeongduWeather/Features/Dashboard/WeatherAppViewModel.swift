@@ -120,23 +120,34 @@ public final class WeatherAppViewModel {
     }
 
     public func updateTemperatureUnit(_ unit: TemperatureUnit) {
-        guard preferences.temperatureUnit != unit else { return }
-        preferences.temperatureUnit = unit
-        _ = try? preferencesStore.save(preferences)
-        widgetReloader.notifyWeatherWidgetsNeedsReload()
+        updatePreferences { current in
+            guard current.temperatureUnit != unit else { return false }
+            current.temperatureUnit = unit
+            return true
+        }
     }
 
     public func updateWindSpeedUnit(_ unit: WindSpeedUnit) {
-        guard preferences.windSpeedUnit != unit else { return }
-        preferences.windSpeedUnit = unit
-        _ = try? preferencesStore.save(preferences)
-        widgetReloader.notifyWeatherWidgetsNeedsReload()
+        updatePreferences { current in
+            guard current.windSpeedUnit != unit else { return false }
+            current.windSpeedUnit = unit
+            return true
+        }
     }
 
     public func updateCurrentLocationNameStyle(_ style: CurrentLocationNameStyle) {
-        guard preferences.currentLocationNameStyle != style else { return }
-        preferences.currentLocationNameStyle = style
-        _ = try? preferencesStore.save(preferences)
+        updatePreferences { current in
+            guard current.currentLocationNameStyle != style else { return false }
+            current.currentLocationNameStyle = style
+            return true
+        }
+    }
+
+    private func updatePreferences(_ mutate: (inout WeatherPreferences) -> Bool) {
+        var updated = preferences
+        guard mutate(&updated) else { return }
+        preferences = updated
+        _ = try? preferencesStore.save(updated)
         widgetReloader.notifyWeatherWidgetsNeedsReload()
     }
 
@@ -161,51 +172,61 @@ public final class WeatherAppViewModel {
         widgetRouteID = routeID
         dashboardDetailRequest = nil
         isLocationsSheetPresented = false
-        let page: WeatherPageSelection
 
+        guard let page = await navigateToDeepLinkTarget(deepLink) else {
+            return
+        }
+        presentDeepLinkDetailIfRequested(from: url, for: page, routeID: routeID)
+    }
+
+    private func navigateToDeepLinkTarget(_ deepLink: WeatherDeepLink) async -> WeatherPageSelection? {
         switch deepLink {
         case .currentLocation:
-            page = .currentLocation
             await activateAndSelectCurrentLocation()
+            return .currentLocation
 
         case .location(let id):
             if !favorites.contains(where: { $0.id == id }) {
                 // 위젯 지역도 기존 국내 카탈로그 검증을 거친다.
-                guard let approvedLocation = DomesticLocationCatalog.location(for: id) else { return }
+                guard let approvedLocation = DomesticLocationCatalog.location(for: id) else { return nil }
                 favorites.append(approvedLocation)
                 persistLocationsState()
             }
 
-            page = .saved(id)
+            let page: WeatherPageSelection = .saved(id)
             suppressSelectionAutoRefresh = true
             selectedPage = page
             suppressSelectionAutoRefresh = false
             await refreshPage(page, forceRefresh: false)
+            return page
+        }
+    }
+
+    private func presentDeepLinkDetailIfRequested(
+        from url: URL,
+        for page: WeatherPageSelection,
+        routeID: UUID
+    ) {
+        guard widgetRouteID == routeID,
+              selectedPage == page,
+              let metric = WeatherDeepLink.requestedMetric(from: url),
+              let topic = ForecastDetailTopic(deepLinkMetric: metric),
+              let resolvedLocation = location(for: page),
+              let result = phase(for: page).weatherResult else {
+            return
         }
 
-        guard widgetRouteID == routeID, selectedPage == page,
-              let rawMetric = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                .queryItems?.first(where: { $0.name == "metric" })?.value,
-              let metric = LockScreenWeatherMetric(rawValue: rawMetric),
-              let location = location(for: page),
-              let result = phase(for: page).weatherResult else { return }
-
-        let topic: ForecastDetailTopic
-        switch metric {
-        case .conditions: return
-        case .hourly, .daily: topic = .conditions
-        case .temperature: topic = .temperature
-        case .apparent: topic = .apparent
-        case .probability: topic = .probability
-        case .humidity: topic = .humidity
-        case .wind: topic = .wind
-        }
-        let data = ForecastDetailData(result: result)
-        guard data.supports(topic, preferences: preferences) else { return }
+        let detailData = ForecastDetailData(result: result)
+        guard detailData.supports(topic, preferences: preferences) else { return }
         let title = page == .currentLocation
-            ? currentLocationContext?.displayName(for: preferences.currentLocationNameStyle) ?? location.displayName
-            : DomesticLocationCatalog.shortDisplayName(for: location)
-        dashboardDetailRequest = ForecastDetailRequest(locationName: title, initialDay: data.today, data: data, initialTopic: topic)
+            ? currentLocationContext?.displayName(for: preferences.currentLocationNameStyle) ?? resolvedLocation.displayName
+            : DomesticLocationCatalog.shortDisplayName(for: resolvedLocation)
+        dashboardDetailRequest = ForecastDetailRequest(
+            locationName: title,
+            initialDay: detailData.today,
+            data: detailData,
+            initialTopic: topic
+        )
     }
 
     /// 현재 위치 페이지(활성 시) + 즐겨찾기 순서대로 구성된 전체 페이지 목록
@@ -533,12 +554,9 @@ public final class WeatherAppViewModel {
 
         syncPermissionState()
         let currentPhase = currentPhaseSnapshot(for: .currentLocation)
-        let fallbackResult: WeatherLoadResult? = {
-            if let ctx = currentLocationContext {
-                return currentPhase.weatherResult ?? gridWeatherCache[ctx.location.grid]
-            }
-            return nil
-        }()
+        let fallbackResult = currentLocationContext.flatMap {
+            currentPhase.weatherResult ?? gridWeatherCache[$0.location.grid]
+        }
 
         // 최초/자동 갱신 시 아직 권한 미결정 상태면 팝업을 띄우지 않고 안내 상태로 둔다.
         if permissionState == .notDetermined && !userInitiatedPermissionPrompt {
@@ -546,41 +564,18 @@ public final class WeatherAppViewModel {
             return
         }
 
-        // 최근 5분 내 정상 확인된 현재 위치이고 캐시도 신선하면 페이지 스와이프 시 GPS/역지오코딩을 반복하지 않는다.
         let isCurrentlyLoaded: Bool = {
             if case .loaded = currentPhase { return true }
             return false
         }()
-        if !forceRefresh,
-           !userInitiatedPermissionPrompt,
-           permissionState == .authorized,
-           isCurrentlyLoaded,
-           let ctx = currentLocationContext,
-           let fallbackResult,
-           abs(clock.now.timeIntervalSince(ctx.resolvedAt)) < Self.currentLocationReuseInterval {
-            if !(await repository.needsRefresh(for: ctx.location)) {
-                return
-            }
-            do {
-                let weather = try await repository.weather(for: ctx.location, forceRefresh: false)
-                gridWeatherCache[ctx.location.grid] = weather
-                setPhase(.loaded(weather), for: .currentLocation)
-                recordAppLoadDiagnostics(weather)
-                if weather.source == .network {
-                    widgetReloader.notifyWeatherWidgetsNeedsReload()
-                }
-                return
-            } catch is CancellationError {
-                setPhase(.loaded(fallbackResult), for: .currentLocation)
-                return
-            } catch let serviceError as WeatherServiceError {
-                diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
-                setPhase(.loaded(fallbackResult), for: .currentLocation)
-                return
-            } catch {
-                setPhase(.loaded(fallbackResult), for: .currentLocation)
-                return
-            }
+
+        if await tryReuseRecentCurrentLocation(
+            isCurrentlyLoaded: isCurrentlyLoaded,
+            fallbackResult: fallbackResult,
+            forceRefresh: forceRefresh,
+            userInitiatedPermissionPrompt: userInitiatedPermissionPrompt
+        ) {
+            return
         }
 
         if forceRefresh || fallbackResult == nil || !isCurrentlyLoaded {
@@ -590,25 +585,10 @@ public final class WeatherAppViewModel {
         do {
             let resolved = try await locationProvider.requestCurrentLocation()
             syncPermissionState()
-            let previousContext = currentLocationContext
-            let nextContext: CurrentLocationWeatherContext
-            if let previous = previousContext, resolved.administrativeName == nil,
-               previous.location.grid == resolved.location.grid {
-                nextContext = CurrentLocationWeatherContext(
-                    location: WeatherLocation(
-                        id: resolved.location.id, displayName: previous.location.displayName,
-                        administrativeCode: resolved.location.administrativeCode, grid: resolved.location.grid,
-                        midTermRegion: resolved.location.midTermRegion
-                    ),
-                    isReducedAccuracy: resolved.isReducedAccuracy,
-                    resolvedAt: resolved.resolvedAt, administrativeName: previous.administrativeName
-                )
-            } else {
-                nextContext = resolved
-            }
-            let locationChanged = previousContext?.location != nextContext.location
-                || previousContext?.administrativeName != nextContext.administrativeName
-                || previousContext?.isReducedAccuracy != nextContext.isReducedAccuracy
+            let (nextContext, locationChanged) = Self.mergedCurrentLocationContext(
+                resolved: resolved,
+                preserving: currentLocationContext
+            )
             currentLocationContext = nextContext
             if locationChanged {
                 persistLocationsState(reloadWidgets: false)
@@ -630,19 +610,11 @@ public final class WeatherAppViewModel {
             }
         } catch let locError as CurrentLocationError {
             syncPermissionState()
-            var effectiveFallback = fallbackResult
-            // 새 GPS 좌표를 즉시 얻지 못했더라도 권한이 허용되어 있고 마지막 정상 위치가 있으면 해당 격자의 기상 데이터를 갱신한다.
-            if permissionState == .authorized,
-               let lastKnown = currentLocationContext,
-               Self.canFallbackToLastKnownLocation(on: locError),
-               let refreshed = try? await repository.weather(for: lastKnown.location, forceRefresh: forceRefresh) {
-                gridWeatherCache[lastKnown.location.grid] = refreshed
-                effectiveFallback = refreshed
-                recordAppLoadDiagnostics(refreshed)
-                if refreshed.source == .network {
-                    widgetReloader.notifyWeatherWidgetsNeedsReload()
-                }
-            }
+            let effectiveFallback = await recoverWeatherFromLastKnownLocation(
+                on: locError,
+                fallbackResult: fallbackResult,
+                forceRefresh: forceRefresh
+            )
             setPhase(.locationError(locError, fallback: effectiveFallback), for: .currentLocation)
         } catch let serviceError as WeatherServiceError {
             diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
@@ -656,17 +628,98 @@ public final class WeatherAppViewModel {
         }
     }
 
-    private func recordAppLoadDiagnostics(_ result: WeatherLoadResult) {
-        switch result.source {
-        case .network:
-            if !result.snapshot.containsMockData {
-                diagnosticsStore.recordAPISuccess(actor: .app, at: clock.now)
-            }
-        case .cachedFallbackAfterFailure(let error):
-            diagnosticsStore.recordServiceError(error, actor: .app, at: clock.now)
-        case .memoryCache, .diskCache:
-            break
+    /// 최근 5분 내 확인된 현재 위치가 유효하면 GPS/역지오코딩 재호출 없이 기존 위치를 재사용한다.
+    private func tryReuseRecentCurrentLocation(
+        isCurrentlyLoaded: Bool,
+        fallbackResult: WeatherLoadResult?,
+        forceRefresh: Bool,
+        userInitiatedPermissionPrompt: Bool
+    ) async -> Bool {
+        guard !forceRefresh,
+              !userInitiatedPermissionPrompt,
+              permissionState == .authorized,
+              isCurrentlyLoaded,
+              let ctx = currentLocationContext,
+              let fallbackResult,
+              abs(clock.now.timeIntervalSince(ctx.resolvedAt)) < Self.currentLocationReuseInterval else {
+            return false
         }
+
+        if !(await repository.needsRefresh(for: ctx.location)) {
+            return true
+        }
+
+        do {
+            let weather = try await repository.weather(for: ctx.location, forceRefresh: false)
+            gridWeatherCache[ctx.location.grid] = weather
+            setPhase(.loaded(weather), for: .currentLocation)
+            recordAppLoadDiagnostics(weather)
+            if weather.source == .network {
+                widgetReloader.notifyWeatherWidgetsNeedsReload()
+            }
+        } catch is CancellationError {
+            setPhase(.loaded(fallbackResult), for: .currentLocation)
+        } catch let serviceError as WeatherServiceError {
+            diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
+            setPhase(.loaded(fallbackResult), for: .currentLocation)
+        } catch {
+            setPhase(.loaded(fallbackResult), for: .currentLocation)
+        }
+        return true
+    }
+
+    private static func mergedCurrentLocationContext(
+        resolved: CurrentLocationWeatherContext,
+        preserving previous: CurrentLocationWeatherContext?
+    ) -> (context: CurrentLocationWeatherContext, didChange: Bool) {
+        let nextContext: CurrentLocationWeatherContext
+        if let previous,
+           resolved.administrativeName == nil,
+           previous.location.grid == resolved.location.grid {
+            nextContext = CurrentLocationWeatherContext(
+                location: WeatherLocation(
+                    id: resolved.location.id,
+                    displayName: previous.location.displayName,
+                    administrativeCode: resolved.location.administrativeCode,
+                    grid: resolved.location.grid,
+                    midTermRegion: resolved.location.midTermRegion
+                ),
+                isReducedAccuracy: resolved.isReducedAccuracy,
+                resolvedAt: resolved.resolvedAt,
+                administrativeName: previous.administrativeName
+            )
+        } else {
+            nextContext = resolved
+        }
+
+        let didChange = previous?.location != nextContext.location
+            || previous?.administrativeName != nextContext.administrativeName
+            || previous?.isReducedAccuracy != nextContext.isReducedAccuracy
+        return (nextContext, didChange)
+    }
+
+    /// 새 GPS 좌표를 즉시 얻지 못했더라도 권한이 허용되어 있고 마지막 정상 위치가 있으면 해당 격자의 기상 데이터를 갱신한다.
+    private func recoverWeatherFromLastKnownLocation(
+        on locError: CurrentLocationError,
+        fallbackResult: WeatherLoadResult?,
+        forceRefresh: Bool
+    ) async -> WeatherLoadResult? {
+        guard permissionState == .authorized,
+              let lastKnown = currentLocationContext,
+              Self.canFallbackToLastKnownLocation(on: locError),
+              let refreshed = try? await repository.weather(for: lastKnown.location, forceRefresh: forceRefresh) else {
+            return fallbackResult
+        }
+        gridWeatherCache[lastKnown.location.grid] = refreshed
+        recordAppLoadDiagnostics(refreshed)
+        if refreshed.source == .network {
+            widgetReloader.notifyWeatherWidgetsNeedsReload()
+        }
+        return refreshed
+    }
+
+    private func recordAppLoadDiagnostics(_ result: WeatherLoadResult) {
+        diagnosticsStore.recordLoadResult(result, actor: .app, at: clock.now)
     }
 
     private static func canFallbackToLastKnownLocation(on error: CurrentLocationError) -> Bool {

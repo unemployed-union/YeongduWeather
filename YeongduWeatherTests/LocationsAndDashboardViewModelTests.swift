@@ -168,6 +168,19 @@ struct LocationsAndDashboardViewModelTests {
         let nightTheme = WeatherSceneTheme.resolve(condition: clearCond, at: nightDate, colorScheme: .dark)
         #expect(dayTheme.kind == .clearDay)
         #expect(nightTheme.kind == .clearNight)
+
+        // KST 날짜·요일·타임스탬프 및 최고/최저 요약 단일 포맷터 검증
+        #expect(WeatherPresentationFormatter.koreanWeekdayKST(for: dayDate) == "목")
+        #expect(WeatherPresentationFormatter.fullDateKST(for: dayDate) == "2026년 11월 26일 목요일")
+        #expect(WeatherPresentationFormatter.timestampKST(for: dayDate) == "2026-11-26 13:00 KST")
+        #expect(WeatherPresentationFormatter.highLowSummaryText(highCelsius: 12.4, lowCelsius: -3.2) == "최고:12° 최저:-3°")
+
+        // 딥 링크 metric 쿼리 해석 및 상세 주제 매핑 검증
+        let windURL = try #require(URL(string: "yeongduweather://weather?target=location&id=kr.seoul&metric=wind"))
+        #expect(WeatherDeepLink.requestedMetric(from: windURL) == .wind)
+        #expect(ForecastDetailTopic(deepLinkMetric: .wind) == .wind)
+        #expect(ForecastDetailTopic(deepLinkMetric: .hourly) == .conditions)
+        #expect(ForecastDetailTopic(deepLinkMetric: .conditions) == nil)
     }
 
     @Test("온도·풍속 단위 변환, 설정 저장소 복원 및 위젯 리로드 알림 검증")
