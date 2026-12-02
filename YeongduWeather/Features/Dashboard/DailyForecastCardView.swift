@@ -280,55 +280,57 @@ public struct TemperatureRangeBarView: View {
     }
 
     public var body: some View {
-        GeometryReader { proxy in
-            let totalWidth = max(1, proxy.size.width)
-            let barHeight = max(4, proxy.size.height)
+        Canvas(rendersAsynchronously: false) { context, size in
+            let totalWidth = max(1, size.width)
+            let barHeight = max(4, size.height - 6)
+            let barY = (size.height - barHeight) * 0.5
+            let cornerRadius = barHeight * 0.5
 
-            ZStack(alignment: .leading) {
-                Capsule()
-                    .fill(Color.black.opacity(0.22))
-                    .frame(height: barHeight)
+            let trackRect = CGRect(x: 0, y: barY, width: totalWidth, height: barHeight)
+            context.fill(
+                Path(roundedRect: trackRect, cornerRadius: cornerRadius),
+                with: .color(Color.black.opacity(0.22))
+            )
 
-                if let span = overallSpan,
-                   let dMin = dayMin,
-                   let dMax = dayMax,
-                   span.max > span.min {
-                    let denom = span.max - span.min
-                    let startRatio = min(max(0, (dMin - span.min) / denom), 1)
-                    let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
-                    let activeWidth = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
-                    let startX = min(totalWidth * startRatio, totalWidth - activeWidth)
+            if let span = overallSpan,
+               let dMin = dayMin,
+               let dMax = dayMax,
+               span.max > span.min {
+                let denom = span.max - span.min
+                let startRatio = min(max(0, (dMin - span.min) / denom), 1)
+                let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
+                let activeWidth = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
+                let startX = min(totalWidth * startRatio, totalWidth - activeWidth)
+                let activeRect = CGRect(x: startX, y: barY, width: activeWidth, height: barHeight)
+                let colors = WeatherSceneTheme.temperatureBarColors(minCelsius: dMin, maxCelsius: dMax)
 
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: WeatherSceneTheme.temperatureBarColors(minCelsius: dMin, maxCelsius: dMax),
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: activeWidth, height: barHeight)
-                        .offset(x: startX)
-                }
-
-                if let span = overallSpan, span.max > span.min, let currentTemperature {
-                    let denom = span.max - span.min
-                    let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                    let dotDiameter = min(barHeight + 4, totalWidth)
-                    let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
-
-                    Circle()
-                        .fill(Color.white)
-                        .overlay(
-                            Circle()
-                                .stroke(Color.black.opacity(0.55), lineWidth: 1.6)
-                        )
-                        .frame(width: dotDiameter, height: dotDiameter)
-                        .offset(x: dotCenterX - dotDiameter * 0.5)
-                }
+                context.fill(
+                    Path(roundedRect: activeRect, cornerRadius: cornerRadius),
+                    with: .linearGradient(
+                        Gradient(colors: colors),
+                        startPoint: CGPoint(x: startX, y: size.height * 0.5),
+                        endPoint: CGPoint(x: startX + activeWidth, y: size.height * 0.5)
+                    )
+                )
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+
+            if let span = overallSpan, span.max > span.min, let currentTemperature {
+                let denom = span.max - span.min
+                let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
+                let dotDiameter = min(barHeight + 4, totalWidth)
+                let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
+                let dotRect = CGRect(
+                    x: dotCenterX - dotDiameter * 0.5,
+                    y: (size.height - dotDiameter) * 0.5,
+                    width: dotDiameter,
+                    height: dotDiameter
+                )
+                let dotPath = Path(ellipseIn: dotRect)
+                context.fill(dotPath, with: .color(.white))
+                context.stroke(dotPath, with: .color(Color.black.opacity(0.55)), lineWidth: 1.6)
+            }
         }
+        .padding(.vertical, -3)
         .accessibilityHidden(true)
     }
 }

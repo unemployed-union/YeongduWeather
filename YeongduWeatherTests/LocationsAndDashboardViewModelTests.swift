@@ -312,6 +312,182 @@ struct LocationsAndDashboardViewModelTests {
         // 3. 백그라운드 갱신 시 오류 없이 완료 확인
         _ = await WeatherBackgroundRefreshManager.performRefresh(repository: repo, locationsStore: locStore)
     }
+
+    @Test("성능 측정: 지역 전환 메인 스레드 지연, 관찰 무효화 팬아웃, 위젯 리로드 및 호스팅 전환 시간")
+    @MainActor
+    func measureDashboardSwipePerformanceMetrics() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 11, day: 27, hour: 13, minute: 0))
+        let clock = FixedWeatherClock(now: now)
+        let repo = WeatherServiceFactory.makeRepository(
+            configuration: .mockFixtures,
+            accessMode: .readWrite,
+            rootDirectoryURL: tempDir,
+            appGroupIdentifier: nil,
+            clock: clock
+        )
+        let locStore = SavedLocationsStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let prefStore = WeatherPreferencesStore(rootDirectoryURL: tempDir, appGroupIdentifier: nil)
+        let reloadSpy = TestWidgetReloadSpy()
+
+        let cityIDs: [LocationID] = [
+            "kr.seoul", "kr.busan", "kr.jeju", "kr.gangwon.gangneung", "kr.daegu", "kr.gwangju"
+        ]
+        let cities = try cityIDs.map { try #require(MidTermRegionCatalog.location(for: $0)) }
+        let currentCity = cities[0]
+
+        // 1. Cold shortDisplayName 측정 (Catalog 초기화 비용 포함)
+        let coldStart = CFAbsoluteTimeGetCurrent()
+        let resolvedNames = cities.map { DomesticLocationCatalog.shortDisplayName(for: $0) }
+        let coldShortNameMs = (CFAbsoluteTimeGetCurrent() - coldStart) * 1000.0
+        #expect(resolvedNames.count == cities.count)
+
+        _ = try locStore.save(SavedLocationsState(
+            favorites: cities,
+            selectedPage: .currentLocation,
+            isCurrentLocationPageEnabled: true,
+            lastKnownCurrentLocation: CurrentLocationWeatherContext(
+                location: currentCity,
+                isReducedAccuracy: false,
+                resolvedAt: now
+            )
+        ))
+
+        let mockLoc = MockCurrentLocationProvider(
+            permissionState: .authorized,
+            nextOutcome: .success(CurrentLocationWeatherContext(
+                location: currentCity,
+                isReducedAccuracy: false,
+                resolvedAt: now
+            ))
+        )
+
+        let vm = WeatherAppViewModel(
+            repository: repo,
+            locationsStore: locStore,
+            preferencesStore: prefStore,
+            locationProvider: mockLoc,
+            widgetReloader: reloadSpy,
+            clock: clock
+        )
+
+        await vm.performInitialLoadIfNeeded()
+
+        // 2. 관찰 무효화 팬아웃 측정: pageB(부산)만 관찰한 상태에서 pageA(제주) 갱신/전환 시 pageB가 몇 번 무효화되는지 측정
+        let watchedPage: WeatherPageSelection = .saved("kr.busan")
+        final class CounterBox: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func increment() {
+                lock.lock()
+                value += 1
+                lock.unlock()
+            }
+            var count: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return value
+            }
+        }
+        let siblingInvalidations = CounterBox()
+        func observeSibling() {
+            withObservationTracking {
+                _ = vm.phase(for: watchedPage)
+            } onChange: {
+                siblingInvalidations.increment()
+            }
+        }
+        observeSibling()
+        await vm.refreshPage(.saved("kr.jeju"), forceRefresh: true)
+        observeSibling()
+        await vm.refreshPage(.saved("kr.daegu"), forceRefresh: true)
+
+        // 스와이프 구간 측정 직전의 기준 카운터 기록
+        let reloadCountBeforeSwipes = reloadSpy.reloadCount
+        let locationRequestsBeforeSwipes = mockLoc.requestCallCount
+
+        // 3. 이미 조회된 6개 지역 + 현재 위치 간 빠른 순차 전환 (21회 전환)
+        let swipeSequence: [WeatherPageSelection] = [
+            .saved("kr.seoul"), .saved("kr.busan"), .saved("kr.jeju"),
+            .saved("kr.gangwon.gangneung"), .saved("kr.daegu"), .saved("kr.gwangju"),
+            .currentLocation,
+            .saved("kr.seoul"), .saved("kr.busan"), .saved("kr.jeju"),
+            .saved("kr.gangwon.gangneung"), .saved("kr.daegu"), .saved("kr.gwangju"),
+            .currentLocation,
+            .saved("kr.seoul"), .saved("kr.busan"), .saved("kr.jeju"),
+            .saved("kr.gangwon.gangneung"), .saved("kr.daegu"), .saved("kr.gwangju"),
+            .currentLocation
+        ]
+
+        var loadingChurnCount = 0
+        var syncAssignSamplesMs: [Double] = []
+        for target in swipeSequence {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            vm.selectedPage = target
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            syncAssignSamplesMs.append(elapsedMs)
+            // 직후 비동기 태스크가 1틱 실행되도록 양보하여 loading 전환 여부 확인
+            await Task.yield()
+            if case .loading = vm.phase(for: target) {
+                loadingChurnCount += 1
+            }
+        }
+        // 진행 중인 자동 갱신·지연 저장 완료 대기
+        try? await Task.sleep(for: .milliseconds(450))
+
+        let swipeWidgetReloads = reloadSpy.reloadCount - reloadCountBeforeSwipes
+        let swipeLocationRequests = mockLoc.requestCallCount - locationRequestsBeforeSwipes
+        let avgSyncAssignMs = syncAssignSamplesMs.reduce(0, +) / Double(syncAssignSamplesMs.count)
+        let maxSyncAssignMs = syncAssignSamplesMs.max() ?? 0
+        let totalSyncAssignMs = syncAssignSamplesMs.reduce(0, +)
+
+        // 핵심 성능 회귀 방지 단언
+        #expect(siblingInvalidations.count == 0)
+        #expect(loadingChurnCount == 0)
+        #expect(swipeWidgetReloads == 0)
+        #expect(swipeLocationRequests == 0)
+        // 단축 지명 정합성 검증
+        #expect(resolvedNames == ["서울", "부산", "제주시", "강릉시", "대구", "광주"])
+        // 지연 선택 페이지 저장이 앱 재실행 시 정상 복원되는지 검증
+        vm.flushPendingSelectionPersistence()
+        let restored = locStore.load()
+        #expect(restored.selectedPage == .currentLocation)
+
+        let buildConfig: String = {
+            #if DEBUG
+            return "Debug"
+            #else
+            return "Release"
+            #endif
+        }()
+        let report = String(
+            format: """
+            [PERF_METRICS]
+            build_config=%@
+            cold_shortDisplayName_ms=%.3f
+            sibling_observation_invalidations=%d
+            sync_selectedPage_total_ms=%.3f
+            sync_selectedPage_avg_ms=%.3f
+            sync_selectedPage_max_ms=%.3f
+            swipe_loading_churn_count=%d
+            swipe_widget_reloads=%d
+            swipe_location_requests=%d
+            [/PERF_METRICS]
+            """,
+            buildConfig,
+            coldShortNameMs,
+            siblingInvalidations.count,
+            totalSyncAssignMs,
+            avgSyncAssignMs,
+            maxSyncAssignMs,
+            loadingChurnCount,
+            swipeWidgetReloads,
+            swipeLocationRequests
+        )
+        print(report)
+    }
 }
 
 @MainActor

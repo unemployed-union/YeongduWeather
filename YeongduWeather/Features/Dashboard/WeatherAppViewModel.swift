@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 /// 개별 페이지의 날씨 로딩 상태
 public enum PageWeatherLoadPhase: Equatable, Sendable {
@@ -28,10 +29,30 @@ public enum PageWeatherLoadPhase: Equatable, Sendable {
     }
 }
 
+/// 페이지별 관찰 범위를 격리하기 위한 경량 `@Observable` 컨테이너.
+/// 한 지역의 로딩/갱신 상태가 바뀌어도 다른 지역 페이지의 SwiftUI `body`를 무효화하지 않는다.
+@MainActor
+@Observable
+private final class PagePhaseBox {
+    var phase: PageWeatherLoadPhase
+
+    init(_ phase: PageWeatherLoadPhase = .idle) {
+        self.phase = phase
+    }
+}
+
 /// 앱의 지역 목록·선택 페이지·현재 위치·날씨 스냅샷 상태를 조율하는 화면 모델 (`ARCHITECTURE.md` 준수)
 @MainActor
 @Observable
 public final class WeatherAppViewModel {
+    private static let signposter = OSSignposter(
+        subsystem: "com.yeongdu.YeongduWeather",
+        category: "DashboardPerformance"
+    )
+    private static let selectionRefreshDebounceDuration: Duration = .milliseconds(180)
+    private static let selectionPersistDebounceDuration: Duration = .milliseconds(350)
+    private static let currentLocationReuseInterval: TimeInterval = 5 * 60
+
     private let repository: WeatherRepository
     private let locationsStore: SavedLocationsStore
     private let preferencesStore: WeatherPreferencesStore
@@ -42,13 +63,14 @@ public final class WeatherAppViewModel {
 
     public private(set) var favorites: [WeatherLocation]
     public private(set) var preferences: WeatherPreferences
-    private var suppressSelectionAutoRefresh = false
+    @ObservationIgnored private var suppressSelectionAutoRefresh = false
     public var selectedPage: WeatherPageSelection {
         didSet {
             if oldValue != selectedPage {
-                persistLocationsState()
+                Self.signposter.emitEvent("SelectedPageChanged")
+                scheduleSelectedPagePersistence()
                 if !suppressSelectionAutoRefresh {
-                    Task { await refreshPage(selectedPage, forceRefresh: false) }
+                    scheduleSelectionAutoRefresh(for: selectedPage)
                 }
             }
         }
@@ -58,11 +80,18 @@ public final class WeatherAppViewModel {
     public private(set) var permissionState: LocationPermissionState
     public var isLocationsSheetPresented: Bool = false
     var dashboardDetailRequest: ForecastDetailRequest?
-    private var widgetRouteID: UUID?
+    @ObservationIgnored private var widgetRouteID: UUID?
 
-    public private(set) var pagePhases: [WeatherPageSelection: PageWeatherLoadPhase] = [:]
-    private var gridWeatherCache: [GridCoordinate: WeatherLoadResult] = [:]
-    private var hasPerformedInitialLoad = false
+    @ObservationIgnored private var pagePhaseBoxes: [WeatherPageSelection: PagePhaseBox] = [:]
+    @ObservationIgnored private var gridWeatherCache: [GridCoordinate: WeatherLoadResult] = [:]
+    @ObservationIgnored private var hasPerformedInitialLoad = false
+    @ObservationIgnored private var selectionRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var selectionPersistTask: Task<Void, Never>?
+    @ObservationIgnored private var hasPendingSelectionPersistence = false
+
+    public var pagePhases: [WeatherPageSelection: PageWeatherLoadPhase] {
+        pagePhaseBoxes.mapValues(\.phase)
+    }
 
     public init(
         repository: WeatherRepository,
@@ -208,7 +237,7 @@ public final class WeatherAppViewModel {
 
         for favorite in favorites where .saved(favorite.id) != selectedPage {
             if processedGrids.contains(favorite.grid), let shared = gridWeatherCache[favorite.grid] {
-                pagePhases[.saved(favorite.id)] = .loaded(shared)
+                setPhase(.loaded(shared), for: .saved(favorite.id))
             } else {
                 processedGrids.insert(favorite.grid)
                 await refreshSavedLocation(favorite, forceRefresh: false)
@@ -224,15 +253,15 @@ public final class WeatherAppViewModel {
         if isCurrentLocationPageEnabled {
             switch permissionState {
             case .denied, .restricted:
-                let fallback = pagePhases[.currentLocation]?.weatherResult
+                let fallback = currentPhaseSnapshot(for: .currentLocation).weatherResult
                     ?? currentLocationContext.flatMap { gridWeatherCache[$0.location.grid] }
                 let err: CurrentLocationError = (permissionState == .restricted) ? .permissionRestricted : .permissionDenied
-                pagePhases[.currentLocation] = .locationError(err, fallback: fallback)
+                setPhase(.locationError(err, fallback: fallback), for: .currentLocation)
 
             case .authorized:
                 let becameNewlyAuthorized = (previousPermission != .authorized)
                 let wasInLocationError: Bool = {
-                    if case .locationError = pagePhases[.currentLocation] { return true }
+                    if case .locationError = currentPhaseSnapshot(for: .currentLocation) { return true }
                     return false
                 }()
                 if becameNewlyAuthorized || wasInLocationError || selectedPage == .currentLocation {
@@ -251,13 +280,16 @@ public final class WeatherAppViewModel {
 
     public func syncPermissionState() {
         locationProvider.refreshPermissionState()
-        permissionState = locationProvider.permissionState
+        let latest = locationProvider.permissionState
+        if permissionState != latest {
+            permissionState = latest
+        }
     }
 
     // MARK: - 페이지별 날씨 조회
 
     public func phase(for page: WeatherPageSelection) -> PageWeatherLoadPhase {
-        pagePhases[page] ?? .idle
+        phaseBox(for: page).phase
     }
 
     public func location(for page: WeatherPageSelection) -> WeatherLocation? {
@@ -270,7 +302,7 @@ public final class WeatherAppViewModel {
     }
 
     public func weatherResult(for location: WeatherLocation) -> WeatherLoadResult? {
-        if let phaseResult = pagePhases[.saved(location.id)]?.weatherResult {
+        if let phaseResult = phase(for: .saved(location.id)).weatherResult {
             return phaseResult
         }
         return gridWeatherCache[location.grid]
@@ -301,9 +333,11 @@ public final class WeatherAppViewModel {
     public func disableCurrentLocationPage() {
         guard isCurrentLocationPageEnabled else { return }
         isCurrentLocationPageEnabled = false
-        pagePhases[.currentLocation] = nil
+        removePhase(for: .currentLocation)
         if selectedPage == .currentLocation, let first = favorites.first {
+            suppressSelectionAutoRefresh = true
             selectedPage = .saved(first.id)
+            suppressSelectionAutoRefresh = false
         }
         normalizeIfEmptyAndPersist()
     }
@@ -312,6 +346,15 @@ public final class WeatherAppViewModel {
         let result = try await repository.weather(for: location, forceRefresh: false)
         gridWeatherCache[location.grid] = result
         return result
+    }
+
+    /// 지연 예약된 선택 페이지 저장이 있으면 즉시 디스크에 반영한다 (백그라운드 전환/종료 대비).
+    public func flushPendingSelectionPersistence() {
+        selectionPersistTask?.cancel()
+        selectionPersistTask = nil
+        guard hasPendingSelectionPersistence else { return }
+        hasPendingSelectionPersistence = false
+        persistLocationsState(reloadWidgets: false)
     }
 
     // MARK: - 즐겨찾기 추가·삭제·재정렬
@@ -339,7 +382,7 @@ public final class WeatherAppViewModel {
             favorites.remove(at: index)
         }
         for removed in removedLocations {
-            pagePhases[.saved(removed.id)] = nil
+            removePhase(for: .saved(removed.id))
             cleanupOrphanedGridCacheIfNeeded(for: removed.grid)
         }
         normalizeIfEmptyAndPersist()
@@ -366,52 +409,117 @@ public final class WeatherAppViewModel {
 
     // MARK: - 내부 구현
 
+    private func phaseBox(for page: WeatherPageSelection) -> PagePhaseBox {
+        if let existing = pagePhaseBoxes[page] {
+            return existing
+        }
+        let box = PagePhaseBox()
+        pagePhaseBoxes[page] = box
+        return box
+    }
+
+    private func currentPhaseSnapshot(for page: WeatherPageSelection) -> PageWeatherLoadPhase {
+        pagePhaseBoxes[page]?.phase ?? .idle
+    }
+
+    private func setPhase(_ newPhase: PageWeatherLoadPhase, for page: WeatherPageSelection) {
+        let box = phaseBox(for: page)
+        if box.phase != newPhase {
+            box.phase = newPhase
+        }
+    }
+
+    private func removePhase(for page: WeatherPageSelection) {
+        pagePhaseBoxes[page] = nil
+    }
+
+    private func scheduleSelectionAutoRefresh(for page: WeatherPageSelection) {
+        selectionRefreshTask?.cancel()
+        selectionRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.selectionRefreshDebounceDuration)
+            guard !Task.isCancelled, let self, self.selectedPage == page else { return }
+            await self.refreshPage(page, forceRefresh: false)
+        }
+    }
+
+    private func scheduleSelectedPagePersistence() {
+        hasPendingSelectionPersistence = true
+        selectionPersistTask?.cancel()
+        selectionPersistTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.selectionPersistDebounceDuration)
+            guard !Task.isCancelled, let self else { return }
+            let state = self.makeSavedLocationsState()
+            let store = self.locationsStore
+            self.hasPendingSelectionPersistence = false
+            await Task.detached(priority: .utility) {
+                _ = try? store.save(state)
+            }.value
+        }
+    }
+
     private func preloadCachedSnapshots() async {
         if let currentCtx = currentLocationContext,
            let cached = await repository.cachedWeather(for: currentCtx.location.grid) {
             gridWeatherCache[currentCtx.location.grid] = cached
             if isCurrentLocationPageEnabled {
-                pagePhases[.currentLocation] = .loaded(cached)
+                setPhase(.loaded(cached), for: .currentLocation)
             }
         }
 
         for fav in favorites {
             if let cached = await repository.cachedWeather(for: fav.grid) {
                 gridWeatherCache[fav.grid] = cached
-                pagePhases[.saved(fav.id)] = .loaded(cached)
+                setPhase(.loaded(cached), for: .saved(fav.id))
             }
         }
     }
 
     private func refreshSavedLocation(_ location: WeatherLocation, forceRefresh: Bool) async {
+        let signpostState = Self.signposter.beginInterval("RefreshSavedLocation")
+        defer { Self.signposter.endInterval("RefreshSavedLocation", signpostState) }
+
         let key: WeatherPageSelection = .saved(location.id)
-        let previous = pagePhases[key]?.weatherResult ?? gridWeatherCache[location.grid]
-        pagePhases[key] = .loading(existing: previous)
+        let currentPhase = currentPhaseSnapshot(for: key)
+        let previous = currentPhase.weatherResult ?? gridWeatherCache[location.grid]
+
+        // 스와이프 자동 조회 시 캐시가 신선하면 `.loading` 전환 없이 즉시 유지/반영한다.
+        if !forceRefresh, let previous, !(await repository.needsRefresh(for: location)) {
+            if case .loaded = currentPhase {
+                return
+            }
+            setPhase(.loaded(previous), for: key)
+            return
+        }
+
+        // 표시할 기존 날씨 데이터가 없거나 사용자가 명시적으로 강제 새로고침한 경우에만 `.loading`을 노출한다.
+        if forceRefresh || previous == nil {
+            setPhase(.loading(existing: previous), for: key)
+        }
 
         do {
             let result = try await repository.weather(for: location, forceRefresh: forceRefresh)
             gridWeatherCache[location.grid] = result
-            pagePhases[key] = .loaded(result)
+            setPhase(.loaded(result), for: key)
             recordAppLoadDiagnostics(result)
             if result.source == .network {
                 widgetReloader.notifyWeatherWidgetsNeedsReload()
             }
         } catch is CancellationError {
             if let previous {
-                pagePhases[key] = .loaded(previous)
+                setPhase(.loaded(previous), for: key)
             }
         } catch let error as WeatherServiceError {
             diagnosticsStore.recordServiceError(error, actor: .app, at: clock.now)
             if let previous {
-                pagePhases[key] = .loaded(previous)
+                setPhase(.loaded(previous), for: key)
             } else {
-                pagePhases[key] = .weatherError(error)
+                setPhase(.weatherError(error), for: key)
             }
         } catch {
             if let previous {
-                pagePhases[key] = .loaded(previous)
+                setPhase(.loaded(previous), for: key)
             } else {
-                pagePhases[key] = .weatherError(.temporaryServerFailure(statusCode: nil))
+                setPhase(.weatherError(.temporaryServerFailure(statusCode: nil)), for: key)
             }
         }
     }
@@ -420,28 +528,73 @@ public final class WeatherAppViewModel {
         forceRefresh: Bool,
         userInitiatedPermissionPrompt: Bool
     ) async {
+        let signpostState = Self.signposter.beginInterval("RefreshCurrentLocation")
+        defer { Self.signposter.endInterval("RefreshCurrentLocation", signpostState) }
+
         syncPermissionState()
+        let currentPhase = currentPhaseSnapshot(for: .currentLocation)
         let fallbackResult: WeatherLoadResult? = {
             if let ctx = currentLocationContext {
-                return pagePhases[.currentLocation]?.weatherResult ?? gridWeatherCache[ctx.location.grid]
+                return currentPhase.weatherResult ?? gridWeatherCache[ctx.location.grid]
             }
             return nil
         }()
 
         // 최초/자동 갱신 시 아직 권한 미결정 상태면 팝업을 띄우지 않고 안내 상태로 둔다.
         if permissionState == .notDetermined && !userInitiatedPermissionPrompt {
-            pagePhases[.currentLocation] = .idle
+            setPhase(.idle, for: .currentLocation)
             return
         }
 
-        pagePhases[.currentLocation] = .loading(existing: fallbackResult)
+        // 최근 5분 내 정상 확인된 현재 위치이고 캐시도 신선하면 페이지 스와이프 시 GPS/역지오코딩을 반복하지 않는다.
+        let isCurrentlyLoaded: Bool = {
+            if case .loaded = currentPhase { return true }
+            return false
+        }()
+        if !forceRefresh,
+           !userInitiatedPermissionPrompt,
+           permissionState == .authorized,
+           isCurrentlyLoaded,
+           let ctx = currentLocationContext,
+           let fallbackResult,
+           abs(clock.now.timeIntervalSince(ctx.resolvedAt)) < Self.currentLocationReuseInterval {
+            if !(await repository.needsRefresh(for: ctx.location)) {
+                return
+            }
+            do {
+                let weather = try await repository.weather(for: ctx.location, forceRefresh: false)
+                gridWeatherCache[ctx.location.grid] = weather
+                setPhase(.loaded(weather), for: .currentLocation)
+                recordAppLoadDiagnostics(weather)
+                if weather.source == .network {
+                    widgetReloader.notifyWeatherWidgetsNeedsReload()
+                }
+                return
+            } catch is CancellationError {
+                setPhase(.loaded(fallbackResult), for: .currentLocation)
+                return
+            } catch let serviceError as WeatherServiceError {
+                diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
+                setPhase(.loaded(fallbackResult), for: .currentLocation)
+                return
+            } catch {
+                setPhase(.loaded(fallbackResult), for: .currentLocation)
+                return
+            }
+        }
+
+        if forceRefresh || fallbackResult == nil || !isCurrentlyLoaded {
+            setPhase(.loading(existing: fallbackResult), for: .currentLocation)
+        }
 
         do {
             let resolved = try await locationProvider.requestCurrentLocation()
             syncPermissionState()
-            if let previous = currentLocationContext, resolved.administrativeName == nil,
+            let previousContext = currentLocationContext
+            let nextContext: CurrentLocationWeatherContext
+            if let previous = previousContext, resolved.administrativeName == nil,
                previous.location.grid == resolved.location.grid {
-                currentLocationContext = CurrentLocationWeatherContext(
+                nextContext = CurrentLocationWeatherContext(
                     location: WeatherLocation(
                         id: resolved.location.id, displayName: previous.location.displayName,
                         administrativeCode: resolved.location.administrativeCode, grid: resolved.location.grid,
@@ -451,21 +604,29 @@ public final class WeatherAppViewModel {
                     resolvedAt: resolved.resolvedAt, administrativeName: previous.administrativeName
                 )
             } else {
-                currentLocationContext = resolved
+                nextContext = resolved
             }
-            persistLocationsState()
+            let locationChanged = previousContext?.location != nextContext.location
+                || previousContext?.administrativeName != nextContext.administrativeName
+                || previousContext?.isReducedAccuracy != nextContext.isReducedAccuracy
+            currentLocationContext = nextContext
+            if locationChanged {
+                persistLocationsState(reloadWidgets: false)
+            }
 
             let weather = try await repository.weather(
-                for: resolved.location,
+                for: nextContext.location,
                 forceRefresh: forceRefresh
             )
-            gridWeatherCache[resolved.location.grid] = weather
-            pagePhases[.currentLocation] = .loaded(weather)
+            gridWeatherCache[nextContext.location.grid] = weather
+            setPhase(.loaded(weather), for: .currentLocation)
             recordAppLoadDiagnostics(weather)
-            widgetReloader.notifyWeatherWidgetsNeedsReload()
+            if locationChanged || weather.source == .network {
+                widgetReloader.notifyWeatherWidgetsNeedsReload()
+            }
         } catch is CancellationError {
             if let fallbackResult {
-                pagePhases[.currentLocation] = .loaded(fallbackResult)
+                setPhase(.loaded(fallbackResult), for: .currentLocation)
             }
         } catch let locError as CurrentLocationError {
             syncPermissionState()
@@ -482,16 +643,16 @@ public final class WeatherAppViewModel {
                     widgetReloader.notifyWeatherWidgetsNeedsReload()
                 }
             }
-            pagePhases[.currentLocation] = .locationError(locError, fallback: effectiveFallback)
+            setPhase(.locationError(locError, fallback: effectiveFallback), for: .currentLocation)
         } catch let serviceError as WeatherServiceError {
             diagnosticsStore.recordServiceError(serviceError, actor: .app, at: clock.now)
             if let fallbackResult {
-                pagePhases[.currentLocation] = .loaded(fallbackResult)
+                setPhase(.loaded(fallbackResult), for: .currentLocation)
             } else {
-                pagePhases[.currentLocation] = .weatherError(serviceError)
+                setPhase(.weatherError(serviceError), for: .currentLocation)
             }
         } catch {
-            pagePhases[.currentLocation] = .locationError(.invalidFix, fallback: fallbackResult)
+            setPhase(.locationError(.invalidFix, fallback: fallbackResult), for: .currentLocation)
         }
     }
 
@@ -527,28 +688,33 @@ public final class WeatherAppViewModel {
     }
 
     private func normalizeIfEmptyAndPersist() {
-        let normalized = SavedLocationsStore.normalized(SavedLocationsState(
-            favorites: favorites,
-            selectedPage: selectedPage,
-            isCurrentLocationPageEnabled: isCurrentLocationPageEnabled,
-            lastKnownCurrentLocation: currentLocationContext
-        ))
+        let normalized = SavedLocationsStore.normalized(makeSavedLocationsState())
         self.favorites = normalized.favorites
         self.isCurrentLocationPageEnabled = normalized.isCurrentLocationPageEnabled
         if self.selectedPage != normalized.selectedPage {
+            suppressSelectionAutoRefresh = true
             self.selectedPage = normalized.selectedPage
+            suppressSelectionAutoRefresh = false
         }
         persistLocationsState()
     }
 
-    private func persistLocationsState() {
-        let state = SavedLocationsState(
+    private func makeSavedLocationsState() -> SavedLocationsState {
+        SavedLocationsState(
             favorites: favorites,
             selectedPage: selectedPage,
             isCurrentLocationPageEnabled: isCurrentLocationPageEnabled,
             lastKnownCurrentLocation: currentLocationContext
         )
-        _ = try? locationsStore.save(state)
-        widgetReloader.notifyWeatherWidgetsNeedsReload()
+    }
+
+    private func persistLocationsState(reloadWidgets: Bool = true) {
+        selectionPersistTask?.cancel()
+        selectionPersistTask = nil
+        hasPendingSelectionPersistence = false
+        _ = try? locationsStore.save(makeSavedLocationsState())
+        if reloadWidgets {
+            widgetReloader.notifyWeatherWidgetsNeedsReload()
+        }
     }
 }

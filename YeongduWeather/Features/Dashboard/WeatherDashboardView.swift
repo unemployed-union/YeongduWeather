@@ -18,34 +18,39 @@ public struct WeatherDashboardView: View {
     }
 
     public var body: some View {
+        let pages = viewModel.orderedPages
+        let selectedIndex = pages.firstIndex(of: viewModel.selectedPage) ?? 0
+
         GeometryReader { geometry in
-            GeometryReader { viewport in
-                TabView(selection: $viewModel.selectedPage) {
-                    ForEach(viewModel.orderedPages, id: \.self) { page in
-                        LocationWeatherPageView(
-                            page: page,
-                            viewModel: viewModel,
-                            bottomSafeAreaInset: geometry.safeAreaInsets.bottom,
-                            safeTop: geometry.frame(in: .global).minY
-                        )
-                        .frame(height: viewport.size.height)
-                        .tag(page)
-                    }
+            let viewportHeight = geometry.size.height + geometry.safeAreaInsets.bottom
+            let safeTop = geometry.frame(in: .global).minY
+
+            TabView(selection: $viewModel.selectedPage) {
+                ForEach(Array(pages.enumerated()), id: \.element) { index, page in
+                    LocationWeatherPageView(
+                        page: page,
+                        viewModel: viewModel,
+                        bottomSafeAreaInset: geometry.safeAreaInsets.bottom,
+                        safeTop: safeTop,
+                        isWithinActiveWindow: abs(index - selectedIndex) <= 2
+                    )
+                    .frame(height: viewportHeight)
+                    .tag(page)
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea(.container, edges: .bottom)
         }
         .background {
             WeatherBackdrop(
                 condition: activeCondition,
                 clock: viewModel.clock,
-                isVisible: !viewModel.isLocationsSheetPresented
+                isVisible: !viewModel.isLocationsSheetPresented && viewModel.dashboardDetailRequest == nil
             )
         }
         .overlay(alignment: .bottom) {
             DashboardBottomNavigationBar(
-                pages: viewModel.orderedPages,
+                pages: pages,
                 selectedPage: $viewModel.selectedPage,
                 isCurrentLocationActive: viewModel.selectedPage == .currentLocation,
                 onTapCurrentLocation: {
@@ -77,6 +82,7 @@ public struct LocationWeatherPageView: View {
     @Bindable public var viewModel: WeatherAppViewModel
     private let bottomSafeAreaInset: CGFloat
     private let safeTop: CGFloat?
+    private let isWithinActiveWindow: Bool
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -88,12 +94,14 @@ public struct LocationWeatherPageView: View {
         page: WeatherPageSelection,
         viewModel: WeatherAppViewModel,
         bottomSafeAreaInset: CGFloat = 0,
-        safeTop: CGFloat? = nil
+        safeTop: CGFloat? = nil,
+        isWithinActiveWindow: Bool = true
     ) {
         self.page = page
         self.viewModel = viewModel
         self.bottomSafeAreaInset = bottomSafeAreaInset
         self.safeTop = safeTop
+        self.isWithinActiveWindow = isWithinActiveWindow
     }
 
     private var phase: PageWeatherLoadPhase {
@@ -116,82 +124,82 @@ public struct LocationWeatherPageView: View {
     }
 
     public var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: WeatherLayoutTokens.cardSpacing) {
-                switch phase {
-                case .idle:
-                    if page == .currentLocation {
-                        currentLocationPromptCard
-                    } else {
-                        loadingPlaceholderView
+        if !isWithinActiveWindow {
+            Color.clear
+                .ignoresSafeArea(.container, edges: .bottom)
+        } else {
+            let currentPhase = phase
+            let currentResult = currentPhase.weatherResult
+            let activeMask = showsCompactHeader && currentResult != nil
+
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: WeatherLayoutTokens.cardSpacing) {
+                    switch currentPhase {
+                    case .idle:
+                        if page == .currentLocation {
+                            currentLocationPromptCard
+                        } else {
+                            loadingPlaceholderView
+                        }
+
+                    case .loading(let existing):
+                        if let existing {
+                            weatherContent(existing)
+                        } else {
+                            loadingPlaceholderView
+                        }
+
+                    case .loaded(let result):
+                        weatherContent(result)
+
+                    case .locationError(let locError, let fallback):
+                        locationErrorBanner(locError)
+                        if let fallback {
+                            weatherContent(fallback)
+                        }
+
+                    case .weatherError(let serviceError):
+                        weatherFailureCard(serviceError)
                     }
-
-                case .loading(let existing):
-                    if let existing {
-                        weatherContent(existing)
-                    } else {
-                        loadingPlaceholderView
-                    }
-
-                case .loaded(let result):
-                    weatherContent(result)
-
-                case .locationError(let locError, let fallback):
-                    locationErrorBanner(locError)
-                    if let fallback {
-                        weatherContent(fallback)
-                    }
-
-                case .weatherError(let serviceError):
-                    weatherFailureCard(serviceError)
+                }
+                .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
+                .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+                .padding(.top, 12)
+                .padding(.bottom, 80 + bottomSafeAreaInset)
+                .frame(maxWidth: .infinity)
+            }
+            .coordinateSpace(name: WeatherPageScrollSpace.viewport)
+            .environment(\.usesTranslucentWeatherCards, true)
+            .modifier(CompactHeaderMaskModifier(isActive: activeMask, compactHeaderHeight: compactHeaderHeight))
+            .overlay(alignment: .top) {
+                if showsCompactHeader, let result = currentResult {
+                    CompactWeatherHeader(
+                        locationName: displayName,
+                        isCurrentLocation: page == .currentLocation,
+                        result: result
+                    )
+                        .padding(.top, compactHeaderTopInset)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            compactHeaderHeight = $0
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
                 }
             }
-            .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
-            .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
-            .padding(.top, 12)
-            .padding(.bottom, 80 + bottomSafeAreaInset)
-            .frame(maxWidth: .infinity)
-        }
-        .coordinateSpace(name: WeatherPageScrollSpace.viewport)
-        .environment(\.usesTranslucentWeatherCards, true)
-        .mask {
-            if showsCompactHeader, phase.weatherResult != nil {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: compactHeaderHeight)
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 18)
-                    Rectangle()
+            .refreshable {
+                await viewModel.refreshPage(page, forceRefresh: true)
+            }
+            .onGeometryChange(for: CGFloat.self) { geometry in
+                let pageTop = geometry.frame(in: .global).minY
+                return max(0, (safeTop ?? pageTop) - pageTop)
+            } action: { inset in
+                if abs(compactHeaderTopInset - inset) > 0.5 {
+                    compactHeaderTopInset = inset
                 }
-            } else {
-                Rectangle()
             }
+            .ignoresSafeArea(.container, edges: .bottom)
         }
-        .overlay(alignment: .top) {
-            if showsCompactHeader, let result = phase.weatherResult {
-                CompactWeatherHeader(
-                    locationName: displayName,
-                    isCurrentLocation: page == .currentLocation,
-                    result: result
-                )
-                    .padding(.top, compactHeaderTopInset)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                        compactHeaderHeight = $0
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-            }
-        }
-        .refreshable {
-            await viewModel.refreshPage(page, forceRefresh: true)
-        }
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            let pageTop = geometry.frame(in: .global).minY
-            return max(0, (safeTop ?? pageTop) - pageTop)
-        } action: { inset in
-            compactHeaderTopInset = inset
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private func weatherContent(_ result: WeatherLoadResult) -> some View {
@@ -201,6 +209,7 @@ public struct LocationWeatherPageView: View {
             isReducedAccuracy: isReducedAccuracy,
             result: result,
             onHeroScroll: { collapsed in
+                guard showsCompactHeader != collapsed else { return }
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
                     showsCompactHeader = collapsed
                 }
@@ -608,6 +617,29 @@ private struct DashboardBottomNavigationBar: View {
         .padding(.top, 8)
         .padding(.bottom, 6)
         .environment(\.colorScheme, .dark)
+    }
+}
+
+/// 상단 축약 헤더가 실제로 표시될 때만 스크롤 본문 상단 페이드 마스크를 적용한다.
+/// 비활성 상태에서 불필요한 `.mask { Rectangle() }` 오프스크린 합성 패스를 피한다.
+private struct CompactHeaderMaskModifier: ViewModifier {
+    let isActive: Bool
+    let compactHeaderHeight: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isActive {
+            content.mask {
+                VStack(spacing: 0) {
+                    Color.clear.frame(height: compactHeaderHeight)
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 18)
+                    Rectangle()
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 

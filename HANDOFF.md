@@ -1,5 +1,31 @@
 # YeongduWeather 인수인계
 
+## 메인 화면 지역 전환 및 스크롤 성능 개선
+
+2026-12-02 (KST). 메인 화면(`WeatherDashboardView`) 좌우 지역 전환 시 미세한 프레임 저하·끊김의 근본 원인을 분석·계측하고, 기존 디자인·애니메이션·반투명 재질을 유지한 채 최소 범위로 최적화했다. 상세 분석·전후 실측 비교·남은 병목은 `PERFORMANCE.md`에 정리했다.
+
+- **주요 설계 결정**
+  - **지역명 축약 경로 분리(`DomesticLocationCatalog.shortNameByID`)**: 메인 화면 표시용 `shortDisplayName(for:)`가 3,837행 전체 검색 인덱스(`searchPaths`·Regex·격자 환산·Unicode 정규화)를 메인 스레드에서 초기화하던 병목을 분리해 TSV 앞 4개 행정명 컬럼만 읽는 초경량 테이블로 전환했다. 검색 인덱스 내부의 Swift Regex 2종도 동등한 순수 문자열 함수(`splitDistrict`, `numberedDongBase`)로 대체했다.
+  - **페이지별 `@Observable` 관찰 격리 및 스와이프 경로 정리(`WeatherAppViewModel`)**: 단일 `pagePhases` 딕셔너리 대신 페이지별 경량 `PagePhaseBox`를 도입해 한 지역의 갱신이 형제 페이지 SwiftUI `body`를 무효화하지 않도록 격리했다. `selectedPage` 변경 시 동기 디스크 쓰기·`WidgetCenter` 리로드를 제거하고 정착 후 백그라운드 지연 저장(`350ms` 디바운스 + `scenePhase` `.inactive`/`.background` 시 `flushPendingSelectionPersistence()`)으로 분리했으며, 자동 갱신은 `180ms` 디바운스·취소 처리했다. 캐시가 신선한 지역은 `.loading` 상태 왕복 없이 즉시 유지하고, 최근 5분 내 정상 확인된 `.currentLocation` 재방문 시 불필요한 GPS/역지오코딩을 생략한다.
+  - **뷰·배경·레이아웃 비용 절감**: `WeatherDashboardView`의 이중 `GeometryReader`를 단일화하고 `showsCompactHeader == true`일 때만 `.mask`를 적용하는 `CompactHeaderMaskModifier`를 도입했으며, `±2` 인접 페이지 윈도우(최대 5페이지)로 원거리 페이지의 오프스크린 재질 비용을 제한하고 상세 시트(`dashboardDetailRequest != nil`) 표시 중 배경 애니메이션을 일시 정지했다. `WeatherBackdrop`의 `WeatherAtmosphereView`에서 `.id(theme.kind)` 파괴·재생성을 제거하고 구름 `Path`·방사형 그라디언트 `Shading`을 재사용했으며, `DailyForecastCardView`의 `TemperatureRangeBarView`를 `GeometryReader`에서 `Canvas`로 교체했다.
+  - **계측 보강**: `WeatherAppViewModel`에 `OSSignposter(subsystem: "com.yeongdu.YeongduWeather", category: "DashboardPerformance")` 계측 지점을 추가했다.
+- **변경 파일 및 핵심 위치**
+  - `YeongduWeather/Location/DomesticLocationCatalog.swift` (`shortNameByID`, `splitDistrict`, `numberedDongBase`)
+  - `YeongduWeather/Data/WeatherRepository.swift` (`needsRefresh(for:)`)
+  - `YeongduWeather/Features/Dashboard/WeatherAppViewModel.swift` (`PagePhaseBox`, `scheduleSelectedPagePersistence`, `flushPendingSelectionPersistence`, `scheduleSelectionAutoRefresh`, `OSSignposter`)
+  - `YeongduWeather/App/YeongduWeatherApp.swift` (`.inactive`/`.background` 시 선택 페이지 저장 플러시)
+  - `YeongduWeather/Features/Dashboard/WeatherDashboardView.swift` (단일 `GeometryReader`, `CompactHeaderMaskModifier`, `isWithinActiveWindow`, 상세 시트 중 배경 일시 정지)
+  - `YeongduWeather/DesignSystem/WeatherBackdrop.swift` (`WeatherAtmosphereView` 유지, 구름 `unitEllipsePath`·`vaporShading` 재사용)
+  - `YeongduWeather/Features/Dashboard/DailyForecastCardView.swift` (`TemperatureRangeBarView` `Canvas` 전환)
+  - `YeongduWeatherTests/LocationsAndDashboardViewModelTests.swift` (`measureDashboardSwipePerformanceMetrics` 성능 회귀 테스트)
+  - `PERFORMANCE.md` (병목 분석·전후 실측·재현 방법·미검증 항목 보고서)
+- **빌드 및 검증 결과**
+  - Release 시뮬레이터 전후 계측(`measureDashboardSwipePerformanceMetrics`, iPhone 18 Pro Simulator): `cold_shortDisplayName_ms` `5,164.135ms → 30.974ms`, `sync_selectedPage_max_ms` `35.369ms → 0.070ms` (`avg` `5.848ms → 0.016ms`), 형제 페이지 관찰 무효화 `2 → 0`, 캐시 `.loading` 전환 `21 → 0`, 스와이프 위젯 리로드 `29 → 0`, 신선한 현재 위치 재요청 `3 → 0`.
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro' test` (전체 55개 테스트 통과)
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+- **미해결 문제 및 다음 단계 작업 범위**
+  - 현재 환경의 `xcrun xctrace` 제약으로 Instruments 실측 및 실기기 ProMotion(120Hz) Animation Hitches·GPU 필레이트 검증은 미검증 상태다. 실기기 Release/Profile 빌드에서 `DashboardPerformance` signpost와 함께 Animation Hitches/SwiftUI/Core Animation 확인이 필요하다.
+
 ## 체감온도 대체 추정 정책 및 상세 차트 단절 개선
 
 2026-12-01 (KST). 날짜별 상세 기상 화면에서 겨울철 약풍(`V < 1.3m/s`, `0m/s` 포함) 또는 영상 10°C 초과 구간이 차트에서 누락되어 일부 시간대만 표시되던 문제를 해결하고 앱·위젯 전반의 체감온도 정책을 통일했다.

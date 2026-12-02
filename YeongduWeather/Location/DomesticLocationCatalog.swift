@@ -105,32 +105,108 @@ public enum DomesticLocationCatalog {
         return list
     }()
 
+    private struct CatalogRecord: Sendable {
+        let location: WeatherLocation
+        let names: [String]
+        let shortName: String
+        let legacyName: String?
+    }
+
+    private struct ShortNameEntry: Sendable {
+        let fullDisplayName: String
+        let shortName: String
+    }
+
     private static let legacyByID = Dictionary(uniqueKeysWithValues: allLocations.map { ($0.id, $0) })
     private static let legacyByCode = Dictionary(
         allLocations.compactMap { location in location.administrativeCode.map { ($0, location) } },
         uniquingKeysWith: { first, _ in first }
     )
-    private static let searchableItems: [SearchableItem] = {
+
+    /// 메인 화면 지역명 축약(`shortDisplayName`) 전용 초경량 테이블.
+    /// 위경도·격자·중기구역·검색 인덱스 생성을 완전히 건너뛰고 TSV의 앞 4개 행정명 컬럼만 읽어 메인 스레드 콜드 지연을 제거한다.
+    private static let shortNameByID: [LocationID: ShortNameEntry] = {
+        var result: [LocationID: ShortNameEntry] = [:]
+        result.reserveCapacity(4000)
+
+        if let url = Bundle(for: ResourceMarker.self).url(forResource: "KMAForecastLocations", withExtension: "tsv"),
+           let data = try? String(contentsOf: url, encoding: .utf8) {
+            for line in data.split(separator: "\n") {
+                var iter = line.split(separator: "\t", maxSplits: 4, omittingEmptySubsequences: false).makeIterator()
+                guard let codeSub = iter.next(),
+                      let provinceSub = iter.next(),
+                      let districtSub = iter.next(),
+                      let placeSub = iter.next(),
+                      iter.next() != nil else { continue }
+
+                let code = String(codeSub)
+                let legacy = legacyMatch(for: code)
+                let id = legacy?.id ?? LocationID(rawValue: "kr.admin.\(code)")
+                guard result[id] == nil else { continue }
+
+                let province = String(provinceSub)
+                let district = String(districtSub)
+                let place = String(placeSub)
+                let districts = splitDistrict(district)
+                var names: [String] = []
+                names.reserveCapacity(4)
+                names.append(province)
+                for part in districts where !part.isEmpty && part != province {
+                    names.append(part)
+                }
+                if !place.isEmpty {
+                    names.append(place)
+                }
+                let fullDisplayName = names.joined(separator: " ")
+                let shortName = computeShortName(names: names, fallback: fullDisplayName)
+                result[id] = ShortNameEntry(fullDisplayName: fullDisplayName, shortName: shortName)
+            }
+        }
+
+        for location in allLocations where result[location.id] == nil {
+            let names = location.displayName.split(separator: " ").map(String.init)
+            result[location.id] = ShortNameEntry(
+                fullDisplayName: location.displayName,
+                shortName: computeShortName(names: names, fallback: location.displayName)
+            )
+        }
+        return result
+    }()
+
+    private static func legacyMatch(for code: String) -> WeatherLocation? {
+        if let direct = legacyByCode[code] {
+            return direct
+        }
+        for predecessor in predecessorCodes(for: code) {
+            if let match = legacyByCode[predecessor] {
+                return match
+            }
+        }
+        return nil
+    }
+
+    /// `shortDisplayName` 및 `location(for:)` 조회를 위해 검색 인덱스(`searchPaths`, 정규식, Unicode 정규화) 없이
+    /// 경량으로 구성되는 행정구역 레코드 테이블.
+    private static let catalogRecords: [CatalogRecord] = {
         let url = Bundle(for: ResourceMarker.self).url(forResource: "KMAForecastLocations", withExtension: "tsv")
         let data = url.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
         var addedIDs = Set<LocationID>()
-        var items: [SearchableItem] = []
-        let districtPattern = /^(.+시)([^ ]+구)$/
+        var records: [CatalogRecord] = []
+        records.reserveCapacity(4000)
 
         for line in data.split(separator: "\n") {
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
             guard fields.count == 8,
                   let lat = Double(fields[4]), let lon = Double(fields[5]),
+                  lat.isFinite, lon.isFinite,
                   let nx = Int(fields[6]), let ny = Int(fields[7]),
-                  let officialGrid = GridCoordinate(nx: nx, ny: ny),
-                  let calculatedGrid = try? KMAGridConverter.grid(latitude: lat, longitude: lon) else { continue }
+                  let officialGrid = GridCoordinate(nx: nx, ny: ny) else { continue }
 
             let code = String(fields[0])
             let province = String(fields[1])
             let district = String(fields[2])
             let place = String(fields[3])
-            let districts = district.wholeMatch(of: districtPattern).map { [String($0.1), String($0.2)] }
-                ?? [district]
+            let districts = splitDistrict(district)
             let names = [province] + districts.filter { !$0.isEmpty && $0 != province }
                 + (place.isEmpty ? [] : [place])
             let predecessors = predecessorCodes(for: code)
@@ -138,27 +214,47 @@ public enum DomesticLocationCatalog {
             let id = legacy?.id ?? LocationID(rawValue: "kr.admin.\(code)")
             guard addedIDs.insert(id).inserted else { continue }
 
-            // 일부 지점은 대표 위경도에서 환산한 격자와 기상청에 등록된 예보 격자가 다르다.
-            let grid = calculatedGrid == officialGrid ? calculatedGrid : officialGrid
             let midTerm = MidTermRegionCatalog.regionCode(forAdministrativeCode: code)
             let location = WeatherLocation(id: id, displayName: names.joined(separator: " "),
-                                           administrativeCode: code, grid: grid, midTermRegion: midTerm)
-            items.append(makeItem(location: location, names: names, legacyName: legacy?.displayName))
+                                           administrativeCode: code, grid: officialGrid, midTermRegion: midTerm)
+            records.append(CatalogRecord(
+                location: location,
+                names: names,
+                shortName: computeShortName(names: names, fallback: location.displayName),
+                legacyName: legacy?.displayName
+            ))
         }
 
         for location in allLocations where !addedIDs.contains(location.id) {
-            items.append(makeItem(location: location, names: location.displayName.split(separator: " ").map(String.init)))
+            let names = location.displayName.split(separator: " ").map(String.init)
+            records.append(CatalogRecord(
+                location: location,
+                names: names,
+                shortName: computeShortName(names: names, fallback: location.displayName),
+                legacyName: nil
+            ))
         }
-        var byFullName: [String: SearchableItem] = [:]
-        for item in items {
-            if let previous = byFullName[item.displayKey],
-               legacyByID[previous.location.id] != nil || legacyByID[item.location.id] == nil { continue }
-            byFullName[item.displayKey] = item
+
+        var byFullName: [String: CatalogRecord] = [:]
+        byFullName.reserveCapacity(records.count)
+        for record in records {
+            let displayKey = fastWhitespaceStrippedKey(record.location.displayName)
+            if let previous = byFullName[displayKey],
+               legacyByID[previous.location.id] != nil || legacyByID[record.location.id] == nil { continue }
+            byFullName[displayKey] = record
         }
         return Array(byFullName.values)
     }()
 
-    private static let searchableByID = Dictionary(uniqueKeysWithValues: searchableItems.map { ($0.location.id, $0) })
+    private static let catalogRecordsByID: [LocationID: CatalogRecord] = Dictionary(
+        uniqueKeysWithValues: catalogRecords.map { ($0.location.id, $0) }
+    )
+
+    private static let searchableItems: [SearchableItem] = {
+        catalogRecords.map { record in
+            makeItem(location: record.location, names: record.names, shortName: record.shortName, legacyName: record.legacyName)
+        }
+    }()
 
     /// 전국 동네예보 행정구역을 조회한다. 빈 검색은 기존 추천 지역을 사용한다.
     public static func search(query: String) -> [WeatherLocation] {
@@ -190,17 +286,17 @@ public enum DomesticLocationCatalog {
     }
 
     public static func location(for id: LocationID) -> WeatherLocation? {
-        legacyByID[id] ?? searchableByID[id]?.location
+        legacyByID[id] ?? catalogRecordsByID[id]?.location
     }
 
     /// 저장하는 이름과 검색 결과의 상위 행정구역은 그대로 유지한다.
     public static func shortDisplayName(for location: WeatherLocation) -> String {
-        guard let item = searchableByID[location.id],
-              location.displayName == item.location.displayName
+        guard let entry = shortNameByID[location.id],
+              location.displayName == entry.fullDisplayName
                   || location.displayName == legacyByID[location.id]?.displayName else {
             return location.displayName
         }
-        return item.shortName
+        return entry.shortName
     }
 
     /// 현재 위치의 기존 대표 격자 매핑은 검색 목록의 확장과 독립적으로 유지한다.
@@ -208,7 +304,37 @@ public enum DomesticLocationCatalog {
         allLocations.first { $0.grid == grid }
     }
 
-    private static func makeItem(location: WeatherLocation, names: [String], legacyName: String? = nil) -> SearchableItem {
+    private static func computeShortName(names: [String], fallback: String) -> String {
+        let leaf = names.last ?? fallback
+        let isMetropolitanName = names.count == 1
+            && ["특별시", "광역시", "특별자치시"].contains(where: { leaf.hasSuffix($0) })
+        return isMetropolitanName ? withoutSuffix(leaf) : leaf
+    }
+
+    private static func splitDistrict(_ district: String) -> [String] {
+        guard district.hasSuffix("구"),
+              let siIndex = district.lastIndex(of: "시"),
+              siIndex > district.startIndex else {
+            return [district]
+        }
+        let afterSi = district.index(after: siIndex)
+        guard afterSi < district.endIndex, !district[afterSi...].contains(" ") else {
+            return [district]
+        }
+        return [String(district[..<afterSi]), String(district[afterSi...])]
+    }
+
+    private static func fastWhitespaceStrippedKey(_ value: String) -> String {
+        if !value.contains(" ") { return value }
+        return value.filter { !$0.isWhitespace }
+    }
+
+    private static func makeItem(
+        location: WeatherLocation,
+        names: [String],
+        shortName: String,
+        legacyName: String? = nil
+    ) -> SearchableItem {
         let variants = names.enumerated().map { index, name in
             nameVariants(name, isProvince: index == 0, code: location.administrativeCode)
         }
@@ -221,10 +347,8 @@ public enum DomesticLocationCatalog {
         paths.remove("")
         if let legacyName { paths.insert(compact(legacyName)) }
         let leaf = names.last ?? location.displayName
-        let isMetropolitanName = names.count == 1
-            && ["특별시", "광역시", "특별자치시"].contains(where: { leaf.hasSuffix($0) })
         return SearchableItem(location: location, displayKey: compact(location.displayName),
-                              shortName: isMetropolitanName ? withoutSuffix(leaf) : leaf,
+                              shortName: shortName,
                               ownName: compact(leaf),
                               ownNames: variants.last ?? [], searchPaths: paths, depth: names.count)
     }
@@ -239,12 +363,34 @@ public enum DomesticLocationCatalog {
                 variants.formUnion(oldNames)
             }
         }
-        if let numberedDong = name.wholeMatch(of: /^(.+?)(?:제)?[0-9]+동$/) {
-            variants.insert(String(numberedDong.1) + "동")
+        if let baseDong = numberedDongBase(name) {
+            variants.insert(baseDong)
         }
         if name == "미추홀구", code?.hasPrefix("28177") == true { variants.insert("남구") }
         variants.remove("")
         return variants
+    }
+
+    private static func numberedDongBase(_ name: String) -> String? {
+        guard name.hasSuffix("동") else { return nil }
+        var idx = name.index(before: name.endIndex)
+        var digitCount = 0
+        while idx > name.startIndex {
+            let prev = name.index(before: idx)
+            let ch = name[prev]
+            if ch.isASCII && ch.isNumber {
+                digitCount += 1
+                idx = prev
+            } else {
+                break
+            }
+        }
+        guard digitCount > 0, idx > name.startIndex else { return nil }
+        let beforeDigits = name.index(before: idx)
+        if name[beforeDigits] == "제", beforeDigits > name.startIndex {
+            idx = beforeDigits
+        }
+        return String(name[..<idx]) + "동"
     }
 
     private static func compact(_ value: String) -> String {

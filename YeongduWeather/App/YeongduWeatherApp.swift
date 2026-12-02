@@ -60,11 +60,12 @@ struct YeongduWeatherApp: App {
                             Task { await viewModel.handleSceneBecameActive() }
                         }
                     case .background:
+                        viewModel.flushPendingSelectionPersistence()
                         if kmaSettings.hasKey {
                             WeatherBackgroundRefreshManager.scheduleNextRefresh(preserveExistingRequest: true)
                         }
                     case .inactive:
-                        break
+                        viewModel.flushPendingSelectionPersistence()
                     @unknown default:
                         break
                     }

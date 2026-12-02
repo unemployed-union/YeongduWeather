@@ -166,6 +166,25 @@ public actor WeatherRepository {
         )
     }
 
+    /// 주어진 지역의 캐시가 최신 정책상 갱신이 필요한지(또는 캐시가 없는지) 확인한다.
+    /// 이미 신선한 캐시가 있으면 스와이프 직후 불필요한 `.loading` 상태 전환을 피하는 데 사용한다.
+    public func needsRefresh(for location: WeatherLocation) -> Bool {
+        let now = clock.now
+        guard let cached = loadCachedEnvelope(for: location.grid) else {
+            return true
+        }
+        let region = location.administrativeCode.flatMap(MidTermRegionCatalog.regionCode(forAdministrativeCode:))
+            ?? location.midTermRegion
+            ?? MidTermRegionCatalog.regionCode(for: location.id)
+        let regionMismatch = (region != nil && region != cached.envelope.snapshot.midTermRegion)
+        return cachePolicy.shouldRefresh(
+            envelope: cached.envelope,
+            at: now,
+            forceRefresh: regionMismatch,
+            baseTimeCalculator: baseTimeCalculator
+        )
+    }
+
     /// 특정 격자의 메모리 및 공유 디스크 스냅샷 삭제 (지역·개인정보 정리 시 사용)
     public func removeCachedWeather(for grid: GridCoordinate) {
         memoryCache[grid] = nil

@@ -69,8 +69,6 @@ struct WeatherBackdrop: View {
                     .opacity(theme.kind == .neutral ? 0 : 1)
 
                 WeatherAtmosphereView(theme: theme, animates: canAnimate)
-                    .id(theme.kind)
-                    .transition(.opacity)
             }
 
             LinearGradient(
@@ -180,6 +178,8 @@ private struct WeatherAtmosphereView: View {
         }
     }
 
+    private static let unitEllipsePath = Path(ellipseIn: CGRect(x: -0.5, y: -0.5, width: 1, height: 1))
+
     private func drawClouds(in context: GraphicsContext, size: CGSize, time: TimeInterval) {
         guard size.width > 0, size.height > 0 else { return }
         let isPartlyCloudy = theme.kind == .partlyCloudyDay || theme.kind == .partlyCloudyNight
@@ -191,27 +191,41 @@ private struct WeatherAtmosphereView: View {
         default: 0.24
         }
 
-        let cloudColor = Color(red: 0.88, green: 0.92, blue: 0.98)
-        let shadowColor = Color(red: 0.10, green: 0.15, blue: 0.24)
+        let cloudShading = vaporShading(for: Color(red: 0.88, green: 0.92, blue: 0.98).opacity(opacity))
+        let shadowShading = vaporShading(for: Color(red: 0.10, green: 0.15, blue: 0.24).opacity(opacity))
         for (index, point) in Self.points.prefix(isPartlyCloudy ? 12 : 26).enumerated() {
             let drift = sin(time / (31 + Double(index % 5)) + point.y * 3) * 0.10
             let x = (point.x * 1.45 - 0.23 + drift) * size.width
             let y = (0.01 + point.y * (isPartlyCloudy ? 0.38 : 0.62)) * size.height
             let width = size.width * (0.33 + point.depth * 0.55)
             let height = min(size.height * (0.06 + point.depth * 0.14), width * 0.57)
-            let color = index.isMultiple(of: 3) ? shadowColor : cloudColor
-            drawVapor(in: context, center: CGPoint(x: x, y: y), width: width, height: height, color: color.opacity(opacity))
+            let shading = index.isMultiple(of: 3) ? shadowShading : cloudShading
+            drawVapor(in: context, center: CGPoint(x: x, y: y), width: width, height: height, shading: shading)
         }
 
         if !isPartlyCloudy {
+            let lowerShading = vaporShading(for: Color(red: 0.88, green: 0.92, blue: 0.98).opacity(opacity * 0.40))
             drawVapor(
                 in: context,
                 center: CGPoint(x: size.width * 0.56, y: size.height * 0.62),
                 width: size.width * 1.65,
                 height: size.height * 0.45,
-                color: cloudColor.opacity(opacity * 0.40)
+                shading: lowerShading
             )
         }
+    }
+
+    private func vaporShading(for color: Color) -> GraphicsContext.Shading {
+        .radialGradient(
+            Gradient(stops: [
+                .init(color: color, location: 0),
+                .init(color: color.opacity(0.55), location: 0.42),
+                .init(color: .clear, location: 1),
+            ]),
+            center: .zero,
+            startRadius: 0,
+            endRadius: 0.5
+        )
     }
 
     private func drawVapor(
@@ -219,24 +233,12 @@ private struct WeatherAtmosphereView: View {
         center: CGPoint,
         width: CGFloat,
         height: CGFloat,
-        color: Color
+        shading: GraphicsContext.Shading
     ) {
         var layer = context
         layer.translateBy(x: center.x, y: center.y)
         layer.scaleBy(x: width, y: height)
-        layer.fill(
-            Path(ellipseIn: CGRect(x: -0.5, y: -0.5, width: 1, height: 1)),
-            with: .radialGradient(
-                Gradient(stops: [
-                    .init(color: color, location: 0),
-                    .init(color: color.opacity(0.55), location: 0.42),
-                    .init(color: .clear, location: 1),
-                ]),
-                center: .zero,
-                startRadius: 0,
-                endRadius: 0.5
-            )
-        )
+        layer.fill(Self.unitEllipsePath, with: shading)
     }
 
     private func drawPrecipitation(in context: GraphicsContext, size: CGSize, time: TimeInterval, snow: Bool) {
