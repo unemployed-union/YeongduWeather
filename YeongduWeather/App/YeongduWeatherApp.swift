@@ -9,6 +9,7 @@ struct YeongduWeatherApp: App {
     private let locationsStore: SavedLocationsStore
     @State private var viewModel: WeatherAppViewModel
     @State private var kmaSettings = KMASettingsModel()
+    @State private var airSettings = AirKoreaSettings()
 
     init() {
         let repo = WeatherServiceFactory.makeRepository(accessMode: .readWrite)
@@ -39,6 +40,7 @@ struct YeongduWeatherApp: App {
                 }
             }
                 .environment(\.kmaSettings, kmaSettings)
+                .environment(\.airKoreaSettings, airSettings)
                 .onOpenURL { url in
                     guard kmaSettings.hasKey else { return }
                     Task { await viewModel.handleDeepLink(url) }
@@ -72,10 +74,15 @@ struct YeongduWeatherApp: App {
                 }
         }
         .backgroundTask(.appRefresh(WeatherBackgroundRefreshManager.taskIdentifier)) {
-            await WeatherBackgroundRefreshManager.handleAppRefreshTask(
+            async let weather: Bool = WeatherBackgroundRefreshManager.handleAppRefreshTask(
                 repository: repository,
                 locationsStore: locationsStore
             )
+            let air = AirKoreaConfiguration.load()
+            if air.enabled, let target = AirQualityLocation.selected(in: locationsStore.load()) {
+                _ = await AirKoreaRepository.shared.airQuality(for: target, configuration: air)
+            }
+            _ = await weather
         }
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct CurrentLocationAdministrativeName: Codable, Equatable, Sendable {
+public struct CurrentLocationAdministrativeName: Codable, Hashable, Sendable {
     private let parts: [String]
     let legacy: String
 
@@ -43,13 +43,20 @@ public struct CurrentLocationWeatherContext: Codable, Equatable, Sendable {
     public let isReducedAccuracy: Bool
     public let resolvedAt: Date
     public let administrativeName: CurrentLocationAdministrativeName?
+    // Used during a live session only. The saved context remains coarse.
+    public private(set) var coordinate: Coordinate2D? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case location, isReducedAccuracy, resolvedAt, administrativeName
+    }
 
     public init(location: WeatherLocation, isReducedAccuracy: Bool, resolvedAt: Date,
-                administrativeName: CurrentLocationAdministrativeName? = nil) {
+                administrativeName: CurrentLocationAdministrativeName? = nil, coordinate: Coordinate2D? = nil) {
         self.location = location
         self.isReducedAccuracy = isReducedAccuracy
         self.resolvedAt = resolvedAt
         self.administrativeName = administrativeName
+        self.coordinate = coordinate
     }
 
     public func displayName(for style: CurrentLocationNameStyle?) -> String {

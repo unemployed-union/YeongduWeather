@@ -1,5 +1,14 @@
 # YeongduWeather 인수인계
 
+## 에어코리아 미세먼지·초미세먼지
+
+2026-12-02 (KST). 설정에서 켜는 선택 기능이다. 공공데이터포털에서 에어코리아 대기오염정보 및 측정소정보에 각각 활용 신청한다. 앱의 **설정 → 데이터 및 캐시 → 에어코리아**에서 기존 일반 키 재사용 또는 별도 키를 선택하고 두 서비스 연결을 확인한다. 별도 키는 두 서비스가 승인된 경우 독립 Keychain 항목에 저장한다.
+
+- `AirKoreaProvider.swift`는 2026-06-30 기술문서에 따라 측정소 WGS84 1.1 버전, 실시간 관측 1.4 버전, 일별·PM2.5 주간 예보를 연동한다. 좌표 거리가 20km 이하인 후보에서 도시대기와 PM10·PM2.5 지원을 우선하고 점검·결측 시 최대 3개 후보를 순서대로 확인한다.
+- `AirKoreaRepository.swift`는 기존 원자적 JSON 저장을 재사용한다. 관측 1시간, 일별 예보 3시간, 주간 6시간, 측정소 목록 7일의 독립 캐시와 메모리 지점 매핑을 유지한다. 앱 선택 페이지의 350ms 안정화 후 관측을 갱신하고, 기존 백그라운드 작업 기회에는 선택 지역 1곳만 시도한다. 90분 이후 오래된 자료를 명시한다.
+- `AirQualityView.swift`는 기존 Weather Card와 차트 시간 선택 오버레이를 사용한다. 1시간 관측 농도 등급과 권역 일평균 예보 등급을 구분하며 관측 결측은 빈 구간으로 유지한다. 선택 옵션은 `AirKoreaSettingsView.swift`에 연결했다. 정확한 현재 위치 좌표는 세션에서만 사용한다.
+- 검증 명령은 `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 및 `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`이다. iPhone 18 Pro 시뮬레이터에서 신규 5개를 포함한 전체 63개 테스트가 통과했고, 앱·위젯의 서명 없는 기기용 Release 빌드가 성공했다. 별도 번들의 고정 응답 UI 테스트에서 기존 대시보드, 미세먼지 카드, 상세 열기, PM10·PM2.5 세그먼트 전환을 확인했다(`/tmp/yeongdu-air-ui.xcresult`). 실제 승인 키를 이용한 응답, 실기기 위치·백그라운드 갱신, Instruments 프레임 시간은 별도 검증 범위다.
+
 ## TestFlight 암호화 수출 규정(`ITSAppUsesNonExemptEncryption`) 설정
 
 2026-12-02 (KST). TestFlight 업로드 시 반복적으로 표시되던 Missing Compliance 및 암호화 수출 규정 질문을 해소하기 위해 앱·Widget Extension·외부 의존성의 암호화 사용 내역을 점검하고 `ITSAppUsesNonExemptEncryption = false`를 반영했다.

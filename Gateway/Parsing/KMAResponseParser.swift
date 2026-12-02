@@ -149,6 +149,10 @@ private struct KMAItemsContainer<Item: Decodable>: Decodable {
             }
         }
 
+        if let array = try? decoder.singleValueContainer().decode([Item].self) {
+            self.itemList = array
+            return
+        }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if container.contains(.item) {
             if (try? container.decodeNil(forKey: .item)) == true {

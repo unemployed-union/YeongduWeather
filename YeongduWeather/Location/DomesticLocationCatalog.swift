@@ -110,6 +110,7 @@ public enum DomesticLocationCatalog {
         let names: [String]
         let shortName: String
         let legacyName: String?
+        var coordinate: Coordinate2D? = nil
     }
 
     private struct ShortNameEntry: Sendable {
@@ -221,7 +222,8 @@ public enum DomesticLocationCatalog {
                 location: location,
                 names: names,
                 shortName: computeShortName(names: names, fallback: location.displayName),
-                legacyName: legacy?.displayName
+                legacyName: legacy?.displayName,
+                coordinate: try? Coordinate2D(latitude: lat, longitude: lon)
             ))
         }
 
@@ -287,6 +289,10 @@ public enum DomesticLocationCatalog {
 
     public static func location(for id: LocationID) -> WeatherLocation? {
         legacyByID[id] ?? catalogRecordsByID[id]?.location
+    }
+
+    static func representativeCoordinate(for id: LocationID) -> Coordinate2D? {
+        catalogRecordsByID[id]?.coordinate
     }
 
     /// 저장하는 이름과 검색 결과의 상위 행정구역은 그대로 유지한다.

@@ -137,7 +137,8 @@ public final class CoreLocationWeatherProvider: NSObject, CurrentLocationProvidi
             location: weatherLocation,
             isReducedAccuracy: reduced,
             resolvedAt: now,
-            administrativeName: administrativeName
+            administrativeName: administrativeName,
+            coordinate: try? Coordinate2D(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
         )
     }
 

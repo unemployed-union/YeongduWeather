@@ -32,7 +32,8 @@ public struct WeatherDashboardView: View {
                         viewModel: viewModel,
                         bottomSafeAreaInset: geometry.safeAreaInsets.bottom,
                         safeTop: safeTop,
-                        isWithinActiveWindow: abs(index - selectedIndex) <= 2
+                        isWithinActiveWindow: abs(index - selectedIndex) <= 2,
+                        isSelectedForAirQuality: index == selectedIndex
                     )
                     .frame(height: viewportHeight)
                     .tag(page)
@@ -83,6 +84,7 @@ public struct LocationWeatherPageView: View {
     private let bottomSafeAreaInset: CGFloat
     private let safeTop: CGFloat?
     private let isWithinActiveWindow: Bool
+    private let isSelectedForAirQuality: Bool
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -95,13 +97,15 @@ public struct LocationWeatherPageView: View {
         viewModel: WeatherAppViewModel,
         bottomSafeAreaInset: CGFloat = 0,
         safeTop: CGFloat? = nil,
-        isWithinActiveWindow: Bool = true
+        isWithinActiveWindow: Bool = true,
+        isSelectedForAirQuality: Bool = false
     ) {
         self.page = page
         self.viewModel = viewModel
         self.bottomSafeAreaInset = bottomSafeAreaInset
         self.safeTop = safeTop
         self.isWithinActiveWindow = isWithinActiveWindow
+        self.isSelectedForAirQuality = isSelectedForAirQuality
     }
 
     private var phase: PageWeatherLoadPhase {
@@ -216,6 +220,12 @@ public struct LocationWeatherPageView: View {
             }
         )
         content.presentDetail = { viewModel.dashboardDetailRequest = $0 }
+        if let location = viewModel.location(for: page) {
+            let current = page == .currentLocation ? viewModel.currentLocationContext : nil
+            content.airQualityLocation = AirQualityLocation(location: location, coordinate: current?.coordinate,
+                                                            administrativeName: current?.administrativeName)
+            content.isSelectedForAirQuality = isSelectedForAirQuality
+        }
         return content
     }
 
@@ -378,6 +388,8 @@ public struct WeatherPageContentStack: View {
     public let result: WeatherLoadResult
     public let onHeroScroll: ((Bool) -> Void)?
     var presentDetail: ((ForecastDetailRequest) -> Void)?
+    var airQualityLocation: AirQualityLocation?
+    var isSelectedForAirQuality = false
     @State private var detailRequest: ForecastDetailRequest?
     @Environment(\.weatherPreferences) private var preferences
 
@@ -416,6 +428,11 @@ public struct WeatherPageContentStack: View {
 
             WeatherMetricsGridView(result: result) { topic, time in
                 openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
+            }
+
+            if let airQualityLocation {
+                AirQualityCard(target: airQualityLocation, title: locationName, isSelected: isSelectedForAirQuality)
+                    .id(airQualityLocation.location.id)
             }
         }
         .environment(\.weatherCardTint, cardTint)

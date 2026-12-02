@@ -86,27 +86,10 @@ struct ForecastDetailChart: View {
                     }
                 }
             }
-            .chartOverlay { proxy in
-                GeometryReader { geometry in
-                    if let plot = proxy.plotFrame {
-                        let frame = geometry[plot]
-                        Rectangle()
-                            .fill(.clear)
-                            .contentShape(Rectangle())
-                            .gesture(SpatialTapGesture().onEnded { event in
-                                select(at: event.location.x, width: frame.width, proxy: proxy)
-                            })
-                            .simultaneousGesture(
-                                DragGesture(minimumDistance: 8)
-                                    .onChanged { event in
-                                        guard abs(event.translation.width) > abs(event.translation.height) else { return }
-                                        select(at: event.location.x, width: frame.width, proxy: proxy)
-                                    }
-                            )
-                            .frame(width: frame.width, height: frame.height)
-                            .position(x: frame.midX, y: frame.midY)
-                    }
-                }
+            .weatherChartScrubbing { time in
+                guard (day.start..<day.end).contains(time),
+                      let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
+                onSelect(point)
             }
             .frame(height: min(plotHeight, 280))
             .accessibilityElement(children: .ignore)
@@ -279,13 +262,6 @@ struct ForecastDetailChart: View {
         return WeatherSceneTheme.color(forTemperatureCelsius: celsius)
     }
 
-    private func select(at x: CGFloat, width: CGFloat, proxy: ChartProxy) {
-        guard x >= 0, x < width,
-              let time: Date = proxy.value(atX: x), (day.start..<day.end).contains(time),
-              let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
-        onSelect(point)
-    }
-
     private func axisLabel(_ value: Double) -> String {
         let number = value.formatted(.number.precision(.fractionLength(0...1)))
         return number + (metric.isTemperature ? "°" : unit)
@@ -295,5 +271,35 @@ struct ForecastDetailChart: View {
         guard let selected else { return "조절하여 제공 시각을 선택하세요" }
         let label = selected.reading.sourceLabel(for: metric)
         return "\(WeatherPresentationFormatter.clockHMStringKST(for: selected.id)) \(label), \(axisLabel(selected.value))"
+    }
+}
+
+
+extension View {
+    func weatherChartScrubbing(onSelect: @escaping (Date) -> Void) -> some View {
+        chartOverlay { proxy in
+            GeometryReader { geometry in
+                if let plot = proxy.plotFrame {
+                    let frame = geometry[plot]
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .gesture(SpatialTapGesture().onEnded { event in select(event.location.x, width: frame.width, proxy: proxy, onSelect: onSelect) })
+                        .simultaneousGesture(
+                            DragGesture(minimumDistance: 8).onChanged { event in
+                                guard abs(event.translation.width) > abs(event.translation.height) else { return }
+                                select(event.location.x, width: frame.width, proxy: proxy, onSelect: onSelect)
+                            }
+                        )
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                }
+            }
+        }
+    }
+
+    private func select(_ x: CGFloat, width: CGFloat, proxy: ChartProxy, onSelect: (Date) -> Void) {
+        guard x >= 0, x < width, let time: Date = proxy.value(atX: x) else { return }
+        onSelect(time)
     }
 }

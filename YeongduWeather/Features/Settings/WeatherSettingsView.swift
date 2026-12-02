@@ -7,6 +7,7 @@ public struct WeatherSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.kmaSettings) private var kmaSettings
+    @Environment(\.airKoreaSettings) private var airSettings
     @State private var didClearCaches = false
 
     public init(viewModel: WeatherAppViewModel) {
@@ -100,6 +101,14 @@ public struct WeatherSettingsView: View {
                             KMAWarningsView()
                         } label: {
                             Label("전국 기상특보 발표 목록", systemImage: "exclamationmark.triangle")
+                        }
+                    }
+
+                    if let airSettings {
+                        NavigationLink {
+                            AirKoreaSettingsView(settings: airSettings)
+                        } label: {
+                            Label("에어코리아", systemImage: "aqi.medium")
                         }
                     }
 

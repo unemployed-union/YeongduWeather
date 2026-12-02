@@ -686,7 +686,8 @@ public final class WeatherAppViewModel {
                 ),
                 isReducedAccuracy: resolved.isReducedAccuracy,
                 resolvedAt: resolved.resolvedAt,
-                administrativeName: previous.administrativeName
+                administrativeName: previous.administrativeName,
+                coordinate: resolved.coordinate
             )
         } else {
             nextContext = resolved

@@ -233,6 +233,10 @@ struct KMAKeychainStore: KMACredentialProviding {
 
     func save(_ candidate: CandidateKMACredential, validatedBy report: KMAConnectionReport) throws {
         guard report.statuses[.short] == .connected else { throw StoreError.unverifiedKey }
+        try saveValidatedPortalKey(candidate)
+    }
+
+    func saveValidatedPortalKey(_ candidate: CandidateKMACredential) throws {
         let data = Data(candidate.value.utf8)
         let update: [String: Any] = [
             kSecValueData as String: data,
