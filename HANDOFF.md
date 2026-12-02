@@ -1,5 +1,18 @@
 # YeongduWeather 인수인계
 
+## TestFlight 암호화 수출 규정(`ITSAppUsesNonExemptEncryption`) 설정
+
+2026-12-02 (KST). TestFlight 업로드 시 반복적으로 표시되던 Missing Compliance 및 암호화 수출 규정 질문을 해소하기 위해 앱·Widget Extension·외부 의존성의 암호화 사용 내역을 점검하고 `ITSAppUsesNonExemptEncryption = false`를 반영했다.
+
+- **암호화 사용 점검 결과**
+  - 외부 라이브러리·프로젝트 생성 도구(`Package.swift`, `project.yml`) 없음.
+  - Apple 시스템 제공 HTTPS(`URLSession`), Keychain(`Security`), 단방향 해시(`CryptoKit.SHA256.hash`)만 사용하며 비면제(Non-Exempt) 암호화는 사용하지 않는다.
+- **주요 변경 및 검증 결과**
+  - `YeongduWeather/Info.plist`에 `ITSAppUsesNonExemptEncryption` Boolean `false`를 추가했다. Debug/Release 모두 동일 `INFOPLIST_FILE`을 참조하며 중복·충돌하는 Build Settings(`INFOPLIST_KEY_ITSAppUsesNonExemptEncryption`)는 없다.
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+  - 빌드 산출물 `Release-iphoneos/YeongduWeather.app/Info.plist`에서 `plutil -extract ITSAppUsesNonExemptEncryption xml1 -o -` 실행 결과 `<false/>` (Boolean `false`) 포함을 확인했다.
+- **미검증 사항**: 실제 App Store Connect / TestFlight 업로드 시 규정 질문 미표시 여부는 사용자 업로드 단계에서 확인한다.
+
 ## 날짜별 상세 화면 체감온도 최저·최고 범위 표시 전환
 
 2026-12-02 (KST). 리팩터링 이후 날짜별 상세 날씨 화면(`ForecastDetailView`)에서 체감온도 선 그래프가 실제 기온 그래프와 유사하게 보이던 문제를 점검하고, 체감온도 선택 시 기존 중기예보의 최저·최고 기온 범위 표시 컴포넌트(`TemperatureRangeBarView`)를 재사용하도록 변경했다.
