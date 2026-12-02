@@ -292,33 +292,35 @@ public struct TemperatureRangeBarView: View {
                 with: .color(Color.black.opacity(0.22))
             )
 
-            if let span = overallSpan,
-               let dMin = dayMin,
+            if let dMin = dayMin,
                let dMax = dayMax,
-               span.max > span.min {
-                let denom = span.max - span.min
-                let startRatio = min(max(0, (dMin - span.min) / denom), 1)
-                let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
-                let activeWidth = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
-                let startX = min(totalWidth * startRatio, totalWidth - activeWidth)
-                let activeRect = CGRect(x: startX, y: barY, width: activeWidth, height: barHeight)
+               let segment = TemperatureRangeBarGeometry.activeSegment(
+                   dayMin: dMin,
+                   dayMax: dMax,
+                   overallSpan: overallSpan,
+                   totalWidth: totalWidth,
+                   minimumWidth: barHeight
+               ) {
+                let activeRect = CGRect(x: segment.startX, y: barY, width: segment.width, height: barHeight)
                 let colors = WeatherSceneTheme.temperatureBarColors(minCelsius: dMin, maxCelsius: dMax)
 
                 context.fill(
                     Path(roundedRect: activeRect, cornerRadius: cornerRadius),
                     with: .linearGradient(
                         Gradient(colors: colors),
-                        startPoint: CGPoint(x: startX, y: size.height * 0.5),
-                        endPoint: CGPoint(x: startX + activeWidth, y: size.height * 0.5)
+                        startPoint: CGPoint(x: segment.startX, y: size.height * 0.5),
+                        endPoint: CGPoint(x: segment.startX + segment.width, y: size.height * 0.5)
                     )
                 )
             }
 
-            if let span = overallSpan, span.max > span.min, let currentTemperature {
-                let denom = span.max - span.min
-                let currentRatio = min(max(0, (currentTemperature - span.min) / denom), 1)
-                let dotDiameter = min(barHeight + 4, totalWidth)
-                let dotCenterX = min(max(dotDiameter * 0.5, totalWidth * currentRatio), totalWidth - dotDiameter * 0.5)
+            let dotDiameter = min(barHeight + 4, totalWidth)
+            if let dotCenterX = TemperatureRangeBarGeometry.indicatorCenterX(
+                value: currentTemperature,
+                overallSpan: overallSpan,
+                totalWidth: totalWidth,
+                diameter: dotDiameter
+            ) {
                 let dotRect = CGRect(
                     x: dotCenterX - dotDiameter * 0.5,
                     y: (size.height - dotDiameter) * 0.5,

@@ -411,6 +411,107 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
         }
         return value.flatMap { $0.isFinite ? $0 : nil }
     }
+
+    func formattedNumericValue(_ value: Double, preferences: WeatherPreferences) -> String {
+        if isTemperature {
+            return "\(Int(value.rounded()))°"
+        }
+        return value.formatted(.number.precision(.fractionLength(0...1))) + unit(in: preferences)
+    }
+
+    func formattedValueText(in reading: ForecastDetailReading, preferences: WeatherPreferences) -> String? {
+        if let value = numericValue(in: reading, preferences: preferences) {
+            return formattedNumericValue(value, preferences: preferences)
+        }
+        switch self {
+        case .precipitation where reading.precipitation.isAvailable:
+            return WeatherPresentationFormatter.precipitationText(reading.precipitation)
+        case .wind where reading.wind.speed != .unavailable:
+            return WeatherPresentationFormatter.windSpeedText(reading.wind.speed, unit: preferences.windSpeedUnit)
+        case .wind where reading.wind.directionDegrees != nil:
+            return WeatherPresentationFormatter.windDirectionSummary(reading.wind)
+        case .snow:
+            if case .forecast(let slot) = reading, slot.hourlySnowfall.isAvailable {
+                return WeatherPresentationFormatter.snowfallText(slot.hourlySnowfall)
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    func emptyStateMessage(on day: ForecastDetailDay) -> String {
+        if day.hourly.isEmpty && day.daily != nil && day.observation == nil {
+            if self == .apparent {
+                return "중기예보 구간에는 시간별 기온·풍속·습도가 제공되지 않아 체감온도를 표시하지 않습니다."
+            }
+            return "이 날짜에는 일별 예보만 제공됩니다."
+        }
+        return self == .apparent ? "이 날짜의 체감온도 자료가 없습니다." : "시간별 수치 자료가 없습니다."
+    }
+}
+
+extension ForecastDetailData {
+    func representativeReading(
+        for metric: ForecastDetailMetric,
+        on day: ForecastDetailDay,
+        category: ForecastDetailTopic,
+        preferences: WeatherPreferences
+    ) -> ForecastDetailReading? {
+        let isToday = day.start == today
+        if isToday, let current = visibleCurrent {
+            let reading = ForecastDetailReading.observed(current)
+            if metric.formattedValueText(in: reading, preferences: preferences) != nil {
+                return reading
+            }
+        }
+        let target = isToday ? referenceDate : day.start.addingTimeInterval(43_200)
+        let readings = day.hourly.map(ForecastDetailReading.forecast)
+            + (isToday ? [] : day.observation.map { [.observed($0)] } ?? [])
+        let usable = readings.filter { metric.formattedValueText(in: $0, preferences: preferences) != nil }
+        let nearest = usable.min { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }
+        if !isToday { return nearest }
+        if let nearest, abs(nearest.date.timeIntervalSince(target)) <= 3600 { return nearest }
+        if category == .conditions, let current = visibleCurrent { return .observed(current) }
+        return nil
+    }
+
+    func collectedProvenances(
+        for day: ForecastDetailDay,
+        category: ForecastDetailTopic,
+        temperatureMetric: ForecastDetailMetric,
+        preferences: WeatherPreferences
+    ) -> [DataProvenance] {
+        switch category {
+        case .outlook:
+            return outlook.map { [$0.provenance] } ?? []
+        case .lightning:
+            return day.hourly
+                .filter { $0.condition.lightning?.forecastText != nil }
+                .map(\.primaryProvenance)
+        default:
+            let metrics = category.metrics.map { $0 == .temperature ? temperatureMetric : $0 }
+            var dailySources: [DataProvenance] = []
+            if let daily = day.daily {
+                if metrics.contains(.temperature) {
+                    dailySources += [daily.minTemperature?.provenance, daily.maxTemperature?.provenance].compactMap { $0 }
+                }
+                if metrics.contains(.probability) || category == .conditions {
+                    dailySources += daily.provenances.filter {
+                        $0.product == .midTermLandForecast || $0.product == .shortTermForecast
+                    }
+                }
+            }
+            let skySource = category == .conditions ? day.observation?.condition.skyProvenance.map { [$0] } ?? [] : []
+            let readings = day.hourly.map(ForecastDetailReading.forecast)
+                + (day.observation.map { [.observed($0)] } ?? [])
+            return dailySources + skySource + metrics.flatMap { metric in
+                readings
+                    .filter { metric.formattedValueText(in: $0, preferences: preferences) != nil }
+                    .flatMap { $0.sources(for: metric) }
+            }
+        }
+    }
 }
 
 extension WindVector {

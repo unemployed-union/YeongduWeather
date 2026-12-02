@@ -39,33 +39,8 @@ struct SmallWeatherWidgetView: View {
     @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
-        switch entry.contentState {
-        case .loaded(let weather):
+        HomeWidgetContentContainer(entry: entry, isCompactFallback: true) { weather in
             loadedContent(weather)
-        case .needsLocationAuthorization(let message):
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: true,
-                icon: "location.circle.fill",
-                message: message,
-                isCompact: true
-            )
-        case .needsAPIKey:
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: false,
-                icon: "key",
-                message: "앱에서 API 키를 등록해 주세요.",
-                isCompact: true
-            )
-        case .unavailable(let message):
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: entry.isCurrentLocation,
-                icon: "cloud.slash.fill",
-                message: message,
-                isCompact: true
-            )
         }
     }
 
@@ -94,7 +69,13 @@ struct SmallWeatherWidgetView: View {
                 .foregroundStyle(renderingMode == .fullColor ? .white.opacity(0.95) : .primary)
                 .lineLimit(1)
 
-            Text(highLowString(weather))
+            Text(
+                WeatherPresentationFormatter.highLowSummaryText(
+                    highCelsius: weather.highTemperatureCelsius,
+                    lowCelsius: weather.lowTemperatureCelsius,
+                    unit: entry.temperatureUnit
+                )
+            )
                 .font(.caption.weight(.medium))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.86))
@@ -104,12 +85,6 @@ struct SmallWeatherWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
-
-    private func highLowString(_ weather: ProjectedWidgetWeather) -> String {
-        let hi = WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)
-        let lo = WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit)
-        return "최고:\(hi) 최저:\(lo)"
-    }
 }
 
 // MARK: - Medium 홈 화면 위젯
@@ -118,8 +93,7 @@ struct MediumWeatherWidgetView: View {
     let entry: WeatherWidgetEntry
 
     var body: some View {
-        switch entry.contentState {
-        case .loaded(let weather):
+        HomeWidgetContentContainer(entry: entry, isCompactFallback: false) { weather in
             VStack(alignment: .leading, spacing: 6) {
                 WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 36)
 
@@ -133,32 +107,6 @@ struct MediumWeatherWidgetView: View {
                 )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-
-        case .needsLocationAuthorization(let message):
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: true,
-                icon: "location.circle.fill",
-                message: message,
-                isCompact: false
-            )
-
-        case .needsAPIKey:
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: false,
-                icon: "key",
-                message: "앱에서 API 키를 등록해 주세요.",
-                isCompact: false
-            )
-        case .unavailable(let message):
-            HomeWidgetFallbackStateView(
-                title: entry.locationTitle,
-                isCurrentLocation: entry.isCurrentLocation,
-                icon: "cloud.slash.fill",
-                message: message,
-                isCompact: false
-            )
         }
     }
 }
@@ -169,8 +117,7 @@ struct LargeWeatherWidgetView: View {
     let entry: WeatherWidgetEntry
 
     var body: some View {
-        switch entry.contentState {
-        case .loaded(let weather):
+        HomeWidgetContentContainer(entry: entry, isCompactFallback: false) { weather in
             VStack(alignment: .leading, spacing: 8) {
                 WidgetWideSummaryHeader(entry: entry, weather: weather, temperatureSize: 44)
 
@@ -193,23 +140,34 @@ struct LargeWeatherWidgetView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+}
 
+private struct HomeWidgetContentContainer<LoadedContent: View>: View {
+    let entry: WeatherWidgetEntry
+    let isCompactFallback: Bool
+    @ViewBuilder let loadedContent: (ProjectedWidgetWeather) -> LoadedContent
+
+    var body: some View {
+        switch entry.contentState {
+        case .loaded(let weather):
+            loadedContent(weather)
         case .needsLocationAuthorization(let message):
             HomeWidgetFallbackStateView(
                 title: entry.locationTitle,
                 isCurrentLocation: true,
                 icon: "location.circle.fill",
                 message: message,
-                isCompact: false
+                isCompact: isCompactFallback
             )
-
         case .needsAPIKey:
             HomeWidgetFallbackStateView(
                 title: entry.locationTitle,
                 isCurrentLocation: false,
                 icon: "key",
                 message: "앱에서 API 키를 등록해 주세요.",
-                isCompact: false
+                isCompact: isCompactFallback
             )
         case .unavailable(let message):
             HomeWidgetFallbackStateView(
@@ -217,7 +175,7 @@ struct LargeWeatherWidgetView: View {
                 isCurrentLocation: entry.isCurrentLocation,
                 icon: "cloud.slash.fill",
                 message: message,
-                isCompact: false
+                isCompact: isCompactFallback
             )
         }
     }
@@ -307,7 +265,13 @@ private struct WidgetWideSummaryHeader: View {
                     .foregroundStyle(.white.opacity(0.95))
                     .lineLimit(1)
 
-                Text("최고:\(WeatherPresentationFormatter.degreeText(weather.highTemperatureCelsius, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(weather.lowTemperatureCelsius, unit: entry.temperatureUnit))")
+                Text(
+                    WeatherPresentationFormatter.highLowSummaryText(
+                        highCelsius: weather.highTemperatureCelsius,
+                        lowCelsius: weather.lowTemperatureCelsius,
+                        unit: entry.temperatureUnit
+                    )
+                )
                     .font(.caption.weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.white.opacity(0.86))
@@ -475,16 +439,15 @@ private struct WidgetCompactTemperatureBar: View {
                     .fill(Color.white.opacity(0.2))
                     .frame(height: barHeight)
 
-                if let span = overallSpan,
-                   let dMin = dayMin,
+                if let dMin = dayMin,
                    let dMax = dayMax,
-                   span.max > span.min {
-                    let denom = span.max - span.min
-                    let startRatio = min(max(0, (dMin - span.min) / denom), 1)
-                    let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
-                    let width = min(totalWidth, max(barHeight, totalWidth * (endRatio - startRatio)))
-                    let startX = min(totalWidth * startRatio, totalWidth - width)
-
+                   let segment = TemperatureRangeBarGeometry.activeSegment(
+                       dayMin: dMin,
+                       dayMax: dMax,
+                       overallSpan: overallSpan,
+                       totalWidth: totalWidth,
+                       minimumWidth: barHeight
+                   ) {
                     Capsule()
                         .fill(
                             renderingMode == .fullColor
@@ -498,9 +461,8 @@ private struct WidgetCompactTemperatureBar: View {
                                 : AnyShapeStyle(Color.white.opacity(0.85))
                         )
                         .widgetAccentable()
-                        .frame(width: width, height: barHeight)
-                        .offset(x: startX)
-
+                        .frame(width: segment.width, height: barHeight)
+                        .offset(x: segment.startX)
                 }
             }
         }

@@ -411,7 +411,7 @@ private struct LocationSearchPreviewSheet: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     if let loadedResult {
-                        WeatherWeatherContentStack(
+                        WeatherPageContentStack(
                             locationName: location.displayName,
                             isCurrentLocation: false,
                             isReducedAccuracy: false,

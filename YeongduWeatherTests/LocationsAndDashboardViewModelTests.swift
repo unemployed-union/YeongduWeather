@@ -181,6 +181,24 @@ struct LocationsAndDashboardViewModelTests {
         #expect(ForecastDetailTopic(deepLinkMetric: .wind) == .wind)
         #expect(ForecastDetailTopic(deepLinkMetric: .hourly) == .conditions)
         #expect(ForecastDetailTopic(deepLinkMetric: .conditions) == nil)
+
+        // 앱·위젯 공용 일별 기온 범위 막대 기하 계산 검증
+        let seg = try #require(TemperatureRangeBarGeometry.activeSegment(
+            dayMin: 0,
+            dayMax: 10,
+            overallSpan: (-10, 10),
+            totalWidth: 100,
+            minimumWidth: 6
+        ))
+        #expect(abs(seg.startX - 50) < 0.001)
+        #expect(abs(seg.width - 50) < 0.001)
+        let clampedDot = try #require(TemperatureRangeBarGeometry.indicatorCenterX(
+            value: 25,
+            overallSpan: (-10, 10),
+            totalWidth: 100,
+            diameter: 10
+        ))
+        #expect(abs(clampedDot - 95) < 0.001)
     }
 
     @Test("온도·풍속 단위 변환, 설정 저장소 복원 및 위젯 리로드 알림 검증")

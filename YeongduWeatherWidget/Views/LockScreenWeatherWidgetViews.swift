@@ -206,7 +206,11 @@ struct RectangularAccessoryWeatherView: View {
         let low = entry.lockScreenMetric == nil
             ? weather.lowTemperatureCelsius
             : (weather.todayForecast?.minTemperature?.valueCelsius ?? weather.lowTemperatureCelsius)
-        let highLowText = "최고:\(WeatherPresentationFormatter.degreeText(high, unit: entry.temperatureUnit)) 최저:\(WeatherPresentationFormatter.degreeText(low, unit: entry.temperatureUnit))"
+        let highLowText = WeatherPresentationFormatter.highLowSummaryText(
+            highCelsius: high,
+            lowCelsius: low,
+            unit: entry.temperatureUnit
+        )
 
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {

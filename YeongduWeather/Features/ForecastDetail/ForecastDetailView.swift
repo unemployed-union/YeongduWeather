@@ -124,7 +124,7 @@ struct ForecastDetailView: View {
                             selectedMetric = nil
                         } label: {
                             VStack(spacing: 4) {
-                                Text(weekday(date)).font(.caption.weight(.medium))
+                                Text(WeatherPresentationFormatter.koreanWeekdayKST(for: date)).font(.caption.weight(.medium))
                                 Text(KMACalendar.gregorianKST.component(.day, from: date), format: .number)
                                     .font(.callout.weight(.semibold).monospacedDigit())
                                     .padding(6)
@@ -142,7 +142,7 @@ struct ForecastDetailView: View {
                         .disabled(!available)
                         .opacity(available ? 1 : 0.42)
                         .id(date)
-                        .accessibilityLabel(fullDate(date) + (today ? ", 오늘" : "") + (available ? "" : ", 데이터 없음"))
+                        .accessibilityLabel(WeatherPresentationFormatter.fullDateKST(for: date) + (today ? ", 오늘" : "") + (available ? "" : ", 데이터 없음"))
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityIdentifier("forecast-date-\(KMACalendar.isoDateStringKST(for: date))")
                     }
@@ -164,12 +164,17 @@ struct ForecastDetailView: View {
         let metric = selectedMetric ?? (baseMetric == .temperature ? temperatureMetric : baseMetric)
         let samples = day.samples(for: metric, preferences: preferences)
         let picked = selectedTime.flatMap { time in samples.first { $0.id == time } }
-        let representative = representativeReading(for: metric, on: day)
+        let representative = request.data.representativeReading(
+            for: metric,
+            on: day,
+            category: category,
+            preferences: preferences
+        )
         let reading = picked?.reading ?? selectedTime.flatMap { time in
             if let observation = day.observation, observation.observedAt == time { return .observed(observation) }
             return day.hourly.first { $0.validAt == time }.map(ForecastDetailReading.forecast)
         } ?? representative
-        let value = reading.flatMap { valueText(for: metric, in: $0) }
+        let value = reading.flatMap { metric.formattedValueText(in: $0, preferences: preferences) }
         let condition = reading?.condition ?? day.representativeCondition
         let iconTime = reading?.date ?? day.start.addingTimeInterval(43_200)
 
@@ -178,11 +183,11 @@ struct ForecastDetailView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(request.locationName).font(.headline)
                     Spacer(minLength: 8)
-                    Text(fullDate(day.start)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(request.locationName).font(.headline)
-                    Text(fullDate(day.start)).font(.subheadline).foregroundStyle(.secondary)
+                    Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             if day.hasData {
@@ -257,7 +262,7 @@ struct ForecastDetailView: View {
         } else {
             let values = day.samples(for: metric, preferences: preferences).map(\.value)
             if let low = values.min(), let high = values.max() {
-                Text("제공 시각 기준 최고 \(formatted(high, metric: metric)) · 최저 \(formatted(low, metric: metric))")
+                Text("제공 시각 기준 최고 \(metric.formattedNumericValue(high, preferences: preferences)) · 최저 \(metric.formattedNumericValue(low, preferences: preferences))")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }
@@ -288,10 +293,10 @@ struct ForecastDetailView: View {
                 }
             }
             if let high = samples.map(\.value).max(), metric == .wind || metric == .wave {
-                Text("제공 시각 기준 최대 \(formatted(high, metric: metric))").font(.subheadline)
+                Text("제공 시각 기준 최대 \(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
             }
             if metric == .humidity, let low = samples.map(\.value).min(), let high = samples.map(\.value).max() {
-                Text("제공 시각 기준 \(formatted(low, metric: metric))~\(formatted(high, metric: metric))").font(.subheadline)
+                Text("제공 시각 기준 \(metric.formattedNumericValue(low, preferences: preferences))~\(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
             }
             if !samples.isEmpty {
                 ForecastDetailChart(
@@ -316,7 +321,7 @@ struct ForecastDetailView: View {
                       daily.minTemperature != nil || daily.maxTemperature != nil {
                 dailyTemperatureRange(daily)
             } else {
-                Text(emptyMessage(metric, day: day))
+                Text(metric.emptyStateMessage(on: day))
                     .font(.subheadline).foregroundStyle(.secondary)
             }
 
@@ -419,43 +424,6 @@ struct ForecastDetailView: View {
         }
     }
 
-    private func representativeReading(for metric: ForecastDetailMetric, on day: ForecastDetailDay) -> ForecastDetailReading? {
-        let today = day.start == request.data.today
-        if today, let current = request.data.visibleCurrent {
-            let reading = ForecastDetailReading.observed(current)
-            if valueText(for: metric, in: reading) != nil { return reading }
-        }
-        let target = today ? request.data.referenceDate : day.start.addingTimeInterval(43_200)
-        let readings = day.hourly.map(ForecastDetailReading.forecast)
-            + (today ? [] : day.observation.map { [.observed($0)] } ?? [])
-        let usable = readings.filter { valueText(for: metric, in: $0) != nil }
-        let nearest = usable.min { abs($0.date.timeIntervalSince(target)) < abs($1.date.timeIntervalSince(target)) }
-        if !today { return nearest }
-        if let nearest, abs(nearest.date.timeIntervalSince(target)) <= 3600 { return nearest }
-        if category == .conditions, let current = request.data.visibleCurrent { return .observed(current) }
-        return nil
-    }
-
-    private func valueText(for metric: ForecastDetailMetric, in reading: ForecastDetailReading) -> String? {
-        if let value = metric.numericValue(in: reading, preferences: preferences) {
-            return formatted(value, metric: metric)
-        }
-        switch metric {
-        case .precipitation where reading.precipitation.isAvailable:
-            return WeatherPresentationFormatter.precipitationText(reading.precipitation)
-        case .wind where reading.wind.speed != .unavailable:
-            return WeatherPresentationFormatter.windSpeedText(reading.wind.speed, unit: preferences.windSpeedUnit)
-        case .wind where reading.wind.directionDegrees != nil:
-            return WeatherPresentationFormatter.windDirectionSummary(reading.wind)
-        case .snow:
-            if case .forecast(let slot) = reading, slot.hourlySnowfall.isAvailable {
-                return WeatherPresentationFormatter.snowfallText(slot.hourlySnowfall)
-            }
-            return nil
-        default: return nil
-        }
-    }
-
     private func windSummary(_ wind: WindVector) -> some View {
         HStack(spacing: 12) {
             if let degrees = wind.directionDegrees {
@@ -475,7 +443,7 @@ struct ForecastDetailView: View {
     @ViewBuilder
     private func nonChartContent(for day: ForecastDetailDay) -> some View {
         if category == .lightning {
-            Text(fullDate(day.start)).font(.headline)
+            Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.headline)
             let rows = day.hourly.filter { $0.condition.lightning?.forecastText != nil }
             if rows.isEmpty {
                 ContentUnavailableView("낙뢰 예보 없음", systemImage: category.icon,
@@ -487,7 +455,9 @@ struct ForecastDetailView: View {
                 }
             }
         } else if category == .outlook, let outlook = request.data.outlook {
-            Text("발표 \(timestamp(outlook.provenance.issuedAt))").font(.subheadline).foregroundStyle(.secondary)
+            Text("발표 \(WeatherPresentationFormatter.timestampKST(for: outlook.provenance.issuedAt))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             Text(outlook.summaryText).font(.body)
         } else {
             ContentUnavailableView("자료 미제공", systemImage: category.icon,
@@ -496,7 +466,12 @@ struct ForecastDetailView: View {
     }
 
     private func information(for day: ForecastDetailDay) -> some View {
-        let sources = provenances(for: day)
+        let sources = request.data.collectedProvenances(
+            for: day,
+            category: category,
+            temperatureMetric: temperatureMetric,
+            preferences: preferences
+        )
         return VStack(alignment: .leading, spacing: 8) {
             if category.primaryMetric != nil || category == .lightning || category == .outlook {
                 Text(category.explanation).font(.subheadline)
@@ -508,7 +483,7 @@ struct ForecastDetailView: View {
                 let names = Set(sources.map(\.product.detailTitle)).sorted().joined(separator: " · ")
                 LabeledContent("출처", value: request.data.isMock ? "예시 · \(names)" : "기상청 · \(names)")
                 if let latest = sources.map(\.fetchedAt).max() {
-                    LabeledContent("자료 수신", value: timestamp(latest))
+                    LabeledContent("자료 수신", value: WeatherPresentationFormatter.timestampKST(for: latest))
                 }
             }
             if category.hasDates {
@@ -522,7 +497,7 @@ struct ForecastDetailView: View {
                         LabeledContent("일별 예보 범위", value: "5 km 격자 · 중기 예보 구역")
                     }
                 }
-                LabeledContent("날씨 스냅샷 생성", value: timestamp(request.data.updatedAt))
+                LabeledContent("날씨 스냅샷 생성", value: WeatherPresentationFormatter.timestampKST(for: request.data.updatedAt))
             }
         }
         .font(.caption)
@@ -532,65 +507,10 @@ struct ForecastDetailView: View {
         .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private func provenances(for day: ForecastDetailDay) -> [DataProvenance] {
-        switch category {
-        case .outlook: return request.data.outlook.map { [$0.provenance] } ?? []
-        case .lightning:
-            return day.hourly.filter { $0.condition.lightning?.forecastText != nil }.map(\.primaryProvenance)
-        default:
-            let metrics = category.metrics.map { $0 == .temperature ? temperatureMetric : $0 }
-            var dailySources: [DataProvenance] = []
-            if let daily = day.daily {
-                if metrics.contains(.temperature) {
-                    dailySources += [daily.minTemperature?.provenance, daily.maxTemperature?.provenance].compactMap { $0 }
-                }
-                if metrics.contains(.probability) || category == .conditions {
-                    dailySources += daily.provenances.filter {
-                        $0.product == .midTermLandForecast || $0.product == .shortTermForecast
-                    }
-                }
-            }
-            let skySource = category == .conditions ? day.observation?.condition.skyProvenance.map { [$0] } ?? [] : []
-            let readings = day.hourly.map(ForecastDetailReading.forecast)
-                + (day.observation.map { [.observed($0)] } ?? [])
-            return dailySources + skySource + metrics.flatMap { metric in
-                readings.filter { valueText(for: metric, in: $0) != nil }.flatMap { $0.sources(for: metric) }
-            }
-        }
-    }
-
-    private func timestamp(_ date: Date) -> String {
-        "\(KMACalendar.isoDateStringKST(for: date)) \(WeatherPresentationFormatter.clockHMStringKST(for: date)) KST"
-    }
-
-    private func emptyMessage(_ metric: ForecastDetailMetric, day: ForecastDetailDay) -> String {
-        if day.hourly.isEmpty && day.daily != nil && day.observation == nil {
-            if metric == .apparent {
-                return "중기예보 구간에는 시간별 기온·풍속·습도가 제공되지 않아 체감온도를 표시하지 않습니다."
-            }
-            return "이 날짜에는 일별 예보만 제공됩니다."
-        }
-        return metric == .apparent ? "이 날짜의 체감온도 자료가 없습니다." : "시간별 수치 자료가 없습니다."
-    }
-
-    private func formatted(_ value: Double, metric: ForecastDetailMetric) -> String {
-        if metric.isTemperature { return "\(Int(value.rounded()))°" }
-        return value.formatted(.number.precision(.fractionLength(0...1))) + metric.unit(in: preferences)
-    }
-
     private func timeLabel(for reading: ForecastDetailReading, metric: ForecastDetailMetric) -> String {
         let time = WeatherPresentationFormatter.clockHMStringKST(for: reading.date)
         let pastForecast = !reading.isObserved && reading.date < request.data.referenceDate ? " · 지난 시각" : ""
         return "\(time) \(reading.sourceLabel(for: metric))\(pastForecast)"
-    }
-
-    private func weekday(_ date: Date) -> String {
-        ["일", "월", "화", "수", "목", "금", "토"][KMACalendar.gregorianKST.component(.weekday, from: date) - 1]
-    }
-
-    private func fullDate(_ date: Date) -> String {
-        let parts = KMACalendar.components(for: date)
-        return "\(parts.year ?? 0)년 \(parts.month ?? 0)월 \(parts.day ?? 0)일 \(weekday(date))요일"
     }
 }
 

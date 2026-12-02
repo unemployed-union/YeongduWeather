@@ -226,3 +226,55 @@ public struct WeatherSceneTheme: Sendable, Equatable {
         }
     }
 }
+
+/// 앱(`Canvas`)과 위젯(`Capsule`)이 공통 사용하는 일별 기온 범위 막대 기하 비율 계산기.
+/// 렌더링 방식은 각 타깃의 시각·성능 특성에 맞춰 분리하고, 구간 정규화·클램핑 수식만 단일화한다.
+public enum TemperatureRangeBarGeometry {
+    public struct ActiveSegment: Equatable, Sendable {
+        public let startX: CGFloat
+        public let width: CGFloat
+    }
+
+    public static func activeSegment(
+        dayMin: Double?,
+        dayMax: Double?,
+        overallSpan: (min: Double, max: Double)?,
+        totalWidth: CGFloat,
+        minimumWidth: CGFloat
+    ) -> ActiveSegment? {
+        guard let span = overallSpan,
+              let dMin = dayMin,
+              let dMax = dayMax,
+              span.max > span.min else {
+            return nil
+        }
+        let clampedTotal = max(1, totalWidth)
+        let denom = span.max - span.min
+        let startRatio = min(max(0, (dMin - span.min) / denom), 1)
+        let endRatio = min(max(startRatio, (dMax - span.min) / denom), 1)
+        let activeWidth = min(clampedTotal, max(minimumWidth, clampedTotal * CGFloat(endRatio - startRatio)))
+        let startX = min(clampedTotal * CGFloat(startRatio), clampedTotal - activeWidth)
+        return ActiveSegment(startX: startX, width: activeWidth)
+    }
+
+    public static func indicatorCenterX(
+        value: Double?,
+        overallSpan: (min: Double, max: Double)?,
+        totalWidth: CGFloat,
+        diameter: CGFloat
+    ) -> CGFloat? {
+        guard let span = overallSpan,
+              let value,
+              span.max > span.min else {
+            return nil
+        }
+        let clampedTotal = max(1, totalWidth)
+        let denom = span.max - span.min
+        let ratio = min(max(0, (value - span.min) / denom), 1)
+        let clampedDiameter = min(diameter, clampedTotal)
+        return min(
+            max(clampedDiameter * 0.5, clampedTotal * CGFloat(ratio)),
+            clampedTotal - clampedDiameter * 0.5
+        )
+    }
+}

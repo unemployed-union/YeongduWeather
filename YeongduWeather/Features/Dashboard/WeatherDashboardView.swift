@@ -203,7 +203,7 @@ public struct LocationWeatherPageView: View {
     }
 
     private func weatherContent(_ result: WeatherLoadResult) -> some View {
-        var content = WeatherWeatherContentStack(
+        var content = WeatherPageContentStack(
             locationName: displayName,
             isCurrentLocation: page == .currentLocation,
             isReducedAccuracy: isReducedAccuracy,
@@ -371,7 +371,7 @@ public struct LocationWeatherPageView: View {
 }
 
 /// 재사용 가능한 날씨 본문 스택(메인 대시보드 및 지역 검색 미리보기 시트에서 공유)
-public struct WeatherWeatherContentStack: View {
+public struct WeatherPageContentStack: View {
     public let locationName: String
     public let isCurrentLocation: Bool
     public let isReducedAccuracy: Bool
