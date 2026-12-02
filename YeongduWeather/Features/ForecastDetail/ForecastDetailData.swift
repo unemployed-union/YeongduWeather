@@ -59,6 +59,17 @@ struct ForecastDetailData {
         return (low == high ? low - 1 : low, low == high ? high + 1 : high)
     }
 
+    /// 표시 가능한 전체 날짜의 유효 체감온도 범위를 기준으로 막대 그래프의 공통 스케일(°C)을 계산한다.
+    var apparentTemperatureSpan: (min: Double, max: Double)? {
+        let ranges = dateOptions.compactMap { day(at: $0).apparentTemperatureRange }
+        guard let low = ranges.map(\.minCelsius).min(),
+              let high = ranges.map(\.maxCelsius).max(),
+              low <= high else {
+            return nil
+        }
+        return (low == high ? low - 1 : low, low == high ? high + 1 : high)
+    }
+
     func supports(_ topic: ForecastDetailTopic, preferences: WeatherPreferences) -> Bool {
         switch topic {
         case .conditions, .temperature, .warnings: return true
@@ -142,6 +153,82 @@ struct ForecastDetailDay {
             ?? observation?.condition
             ?? hourly.min { abs($0.validAt.timeIntervalSince(start) - 43_200)
                 < abs($1.validAt.timeIntervalSince(start) - 43_200) }?.condition
+    }
+
+    /// 해당 KST 날짜(`start..<end`)에 실제로 산출 가능한 체감온도 값만을 기준으로 최저·최고 범위를 계산한다.
+    /// 실제 기온의 일 최저·최고(`daily.minTemperature`/`maxTemperature`)를 복사하지 않으며,
+    /// 유효한 체감온도 값이 하나도 없는 날짜(중기예보 구간 등)에는 `nil`을 반환한다.
+    var apparentTemperatureRange: ApparentTemperatureRangeSummary? {
+        var valuesByDate: [Date: ApparentTemperatureValue] = [:]
+        for slot in hourly where slot.apparentTemperature.celsiusValue != nil {
+            valuesByDate[slot.validAt] = slot.apparentTemperature
+        }
+        if let observation, observation.apparentTemperature.celsiusValue != nil {
+            valuesByDate[observation.observedAt] = observation.apparentTemperature
+        }
+
+        let validEntries = valuesByDate.sorted { $0.key < $1.key }
+        let celsiusValues = validEntries.compactMap { $0.value.celsiusValue }
+        guard let minCelsius = celsiusValues.min(),
+              let maxCelsius = celsiusValues.max() else {
+            return nil
+        }
+
+        let validDates = Set(validEntries.map(\.key))
+        let hasFullDayCoverage = (0..<24).allSatisfy { hour in
+            validDates.contains(KMACalendar.addingHoursKST(hour, to: start))
+        }
+        let containsFormulaValue = validEntries.contains {
+            $0.value.isOfficialProvided || $0.value.isCalculatedEstimate
+        }
+        let containsAirTemperatureFallback = validEntries.contains {
+            $0.value.isAirTemperatureFallback
+        }
+
+        return ApparentTemperatureRangeSummary(
+            minCelsius: minCelsius,
+            maxCelsius: maxCelsius,
+            validSlotCount: validEntries.count,
+            hasFullDayCoverage: hasFullDayCoverage,
+            containsFormulaValue: containsFormulaValue,
+            containsAirTemperatureFallback: containsAirTemperatureFallback
+        )
+    }
+}
+
+/// 날짜별 최저·최고 체감온도 범위 및 출처·시간 범위 요약
+struct ApparentTemperatureRangeSummary: Equatable {
+    let minCelsius: Double
+    let maxCelsius: Double
+    let validSlotCount: Int
+    let hasFullDayCoverage: Bool
+    let containsFormulaValue: Bool
+    let containsAirTemperatureFallback: Bool
+
+    var sectionTitle: String {
+        hasFullDayCoverage ? "일별 체감온도 범위" : "제공 시각 기준 체감온도 범위"
+    }
+
+    var footnote: String {
+        switch (containsFormulaValue, containsAirTemperatureFallback) {
+        case (true, false):
+            if hasFullDayCoverage {
+                return "기상청 체감온도 산출식 기준 최저·최고 범위입니다."
+            }
+            return "제공된 \(validSlotCount)개 시각의 기상청 체감온도 산출식 기준 범위입니다."
+        case (true, true):
+            if hasFullDayCoverage {
+                return "기상청 산출식 기준이며, 산출 범위를 벗어난 시간대는 실제 기온 대체 추정값을 포함합니다."
+            }
+            return "제공된 \(validSlotCount)개 시각 기준 범위이며, 산출 범위를 벗어난 시간대는 실제 기온 대체 추정값을 포함합니다."
+        case (false, true):
+            if hasFullDayCoverage {
+                return "산출식 적용 범위를 벗어나 실제 기온 대체 추정값으로 계산한 범위입니다."
+            }
+            return "제공된 \(validSlotCount)개 시각 기준이며, 산출식 적용 범위를 벗어나 실제 기온 대체 추정값으로 계산한 범위입니다."
+        case (false, false):
+            return "체감온도 범위입니다."
+        }
     }
 }
 
@@ -352,7 +439,7 @@ enum ForecastDetailMetric: String, CaseIterable, Identifiable {
     var explanation: String {
         switch self {
         case .temperature: String(localized: "실황 관측과 예보 기온입니다. 시간 자료가 없는 중기에는 일 최고·최저 기온을 표시합니다.")
-        case .apparent: String(localized: "기상청 산출식을 적용하며, 적용 범위를 벗어난 경우 실제 기온을 대체 추정값으로 사용합니다. 기온이나 필수 입력 자료가 없는 시각은 비워 둡니다.")
+        case .apparent: String(localized: "기상청 산출식을 적용해 해당 날짜의 최저·최고 체감온도 범위를 표시하며, 적용 범위를 벗어난 시간대는 실제 기온 대체 추정값을 사용합니다. 기온이나 필수 입력 자료가 없는 시각은 계산에서 제외합니다.")
         case .probability: String(localized: "강수가 내릴 가능성입니다. 시간별 예보와 일별 최대값, 중기의 오전·오후 값을 구분합니다.")
         case .precipitation: String(localized: "표시 시각에 해당하는 1시간 강수량입니다. 막대는 각 구간의 수치이며, 범위·미만 예보는 따로 표시합니다.")
         case .wind: String(localized: "풍속과 바람이 불어오는 방향을 표시합니다. 정확한 풍속만 그래프에 사용합니다.")
@@ -490,7 +577,7 @@ extension ForecastDetailData {
                 .filter { $0.condition.lightning?.forecastText != nil }
                 .map(\.primaryProvenance)
         default:
-            let metrics = category.metrics.map { $0 == .temperature ? temperatureMetric : $0 }
+            let metrics = category.metrics.map { $0.isTemperature ? temperatureMetric : $0 }
             var dailySources: [DataProvenance] = []
             if let daily = day.daily {
                 if metrics.contains(.temperature) {

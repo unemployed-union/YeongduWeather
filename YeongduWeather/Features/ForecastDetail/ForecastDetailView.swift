@@ -10,7 +10,7 @@ struct ForecastDetailView: View {
     @State private var selectedTime: Date?
     @State private var selectedMetric: ForecastDetailMetric?
     @State private var category: ForecastDetailTopic
-    @State private var temperatureMetric: ForecastDetailMetric = .temperature
+    @State private var temperatureMetric: ForecastDetailMetric
     @State private var warnings = KMAWarningsState()
     @State private var hasOpenedWarnings: Bool
 
@@ -19,6 +19,7 @@ struct ForecastDetailView: View {
         _selectedDay = State(initialValue: request.initialDay)
         _selectedTime = State(initialValue: request.initialTime)
         _category = State(initialValue: request.initialTopic)
+        _temperatureMetric = State(initialValue: request.initialTopic == .apparent ? .apparent : .temperature)
         _hasOpenedWarnings = State(initialValue: request.initialTopic == .warnings)
     }
 
@@ -50,6 +51,8 @@ struct ForecastDetailView: View {
                                     category = option
                                     selectedTime = nil
                                     selectedMetric = nil
+                                    if option == .temperature { temperatureMetric = .temperature }
+                                    if option == .apparent { temperatureMetric = .apparent }
                                     if option == .warnings { hasOpenedWarnings = true }
                                 }
                             } label: {
@@ -161,7 +164,7 @@ struct ForecastDetailView: View {
 
     private func summary(for day: ForecastDetailDay) -> some View {
         let baseMetric = category.primaryMetric ?? .temperature
-        let metric = selectedMetric ?? (baseMetric == .temperature ? temperatureMetric : baseMetric)
+        let metric = selectedMetric ?? (baseMetric.isTemperature ? temperatureMetric : baseMetric)
         let samples = day.samples(for: metric, preferences: preferences)
         let picked = selectedTime.flatMap { time in samples.first { $0.id == time } }
         let representative = request.data.representativeReading(
@@ -235,9 +238,13 @@ struct ForecastDetailView: View {
                 } else if let condition, category == .conditions {
                     Text(WeatherPresentationFormatter.conditionText(for: condition) + " · 일별 요약")
                         .font(.subheadline)
+                } else if metric == .apparent, day.apparentTemperatureRange == nil {
+                    Text(metric.emptyStateMessage(on: day))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
                 if category == .conditions || baseMetric.isTemperature {
-                    extremaSummary(for: day, metric: baseMetric == .apparent ? .apparent : temperatureMetric)
+                    extremaSummary(for: day, metric: temperatureMetric)
                 }
             }
             if request.data.isMock || request.data.isSaved {
@@ -259,6 +266,12 @@ struct ForecastDetailView: View {
             let high = WeatherPresentationFormatter.degreeText(daily.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit)
             Text("일 최고 \(high) · 최저 \(low)")
                 .font(.subheadline).foregroundStyle(.secondary)
+        } else if metric == .apparent, let range = day.apparentTemperatureRange {
+            let low = WeatherPresentationFormatter.degreeText(range.minCelsius, unit: preferences.temperatureUnit)
+            let high = WeatherPresentationFormatter.degreeText(range.maxCelsius, unit: preferences.temperatureUnit)
+            let prefix = range.hasFullDayCoverage ? "일" : "제공 시각 기준"
+            Text("\(prefix) 최고 \(high) · 최저 \(low)")
+                .font(.subheadline).foregroundStyle(.secondary)
         } else {
             let values = day.samples(for: metric, preferences: preferences).map(\.value)
             if let low = values.min(), let high = values.max() {
@@ -269,7 +282,7 @@ struct ForecastDetailView: View {
     }
 
     private func metricSection(_ sectionMetric: ForecastDetailMetric, on day: ForecastDetailDay) -> some View {
-        let metric = sectionMetric == .temperature ? temperatureMetric : sectionMetric
+        let metric = sectionMetric.isTemperature ? temperatureMetric : sectionMetric
         let samples = day.samples(for: metric, preferences: preferences)
         return VStack(alignment: .leading, spacing: 12) {
             Text(metric.title).font(.headline).accessibilityAddTraits(.isHeader)
@@ -298,7 +311,14 @@ struct ForecastDetailView: View {
             if metric == .humidity, let low = samples.map(\.value).min(), let high = samples.map(\.value).max() {
                 Text("제공 시각 기준 \(metric.formattedNumericValue(low, preferences: preferences))~\(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
             }
-            if !samples.isEmpty {
+            if metric == .apparent {
+                if let apparentRange = day.apparentTemperatureRange {
+                    apparentTemperatureRange(apparentRange)
+                } else {
+                    Text(metric.emptyStateMessage(on: day))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            } else if !samples.isEmpty {
                 ForecastDetailChart(
                     day: day,
                     samples: samples,
@@ -310,10 +330,7 @@ struct ForecastDetailView: View {
                     selectedTime = point.id
                     selectedMetric = metric
                 }
-                if metric == .apparent {
-                    Text("기상청 산출식을 적용하며, 적용 범위를 벗어난 경우 실제 기온을 대체 추정값으로 사용합니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                } else if metric.isTemperature {
+                if metric.isTemperature {
                     Text("점은 제공 시각의 값입니다. 옅은 점선은 지나간 예보입니다.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -325,13 +342,16 @@ struct ForecastDetailView: View {
                     .font(.subheadline).foregroundStyle(.secondary)
             }
 
-            if sectionMetric == .temperature {
+            if sectionMetric.isTemperature {
                 Picker("온도 종류", selection: $temperatureMetric) {
                     Text("실제 온도").tag(ForecastDetailMetric.temperature)
                     Text("체감 온도").tag(ForecastDetailMetric.apparent)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: temperatureMetric) { _, _ in selectedMetric = nil }
+                .onChange(of: temperatureMetric) { _, nextMetric in
+                    selectedMetric = nil
+                    if nextMetric == .apparent { selectedTime = nil }
+                }
 
                 if day.hourly.isEmpty, let daily = day.daily {
                     halfDaySummary(daily)
@@ -349,27 +369,51 @@ struct ForecastDetailView: View {
     }
 
     private func dailyTemperatureRange(_ daily: DailyForecast) -> some View {
-        let low = daily.minTemperature?.valueCelsius
-        let high = daily.maxTemperature?.valueCelsius
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("일별 기온 예보").font(.subheadline)
+        temperatureRangeSection(
+            title: "일별 기온 예보",
+            lowCelsius: daily.minTemperature?.valueCelsius,
+            highCelsius: daily.maxTemperature?.valueCelsius,
+            overallSpan: request.data.temperatureSpan,
+            footnote: "이 날짜에는 시간별 기온 예보가 제공되지 않습니다."
+        )
+    }
+
+    private func apparentTemperatureRange(_ range: ApparentTemperatureRangeSummary) -> some View {
+        temperatureRangeSection(
+            title: range.sectionTitle,
+            lowCelsius: range.minCelsius,
+            highCelsius: range.maxCelsius,
+            overallSpan: request.data.apparentTemperatureSpan,
+            footnote: range.footnote
+        )
+    }
+
+    private func temperatureRangeSection(
+        title: String,
+        lowCelsius: Double?,
+        highCelsius: Double?,
+        overallSpan: (min: Double, max: Double)?,
+        footnote: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.subheadline)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    Text("최저 \(WeatherPresentationFormatter.degreeText(low, unit: preferences.temperatureUnit))")
-                    if low != nil, high != nil {
-                        TemperatureRangeBarView(dayMin: low, dayMax: high, overallSpan: request.data.temperatureSpan)
+                    Text("최저 \(WeatherPresentationFormatter.degreeText(lowCelsius, unit: preferences.temperatureUnit))")
+                    if lowCelsius != nil, highCelsius != nil {
+                        TemperatureRangeBarView(dayMin: lowCelsius, dayMax: highCelsius, overallSpan: overallSpan)
                             .frame(minWidth: 44, maxHeight: 6)
                             .accessibilityHidden(true)
                     }
-                    Text("최고 \(WeatherPresentationFormatter.degreeText(high, unit: preferences.temperatureUnit))")
+                    Text("최고 \(WeatherPresentationFormatter.degreeText(highCelsius, unit: preferences.temperatureUnit))")
                 }
                 VStack(alignment: .leading) {
-                    Text("최저 \(WeatherPresentationFormatter.degreeText(low, unit: preferences.temperatureUnit))")
-                    Text("최고 \(WeatherPresentationFormatter.degreeText(high, unit: preferences.temperatureUnit))")
+                    Text("최저 \(WeatherPresentationFormatter.degreeText(lowCelsius, unit: preferences.temperatureUnit))")
+                    Text("최고 \(WeatherPresentationFormatter.degreeText(highCelsius, unit: preferences.temperatureUnit))")
                 }
             }
             .font(.callout.monospacedDigit())
-            Text("이 날짜에는 시간별 기온 예보가 제공되지 않습니다.")
+            Text(footnote)
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

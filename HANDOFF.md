@@ -1,5 +1,26 @@
 # YeongduWeather 인수인계
 
+## 날짜별 상세 화면 체감온도 최저·최고 범위 표시 전환
+
+2026-12-02 (KST). 리팩터링 이후 날짜별 상세 날씨 화면(`ForecastDetailView`)에서 체감온도 선 그래프가 실제 기온 그래프와 유사하게 보이던 문제를 점검하고, 체감온도 선택 시 기존 중기예보의 최저·최고 기온 범위 표시 컴포넌트(`TemperatureRangeBarView`)를 재사용하도록 변경했다.
+
+- **리팩터링 회귀 점검 결과**
+  - `Shared/Models/WeatherValues.swift`(`ApparentTemperatureCalculator`), `Shared/Models/WeatherSnapshot.swift`, `Gateway/Normalization/KMAWeatherNormalizer.swift`, `ForecastDetailMetric.apparent.numericValue`를 대조한 결과 리팩터링으로 인한 계산식 변경이나 실제 기온 오주입 회귀 오류는 없었다.
+  - 선 그래프가 실제 기온과 거의 동일하게 보였던 원인은 기상청 겨울철 체감온도 공식 적용 조건(`기온 <= 10.0°C` 및 `풍속 >= 1.3m/s`)을 벗어나는 영상 10°C 초과·약풍 구간에서 정책상 실제 기온 대체 추정값(`.airTemperatureFallback`)을 사용하고, 미풍 구간에서도 기온과의 차이가 작아 시간별 곡선 형태가 겹쳐 보였기 때문이다. 기존 체감온도 산출식 및 대체 추정 정책 자체는 변경하지 않았다.
+- **주요 설계 결정**
+  - **중기예보 최저·최고 범위 컴포넌트 재사용**: `ForecastDetailView`의 `dailyTemperatureRange` 내부 레이아웃을 공통 `temperatureRangeSection(title:lowCelsius:highCelsius:overallSpan:footnote:)`으로 추출해 `TemperatureRangeBarView`·타이포그래피·색상·여백·정렬을 그대로 재사용한다. `실제 온도` / `체감 온도` Segmented Control은 유지하며, `실제 온도` 선택 시 기존 시간별 선 그래프(`ForecastDetailChart`, 시간별 자료가 없는 중기 구간은 일별 범위)를 표시하고 `체감 온도` 선택 시 해당 날짜의 최저·최고 체감온도 범위 막대를 표시한다.
+  - **진입 경로 일관성 보장**: 날짜별 상세 시트(`.conditions` / `.temperature`) 진입과 메인 화면 체감온도 카드·잠금 화면 위젯 딥 링크(`initialTopic == .apparent`) 진입 모두 동일한 Segmented Control과 최저·최고 체감온도 범위 표시 정책을 공유한다.
+  - **날짜 경계·부분 커버리지·실제 기온 분리**: `ForecastDetailDay.apparentTemperatureRange`(`ApparentTemperatureRangeSummary`)는 해당 KST 날짜(`start..<end`, 다음 날 `00:00` 이후 제외)에서 실제로 산출된 체감온도(동일 시각 실황 우선)만으로 최저·최고를 계산하며 `daily.minTemperature`/`maxTemperature`를 절대 복사하지 않는다. 24개 정시 미만 제공 시 `"제공 시각 기준 체감온도 범위"` 제목과 제공 시각 수 안내를 표시하고, 산출식 값과 실제 기온 대체 추정값 포함 여부를 구분하며, 유효 체감온도가 없는 중기 구간 등에서는 기존 빈 상태 안내를 표시한다.
+- **변경 파일 및 핵심 위치**
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailData.swift` (`ForecastDetailData.apparentTemperatureSpan`, `ForecastDetailDay.apparentTemperatureRange`, `ApparentTemperatureRangeSummary`, `collectedProvenances`)
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailView.swift` (`_temperatureMetric` 초기화·동기화, `metricSection`, `apparentTemperatureRange`, `temperatureRangeSection`)
+  - `YeongduWeatherTests/WeatherNormalizationAndMergeTests.swift` (`forecastDetailApparentTemperatureRangePerDateAndSpan`)
+- **빌드 및 검증 결과**
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro' -only-testing:YeongduWeatherTests/WeatherNormalizationAndMergeTests -only-testing:YeongduWeatherTests/LocationsAndDashboardViewModelTests test` (`TEST SUCCEEDED` — 24시간·부분 시각·실황 우선 병합·KST 자정 경계 제외·중기 빈 상태·실제 기온 선 그래프 유지 검증 포함)
+  - `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` (`BUILD SUCCEEDED`)
+- **미해결 문제 및 다음 단계 작업 범위**
+  - 코드상 미해결 기능·성능 회귀 없음. 실기기에서 날짜별 상세 시트 및 체감온도 타일 진입 시 `실제 온도` ↔ `체감 온도` 전환과 날짜 변경 시 범위 막대 시각 확인만 남아 있다.
+
 ## 코드 구조·책임 경계 및 가독성 리팩터링 완료
 
 2026-12-02 (KST). `REFACTORING_PLAN.md`의 P0·P1 및 핵심 P2 항목을 4개의 독립 영역 커밋(`ac33b4f`, `2292dff`, `fc65a97`, `70dc341`)으로 나누어 단계별로 구현·검증했다. 사용자의 미커밋 `project.pbxproj`(`DEVELOPMENT_TEAM` 등 로컬 서명 설정)와 `AGENTS.md`를 보존하기 위해 타깃 파일 구성을 건드리지 않고 기존 파일 내 명확한 타입·함수 경계로 개선했다.

@@ -683,4 +683,235 @@ extension WeatherNormalizationAndMergeTests {
         let decodedLegacy = try KMAJSONCoding.makeDecoder().decode(WeatherSnapshot.self, from: Data(legacyJSON.utf8))
         #expect(decodedLegacy.hourly.first?.apparentTemperature == .airTemperatureFallback(celsius: 2.0))
     }
+
+    @Test("날짜별 상세 체감온도 최저·최고 범위 요약: 24시간·부분 시각·실황 우선 병합·자정 경계·중기 빈 상태 및 실제 기온 분리 검증")
+    func forecastDetailApparentTemperatureRangePerDateAndSpan() throws {
+        let jeongeupGrid = try GridCoordinate.validated(nx: 56, ny: 80)
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 9, minute: 15))
+        let dec2Start = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 0, minute: 0))
+        let dec3Start = KMACalendar.addingDaysKST(1, to: dec2Start)
+        let dec4Start = KMACalendar.addingDaysKST(2, to: dec2Start)
+        let midDayStart = KMACalendar.addingDaysKST(5, to: dec2Start)
+
+        let prov = DataProvenance(
+            product: .shortTermForecast,
+            issuedAt: try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 1, hour: 23, minute: 0)),
+            validAt: dec2Start,
+            fetchedAt: now
+        )
+        let obsProv = DataProvenance(
+            product: .ultraShortNowcast,
+            issuedAt: try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 2, hour: 9, minute: 0)),
+            validAt: KMACalendar.addingHoursKST(9, to: dec3Start),
+            fetchedAt: now
+        )
+
+        // 12월 2일: 24개 시각 전체 유효(산출식 + 대체 추정 혼합) + 다음 날 00:00 극단값(-25°C, 8m/s) 포함
+        let dec2AndMidnightSlots: [HourlyForecast] = (0...24).map { hourOffset in
+            let validAt = KMACalendar.addingHoursKST(hourOffset, to: dec2Start)
+            let temp: Double
+            let windMps: Double
+            if hourOffset == 24 {
+                // 다음 날 00:00 슬롯 — 12월 2일 범위에서 반드시 제외되어야 한다.
+                temp = -25.0
+                windMps = 8.0
+            } else if hourOffset < 6 {
+                // 산출식 적용 구간: 기온 0°C, 풍속 4.0m/s -> 체감온도 약 -4.2°C
+                temp = 0.0
+                windMps = 4.0
+            } else if hourOffset < 12 {
+                // 풍속 0.8m/s (< 1.3m/s) -> 기온 대체 추정 구간 (3.0°C)
+                temp = 3.0
+                windMps = 0.8
+            } else {
+                // 기온 12.0°C (> 10.0°C) -> 기온 대체 추정 구간 (12.0°C)
+                temp = 12.0
+                windMps = 2.5
+            }
+            let apparent = ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: temp,
+                humidityPercent: 55,
+                windSpeed: .metersPerSecond(windMps),
+                at: validAt
+            )
+            return HourlyForecast(
+                validAt: validAt,
+                temperatureCelsius: temp,
+                apparentTemperature: apparent,
+                condition: WeatherCondition(sky: .clear),
+                precipitationProbabilityPercent: 0,
+                hourlyPrecipitation: .none,
+                hourlySnowfall: .none,
+                humidityPercent: 55,
+                wind: WindVector(speed: .metersPerSecond(windMps)),
+                primaryProvenance: prov
+            )
+        }
+
+        // 일별 실제 기온 최저(-10°C)·최고(22°C)를 의도적으로 체감온도와 다르게 설정하여 복사되지 않음을 검증
+        let dec2Daily = DailyForecast(
+            dateKST: "2026-12-02",
+            startOfDayKST: dec2Start,
+            resolution: .grid5km(jeongeupGrid),
+            minTemperature: TemperatureExtrema(valueCelsius: -10.0, source: .shortTermDailyExtrema, provenance: prov),
+            maxTemperature: TemperatureExtrema(valueCelsius: 22.0, source: .shortTermDailyExtrema, provenance: prov),
+            morning: nil,
+            afternoon: nil,
+            allDayCondition: WeatherCondition(sky: .clear),
+            maxPrecipitationProbabilityPercent: 0,
+            provenances: [prov]
+        )
+
+        let dec2Day = ForecastDetailDay(
+            start: dec2Start,
+            daily: dec2Daily,
+            hourly: dec2AndMidnightSlots,
+            observation: nil,
+            today: dec2Start
+        )
+        let dec2Range = try #require(dec2Day.apparentTemperatureRange)
+        let expectedWindChillAtZeroAndFourMps = try #require(
+            ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: 0.0,
+                humidityPercent: 55,
+                windSpeed: .metersPerSecond(4.0),
+                at: dec2Start
+            ).celsiusValue
+        )
+
+        #expect(dec2Range.validSlotCount == 24)
+        #expect(dec2Range.hasFullDayCoverage == true)
+        #expect(dec2Range.sectionTitle == "일별 체감온도 범위")
+        #expect(dec2Range.containsFormulaValue == true)
+        #expect(dec2Range.containsAirTemperatureFallback == true)
+        #expect(dec2Range.minCelsius == expectedWindChillAtZeroAndFourMps)
+        #expect(dec2Range.maxCelsius == 12.0)
+        // 실제 기온 최저(-10)·최고(22) 및 다음 날 00:00 슬롯이 섞이지 않았는지 확인
+        #expect(dec2Range.minCelsius > -10.0)
+        #expect(dec2Range.maxCelsius < 22.0)
+        // 실제 온도 시간별 선 그래프 샘플은 그대로 24개 유지된다
+        #expect(dec2Day.samples(for: .temperature, preferences: .default).count == 24)
+
+        // 부분 시각 제공 + 동일 시각 실황 우선 병합 + 산출식 전용 문구 검증 (12월 3일: 3시간 간격 4개 슬롯만 제공)
+        let dec3PartialSlots: [HourlyForecast] = [3, 6, 9, 12].map { hourOffset in
+            let validAt = KMACalendar.addingHoursKST(hourOffset, to: dec3Start)
+            let temp = Double(hourOffset - 6) // -3°C, 0°C, 3°C, 6°C (모두 <= 10°C, 풍속 3.0m/s -> 산출식)
+            return HourlyForecast(
+                validAt: validAt,
+                temperatureCelsius: temp,
+                apparentTemperature: ApparentTemperatureCalculator.calculate(
+                    temperatureCelsius: temp,
+                    humidityPercent: 50,
+                    windSpeed: .metersPerSecond(3.0),
+                    at: validAt
+                ),
+                condition: WeatherCondition(sky: .partlyCloudy),
+                precipitationProbabilityPercent: 10,
+                hourlyPrecipitation: .none,
+                hourlySnowfall: .none,
+                humidityPercent: 50,
+                wind: WindVector(speed: .metersPerSecond(3.0)),
+                primaryProvenance: prov
+            )
+        }
+        let obsAtNine = CurrentConditions(
+            observedAt: KMACalendar.addingHoursKST(9, to: dec3Start),
+            temperatureCelsius: -8.0,
+            apparentTemperature: ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: -8.0,
+                humidityPercent: 50,
+                windSpeed: .metersPerSecond(5.0),
+                at: KMACalendar.addingHoursKST(9, to: dec3Start)
+            ),
+            humidityPercent: 50,
+            precipitationType: PrecipitationType.none,
+            hourlyPrecipitation: .none,
+            wind: WindVector(speed: .metersPerSecond(5.0)),
+            condition: WeatherCondition(sky: .clear),
+            provenance: obsProv
+        )
+        let dec3PartialDay = ForecastDetailDay(
+            start: dec3Start,
+            daily: nil,
+            hourly: dec3PartialSlots,
+            observation: obsAtNine,
+            today: dec3Start
+        )
+        let dec3Range = try #require(dec3PartialDay.apparentTemperatureRange)
+        #expect(dec3Range.validSlotCount == 4)
+        #expect(dec3Range.hasFullDayCoverage == false)
+        #expect(dec3Range.sectionTitle == "제공 시각 기준 체감온도 범위")
+        #expect(dec3Range.containsFormulaValue == true)
+        #expect(dec3Range.containsAirTemperatureFallback == false)
+        #expect(dec3Range.footnote.contains("제공된 4개 시각"))
+        #expect(dec3Range.minCelsius == obsAtNine.apparentTemperature.celsiusValue)
+
+        // 대체 추정 전용 부분 시각 날짜(12월 4일: 단일 슬롯 14.0°C) 및 다중 날짜 ForecastDetailData 스케일·전환 검증
+        let dec4SingleSlot = HourlyForecast(
+            validAt: KMACalendar.addingHoursKST(15, to: dec4Start),
+            temperatureCelsius: 14.0,
+            apparentTemperature: .airTemperatureFallback(celsius: 14.0),
+            condition: WeatherCondition(sky: .clear),
+            precipitationProbabilityPercent: 0,
+            hourlyPrecipitation: .none,
+            hourlySnowfall: .none,
+            humidityPercent: 45,
+            wind: WindVector(speed: .metersPerSecond(1.0)),
+            primaryProvenance: prov
+        )
+        let midDaily = DailyForecast(
+            dateKST: KMACalendar.isoDateStringKST(for: midDayStart),
+            startOfDayKST: midDayStart,
+            resolution: .regionalMidTerm(landRegId: "11F10000", temperatureRegId: "11F10203"),
+            minTemperature: TemperatureExtrema(valueCelsius: -2, source: .midTermRegional(temperatureRegId: "11F10203"), provenance: prov),
+            maxTemperature: TemperatureExtrema(valueCelsius: 7, source: .midTermRegional(temperatureRegId: "11F10203"), provenance: prov),
+            morning: nil,
+            afternoon: nil,
+            allDayCondition: WeatherCondition(sky: .clear),
+            maxPrecipitationProbabilityPercent: 10,
+            provenances: [prov]
+        )
+
+        let multiDaySnapshot = WeatherSnapshot(
+            grid: jeongeupGrid,
+            midTermRegion: nil,
+            generatedAt: now,
+            current: nil,
+            hourly: Array(dec2AndMidnightSlots.prefix(24)) + dec3PartialSlots + [dec4SingleSlot],
+            daily: [dec2Daily, midDaily],
+            midTermOutlook: nil,
+            sectionStatuses: WeatherSectionStatuses(
+                current: .unavailable(reason: .noData),
+                hourly: .available,
+                daily: .available,
+                midTermOutlook: .unavailable(reason: .notRequested)
+            )
+        )
+        let loadResult = WeatherLoadResult(
+            snapshot: multiDaySnapshot,
+            freshness: WeatherFreshnessPolicy.evaluate(snapshot: multiDaySnapshot, at: now, lastRefreshSucceeded: true),
+            source: .network,
+            nextSuggestedRefreshAt: now.addingTimeInterval(600)
+        )
+        let detailData = ForecastDetailData(result: loadResult)
+
+        // 날짜 변경 시 해당 날짜의 체감온도 범위가 갱신되고, 중기 구간에서는 nil(빈 상태)을 반환한다
+        #expect(detailData.day(at: dec2Start).apparentTemperatureRange?.maxCelsius == 12.0)
+        #expect(detailData.day(at: dec4Start).apparentTemperatureRange?.minCelsius == 14.0)
+        #expect(detailData.day(at: dec4Start).apparentTemperatureRange?.containsFormulaValue == false)
+        #expect(detailData.day(at: dec4Start).apparentTemperatureRange?.containsAirTemperatureFallback == true)
+        #expect(detailData.day(at: midDayStart).apparentTemperatureRange == nil)
+        #expect(
+            ForecastDetailMetric.apparent.emptyStateMessage(on: detailData.day(at: midDayStart))
+                == "중기예보 구간에는 시간별 기온·풍속·습도가 제공되지 않아 체감온도를 표시하지 않습니다."
+        )
+        let emptyDay = ForecastDetailDay(start: KMACalendar.addingDaysKST(-1, to: dec2Start), daily: nil, hourly: [], observation: nil)
+        #expect(emptyDay.apparentTemperatureRange == nil)
+        #expect(ForecastDetailMetric.apparent.emptyStateMessage(on: emptyDay) == "이 날짜의 체감온도 자료가 없습니다.")
+
+        let span = try #require(detailData.apparentTemperatureSpan)
+        let dec3ForecastOnlyMin = try #require(dec3PartialSlots.first?.apparentTemperature.celsiusValue)
+        #expect(span.min == min(expectedWindChillAtZeroAndFourMps, dec3ForecastOnlyMin))
+        #expect(span.max == 14.0)
+    }
 }
