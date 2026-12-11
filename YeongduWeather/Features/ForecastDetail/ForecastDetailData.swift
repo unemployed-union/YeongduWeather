@@ -135,13 +135,13 @@ struct ForecastDetailDay {
         var samples: [Date: ForecastDetailSample] = [:]
         for forecast in hourly {
             let reading = ForecastDetailReading.forecast(forecast)
-            if let value = metric.numericValue(in: reading, preferences: preferences) {
+            if let value = metric.numericValue(in: reading, preferences: preferences), value.isFinite {
                 samples[reading.date] = ForecastDetailSample(reading: reading, value: value)
             }
         }
         if let observation {
             let reading = ForecastDetailReading.observed(observation)
-            if let value = metric.numericValue(in: reading, preferences: preferences) {
+            if let value = metric.numericValue(in: reading, preferences: preferences), value.isFinite {
                 samples[reading.date] = ForecastDetailSample(reading: reading, value: value)
             }
         }
@@ -626,6 +626,36 @@ extension WeatherProduct {
         case .midTermLandForecast: String(localized: "중기육상예보")
         case .midTermTemperatureForecast: String(localized: "중기기온예보")
         case .midTermOutlook: String(localized: "중기전망")
+        }
+    }
+}
+
+struct ForecastDetailAxis {
+    let domain: ClosedRange<Double>
+    let ticks: [Double]?
+
+    init(metric: ForecastDetailMetric, values: [Double]) {
+        let valid = values.filter(\.isFinite)
+        let high = valid.max() ?? 0
+        if metric.isPercentage {
+            domain = 0...100
+            ticks = nil
+        } else if metric.isTemperature, let low = valid.min() {
+            let span = high - low
+            let margin = max(1, span * 0.12, (4 - span) / 2)
+            let idealStep = (span + 2 * margin) / 5
+            let magnitude = pow(10, max(0, floor(log10(idealStep))))
+            let step = ([1.0, 2, 5, 10].first { $0 * magnitude >= idealStep } ?? 10) * magnitude
+            let start = floor((low - margin) / step)
+            let end = ceil((high + margin) / step)
+            domain = (start * step)...(end * step)
+            ticks = stride(from: start, through: end, by: 1).map { $0 * step }
+        } else if metric.isTemperature {
+            domain = -2...2
+            ticks = [-2, -1, 0, 1, 2]
+        } else {
+            domain = 0...max(1, ceil(high * 1.12))
+            ticks = nil
         }
     }
 }

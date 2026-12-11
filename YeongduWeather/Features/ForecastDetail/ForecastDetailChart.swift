@@ -1,19 +1,34 @@
 import Charts
 import SwiftUI
 
+@Observable
+final class ForecastDetailChartSelection {
+    var time: Date?
+    var metric: ForecastDetailMetric?
+
+    init(time: Date?) { self.time = time }
+
+    func select(_ sample: ForecastDetailSample, metric: ForecastDetailMetric) {
+        guard time != sample.id || self.metric != metric else { return }
+        time = sample.id
+        self.metric = metric
+    }
+}
+
 struct ForecastDetailChart: View {
     let day: ForecastDetailDay
     let samples: [ForecastDetailSample]
     let metric: ForecastDetailMetric
+    let axis: ForecastDetailAxis
     let unit: String
     let now: Date
-    let selection: Date?
-    let onSelect: (ForecastDetailSample) -> Void
+    let chartSelection: ForecastDetailChartSelection
 
     @ScaledMetric(relativeTo: .caption) private var plotHeight = 190.0
 
     var body: some View {
-        let domain = yDomain
+        let selection = chartSelection.metric == nil || chartSelection.metric == metric ? chartSelection.time : nil
+        let domain = axis.domain
         let groups = ForecastDetailSeries.make(from: samples, now: now)
         let gaps = ForecastDetailSeries.gaps(in: day.start..<day.end, samples: samples)
         let selected = samples.first { $0.id == selection }
@@ -21,7 +36,6 @@ struct ForecastDetailChart: View {
         let low = samples.min { $0.value < $1.value }
 
         VStack(alignment: .leading, spacing: 8) {
-            if metric.isTemperature { conditionStrip }
             Chart {
                 ForEach(gaps, id: \.lowerBound) { gap in
                     RectangleMark(
@@ -60,38 +74,39 @@ struct ForecastDetailChart: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
-            .chartXScale(domain: day.start...day.end)
-            .chartPlotStyle { $0.clipped() }
+            .chartXScale(domain: day.start...day.end, range: .plotDimension(padding: 0))
             .chartYScale(domain: domain)
             .chartXAxis {
                 AxisMarks(values: [0, 6, 12, 18, 24].map { KMACalendar.addingHoursKST($0, to: day.start) }) { tick in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
                     AxisTick()
-                    AxisValueLabel {
-                        if let date = tick.as(Date.self) {
-                            Text(date == day.end ? "24:00"
-                                 : WeatherPresentationFormatter.hourSlotLabelKST(for: date, now: day.end))
+                    if let date = tick.as(Date.self) {
+                        let anchor: UnitPoint = date == day.start ? .leading : (date == day.end ? .trailing : .center)
+                        AxisValueLabel(anchor: anchor, collisionResolution: date == day.end ? .disabled : .automatic) {
+                            Text(date == day.end ? "24:00" : WeatherPresentationFormatter.clockHMStringKST(for: date))
                                 .font(.caption2.monospacedDigit())
                         }
                     }
                 }
             }
             .chartYAxis {
-                AxisMarks(position: .trailing, values: .automatic(desiredCount: 5)) { tick in
-                    AxisGridLine()
-                    AxisValueLabel {
-                        if let value = tick.as(Double.self) {
-                            Text(axisLabel(value)).font(.caption2.monospacedDigit())
-                        }
-                    }
+                if let ticks = axis.ticks {
+                    AxisMarks(position: .trailing, values: ticks, content: yAxisMark)
+                } else {
+                    AxisMarks(position: .trailing, values: .automatic(desiredCount: 5), content: yAxisMark)
                 }
             }
             .weatherChartScrubbing { time in
                 guard (day.start..<day.end).contains(time),
                       let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
-                onSelect(point)
+                chartSelection.select(point, metric: metric)
+            } plotAdornment: { proxy, frame in
+                if metric.isTemperature {
+                    conditionIcons(proxy: proxy, frame: frame)
+                }
             }
             .frame(height: min(plotHeight, 280))
+            .padding(.top, metric.isTemperature ? 26 : 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(metric.title + " 시간별 차트")
             .accessibilityIdentifier("forecast-chart-\(metric.rawValue)")
@@ -99,9 +114,9 @@ struct ForecastDetailChart: View {
             .accessibilityAdjustableAction { direction in
                 switch direction {
                 case .increment:
-                    if let point = samples.first(where: { $0.id > (selection ?? .distantPast) }) { onSelect(point) }
+                    if let point = samples.first(where: { $0.id > (selection ?? .distantPast) }) { chartSelection.select(point, metric: metric) }
                 case .decrement:
-                    if let point = samples.last(where: { $0.id < (selection ?? .distantFuture) }) { onSelect(point) }
+                    if let point = samples.last(where: { $0.id < (selection ?? .distantFuture) }) { chartSelection.select(point, metric: metric) }
                 @unknown default:
                     break
                 }
@@ -146,36 +161,30 @@ struct ForecastDetailChart: View {
         }
     }
 
-    private var conditionStrip: some View {
-        // Use only the available readings nearest each time, at most one per 3-hour sector.
-        let readings = Dictionary(grouping: samples) { Int($0.id.timeIntervalSince(day.start) / 10_800) }
-        return HStack(spacing: 0) {
-            ForEach(0..<8) { sector in
-                Group {
-                    if let sample = readings[sector]?.first {
-                        WeatherConditionIconView(condition: sample.reading.condition,
-                            isDaytime: WeatherSceneTheme.isDaytimeKST(at: sample.id), font: .footnote)
-                            .opacity(!sample.reading.isObserved && sample.id < now ? 0.6 : 1)
-                    } else {
-                        Color.clear
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 22)
-            }
+    @AxisMarkBuilder
+    private func yAxisMark(_ tick: AxisValue) -> some AxisMark {
+        AxisGridLine()
+        if let value = tick.as(Double.self) {
+            AxisValueLabel { Text(axisLabel(value)).font(.caption2.monospacedDigit()) }
         }
-        .padding(.trailing, 28)
-        .accessibilityHidden(true)
     }
 
-    private var yDomain: ClosedRange<Double> {
-        if metric.isPercentage { return 0...100 }
-        let low = samples.map(\.value).min() ?? 0
-        let high = samples.map(\.value).max() ?? 0
-        if metric.isTemperature {
-            return (floor(low / 5) * 5 - 5)...(ceil(high / 5) * 5 + 5)
+    private func conditionIcons(proxy: ChartProxy, frame: CGRect) -> some View {
+        let sectors = Dictionary(grouping: samples) { Int($0.id.timeIntervalSince(day.start) / 10_800) }
+        return ForEach(0..<8) { sector in
+            if let readings = sectors[sector] {
+                let center = day.start.addingTimeInterval(Double(sector) * 10_800 + 5_400)
+                if let sample = readings.min(by: { abs($0.id.timeIntervalSince(center)) < abs($1.id.timeIntervalSince(center)) }),
+                   let x = proxy.position(forX: sample.id) {
+                    WeatherConditionIconView(condition: sample.reading.condition,
+                        isDaytime: WeatherSceneTheme.isDaytimeKST(at: sample.id), font: .footnote)
+                        .opacity(!sample.reading.isObserved && sample.id < now ? 0.6 : 1)
+                        .position(x: frame.minX + x, y: frame.minY - 12)
+                }
+            }
         }
-        return 0...max(1, ceil(high * 1.12))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ChartContentBuilder
@@ -231,14 +240,14 @@ struct ForecastDetailChart: View {
         PointMark(x: .value("시각", point.id), y: .value(metric.title, point.value))
             .symbolSize(38)
             .foregroundStyle(temperatureColor(point.value))
-            .annotation(position: position, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+            .annotation(position: position, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                 Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
             }
     }
 
     private func lineGradient(opacity: Double) -> LinearGradient {
-        let low = yDomain.lowerBound
-        let high = yDomain.upperBound
+        let low = axis.domain.lowerBound
+        let high = axis.domain.upperBound
         let colors = metric.isTemperature
             ? [temperatureColor(high), temperatureColor((high + low) / 2), temperatureColor(low)]
             : [metricColor, metricColor]
@@ -277,10 +286,18 @@ struct ForecastDetailChart: View {
 
 extension View {
     func weatherChartScrubbing(onSelect: @escaping (Date) -> Void) -> some View {
+        weatherChartScrubbing(onSelect: onSelect) { _, _ in EmptyView() }
+    }
+
+    func weatherChartScrubbing<Adornment: View>(
+        onSelect: @escaping (Date) -> Void,
+        @ViewBuilder plotAdornment: @escaping (ChartProxy, CGRect) -> Adornment
+    ) -> some View {
         chartOverlay { proxy in
             GeometryReader { geometry in
                 if let plot = proxy.plotFrame {
                     let frame = geometry[plot]
+                    plotAdornment(proxy, frame)
                     Rectangle()
                         .fill(.clear)
                         .contentShape(Rectangle())

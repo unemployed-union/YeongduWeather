@@ -7,17 +7,23 @@ struct ForecastDetailView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.weatherPreferences) private var preferences
     @State private var selectedDay: Date
-    @State private var selectedTime: Date?
-    @State private var selectedMetric: ForecastDetailMetric?
+    @State private var chartSelection: ForecastDetailChartSelection
     @State private var category: ForecastDetailTopic
     @State private var temperatureMetric: ForecastDetailMetric
     @State private var warnings = KMAWarningsState()
     @State private var hasOpenedWarnings: Bool
+    @State private var chartAxes: [ForecastDetailMetric: ForecastDetailAxis] = [:]
+    @State private var chartAxisInput: ChartAxisInput?
+
+    private struct ChartAxisInput: Equatable {
+        let day: Date
+        let preferences: WeatherPreferences
+    }
 
     init(request: ForecastDetailRequest) {
         self.request = request
         _selectedDay = State(initialValue: request.initialDay)
-        _selectedTime = State(initialValue: request.initialTime)
+        _chartSelection = State(initialValue: ForecastDetailChartSelection(time: request.initialTime))
         _category = State(initialValue: request.initialTopic)
         _temperatureMetric = State(initialValue: request.initialTopic == .apparent ? .apparent : .temperature)
         _hasOpenedWarnings = State(initialValue: request.initialTopic == .warnings)
@@ -49,8 +55,8 @@ struct ForecastDetailView: View {
                             Button {
                                 if category != option {
                                     category = option
-                                    selectedTime = nil
-                                    selectedMetric = nil
+                                    chartSelection.time = nil
+                                    chartSelection.metric = nil
                                     if option == .temperature { temperatureMetric = .temperature }
                                     if option == .apparent { temperatureMetric = .apparent }
                                     if option == .warnings { hasOpenedWarnings = true }
@@ -74,6 +80,14 @@ struct ForecastDetailView: View {
         }
         .environment(\.calendar, KMACalendar.gregorianKST)
         .environment(\.timeZone, KMACalendar.kstTimeZone)
+        .onChange(of: ChartAxisInput(day: selectedDay, preferences: preferences), initial: true) { _, input in
+            let day = request.data.day(at: input.day)
+            chartAxes = Dictionary(uniqueKeysWithValues: ForecastDetailMetric.allCases.map { metric in
+                let values = day.samples(for: metric, preferences: input.preferences).map(\.value)
+                return (metric, ForecastDetailAxis(metric: metric, values: values))
+            })
+            chartAxisInput = input
+        }
     }
 
     @ViewBuilder
@@ -87,7 +101,9 @@ struct ForecastDetailView: View {
                     if category.hasDates { datePicker }
                     VStack(alignment: .leading, spacing: 16) {
                         if category.primaryMetric != nil {
-                            summary(for: day)
+                            ForecastDetailSelectionSummary(selection: chartSelection) { time, metric in
+                                summary(for: day, selectedTime: time, selectedMetric: metric)
+                            }
                             if day.hasData {
                                 ForEach(category.metrics.filter {
                                     category != .conditions || ![.snow, .wave].contains($0)
@@ -123,8 +139,8 @@ struct ForecastDetailView: View {
                         let available = request.data.day(at: date).hasData
                         Button {
                             selectedDay = date
-                            selectedTime = nil
-                            selectedMetric = nil
+                            chartSelection.time = nil
+                            chartSelection.metric = nil
                         } label: {
                             VStack(spacing: 4) {
                                 Text(WeatherPresentationFormatter.koreanWeekdayKST(for: date)).font(.caption.weight(.medium))
@@ -162,7 +178,8 @@ struct ForecastDetailView: View {
         }
     }
 
-    private func summary(for day: ForecastDetailDay) -> some View {
+    private func summary(for day: ForecastDetailDay, selectedTime: Date?,
+                         selectedMetric: ForecastDetailMetric?) -> some View {
         let baseMetric = category.primaryMetric ?? .temperature
         let metric = selectedMetric ?? (baseMetric.isTemperature ? temperatureMetric : baseMetric)
         let samples = day.samples(for: metric, preferences: preferences)
@@ -323,13 +340,12 @@ struct ForecastDetailView: View {
                     day: day,
                     samples: samples,
                     metric: metric,
+                    axis: (chartAxisInput == ChartAxisInput(day: day.start, preferences: preferences) ? chartAxes[metric] : nil)
+                        ?? ForecastDetailAxis(metric: metric, values: samples.map(\.value)),
                     unit: metric.unit(in: preferences),
                     now: request.data.referenceDate,
-                    selection: selectedMetric == nil || selectedMetric == metric ? selectedTime : nil
-                ) { point in
-                    selectedTime = point.id
-                    selectedMetric = metric
-                }
+                    chartSelection: chartSelection
+                )
                 if metric.isTemperature {
                     Text("점은 제공 시각의 값입니다. 옅은 점선은 지나간 예보입니다.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -349,8 +365,8 @@ struct ForecastDetailView: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: temperatureMetric) { _, nextMetric in
-                    selectedMetric = nil
-                    if nextMetric == .apparent { selectedTime = nil }
+                    chartSelection.metric = nil
+                    if nextMetric == .apparent { chartSelection.time = nil }
                 }
 
                 if day.hourly.isEmpty, let daily = day.daily {
@@ -581,3 +597,13 @@ private struct ForecastDetailPreview: View {
     }
 }
 #endif
+
+
+private struct ForecastDetailSelectionSummary<Content: View>: View {
+    let selection: ForecastDetailChartSelection
+    @ViewBuilder let content: (Date?, ForecastDetailMetric?) -> Content
+
+    var body: some View {
+        content(selection.time, selection.metric)
+    }
+}

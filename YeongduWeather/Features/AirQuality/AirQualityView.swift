@@ -304,14 +304,17 @@ private struct AirQualityObservationChart: View {
                 RuleMark(x: .value("선택 시각", selection)).lineStyle(.init(lineWidth: 1, dash: [3, 3]))
             }
         }
-        .chartXScale(domain: now.addingTimeInterval(-86_400)...now)
+        .chartXScale(domain: now.addingTimeInterval(-86_400)...now, range: .plotDimension(padding: 0))
         .chartYScale(domain: 0...max(5, Double(points.map(\.value).max() ?? 0) * 1.12))
         .chartXAxis {
             let hour = KMACalendar.gregorianKST.dateInterval(of: .hour, for: now)?.start ?? now
             AxisMarks(values: (0...4).map { hour.addingTimeInterval(Double($0 - 4) * 21_600) }) { tick in
                 AxisGridLine()
-                AxisValueLabel {
-                    if let time = tick.as(Date.self) { Text(WeatherPresentationFormatter.clockHMStringKST(for: time)) }
+                if let time = tick.as(Date.self) {
+                    let anchor: UnitPoint = tick.index == 0 ? .leading : (tick.index == 4 ? .trailing : .center)
+                    AxisValueLabel(anchor: anchor) {
+                        Text(WeatherPresentationFormatter.clockHMStringKST(for: time))
+                    }
                 }
             }
         }

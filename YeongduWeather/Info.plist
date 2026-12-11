@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>영두날씨</string>
+	<key>UIUserInterfaceStyle</key>
+	<string>Dark</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>xyz.yeongdu.yeongduweather.refresh</string>

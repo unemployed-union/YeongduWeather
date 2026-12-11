@@ -4,6 +4,33 @@ import Testing
 
 @Suite("지역 관리·위치 권한·화면 모델 및 포맷터 테스트")
 struct LocationsAndDashboardViewModelTests {
+    @Test("기온 차트의 축은 실제 표시 범위와 읽기 쉬운 눈금을 사용한다")
+    func temperatureChartAxis() {
+        let mixed = ForecastDetailAxis(metric: .temperature, values: [-1, 6, .nan, .infinity])
+        #expect(mixed.domain == -2...8)
+        #expect(mixed.ticks == [-2, 0, 2, 4, 6, 8])
+        let flat = ForecastDetailAxis(metric: .temperature, values: [24, 24.1])
+        #expect(flat.domain.upperBound - flat.domain.lowerBound >= 4)
+        #expect(!flat.domain.contains(0))
+        let single = ForecastDetailAxis(metric: .temperature, values: [-12])
+        #expect(single.domain == -14 ... -10)
+        let wide = ForecastDetailAxis(metric: .temperature, values: [-22, 34])
+        #expect(wide.domain.contains(-22) && wide.domain.contains(34))
+        #expect(wide.ticks?.count == 6)
+        #expect(ForecastDetailAxis(metric: .temperature, values: []).domain == -2...2)
+    }
+
+    @Test("강수확률과 습도는 백분율 범위, 바람과 강수량은 0 이상 범위를 사용한다")
+    func nonTemperatureChartAxes() {
+        for metric in [ForecastDetailMetric.probability, .humidity] {
+            #expect(ForecastDetailAxis(metric: metric, values: [34, 42]).domain == 0...100)
+        }
+        for metric in [ForecastDetailMetric.wind, .precipitation, .snow, .wave] {
+            #expect(ForecastDetailAxis(metric: metric, values: [0]).domain == 0...1)
+            #expect(ForecastDetailAxis(metric: metric, values: [2, 8]).domain == 0...9)
+        }
+    }
+
     @Test("마지막 날씨 카드는 고정선에서 접히고 끝에서 표면과 제목이 함께 사라진다")
     func dashboardCardFoldGeometry() {
         let pinLine: CGFloat = 164

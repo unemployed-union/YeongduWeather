@@ -1,5 +1,15 @@
 # YeongduWeather 인수인계
 
+## 상세 차트 축과 앱의 다크 모드
+
+2026-12-12 (KST). `ForecastDetailData.swift`의 `ForecastDetailAxis`는 유효 표본의 최소·최대와 최소 4도 표시 폭으로 온도축을 계산한다. 양쪽 여유와 1·2·5·10 계열 눈금을 적용한다. 예를 들어 −1~6°C는 −2~8°C로 표시한다. 백분율은 0~100%, 강수량·풍속 등은 0 이상, PM10·PM2.5는 기존 24시간 관측 및 농도 정책을 사용한다.
+
+- `ForecastDetailChart.swift`는 KST 00:00~다음 날 00:00과 실제 표본 시각을 유지한다. X축의 내부 여백과 점을 자르던 플롯 클립을 제거했다. 날씨 아이콘은 차트의 좌표를 사용하며, `AirQualityView.swift`의 농도 차트에도 내부 가로 패딩 정리를 적용했다.
+- `ForecastDetailView.swift`는 날짜와 단위 설정이 바뀔 때 축을 준비한다. 시각 선택은 상세 요약과 차트에서 관찰한다. 체감온도와 시간별 자료가 없는 중기예보는 기존 범위 표시를 사용한다.
+- `YeongduWeather/Info.plist`의 `UIUserInterfaceStyle=Dark`를 앱 전체에 적용한다. 위젯은 별도 plist를 쓰므로 시스템 렌더링 정책을 따른다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 67개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공. Debug·Release 산출물의 앱 plist에서 `Dark`를 확인했고, 내장 위젯의 plist에는 해당 키가 없다.
+- iPhone 18 Pro의 별도 고정 날씨 빌드에서 UI 테스트 2건을 통과했다. 상세 날짜 전환, 차트 드래그, 검색 키보드, 설정과 인증키 화면을 확인했다. 시뮬레이터에서 같은 야간 앱을 실행한 채 시스템 라이트→다크로 바꿔 색상과 야간 배경이 유지되는 것을 확인했다. 실기기와 홈·잠금화면 위젯의 시각 검증은 후속 범위다.
+
 ## 접힌 카드의 가림 전환
 
 2026-12-12 (KST). 접힌 카드는 다음 카드가 접근하는 동안 같은 높이와 위치에 머무른다. 시간별·일별 예보, 2열 및 단독 정보 행, 중기 기상전망에 같은 전환을 적용한다.
