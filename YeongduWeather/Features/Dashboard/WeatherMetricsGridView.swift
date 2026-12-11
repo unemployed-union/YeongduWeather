@@ -35,6 +35,7 @@ public struct WeatherMetricsGridView: View {
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
             metricRows
+                .zIndex(1)
 
             if let outlook = result.snapshot.midTermOutlook {
                 metricButton(.outlook) {
@@ -49,6 +50,8 @@ public struct WeatherMetricsGridView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .environment(\.weatherCardHasSuccessor, onSelect != nil)
+                .zIndex(2)
             }
 
             if onSelect != nil {
@@ -60,6 +63,9 @@ public struct WeatherMetricsGridView: View {
                             .foregroundStyle(.white.opacity(0.92))
                     }
                 }
+                // The attribution footer separates the last metric from the optional air quality card.
+                .environment(\.weatherCardHasSuccessor, false)
+                .zIndex(3)
             }
 
             WeatherAttributionFooterView(result: result)
@@ -80,6 +86,9 @@ public struct WeatherMetricsGridView: View {
                     }
                 }
                 .modifier(WeatherCardFoldRow())
+                .environment(\.weatherCardHasSuccessor,
+                             start + columnCount < tiles.count || result.snapshot.midTermOutlook != nil || onSelect != nil)
+                .zIndex(Double(start))
             }
         }
     }

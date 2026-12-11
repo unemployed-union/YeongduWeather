@@ -17,10 +17,44 @@ public enum WeatherLayoutTokens {
 struct WeatherCardFold: Equatable {
     let topInset: CGFloat
     let visibleHeight: CGFloat?
+    let surfaceOffset: CGFloat
+    let opacity: Double
+    let isBeingCovered: Bool
+    private let heldBandHeight: CGFloat
 
-    init(bounds: CGRect = .zero, pinLine: CGFloat = 0) {
-        topInset = min(bounds.height, max(0, pinLine - bounds.minY))
-        visibleHeight = pinLine > bounds.minY ? max(0, bounds.maxY - pinLine) : nil
+    init(bounds: CGRect = .zero, pinLine: CGFloat = 0, titleBandHeight: CGFloat = 0,
+         successorGap: CGFloat? = nil) {
+        let travel = max(0, pinLine - bounds.minY)
+        let remaining = bounds.height - travel
+        let band = min(bounds.height, titleBandHeight)
+
+        if let successorGap, travel > 0, band > 0 {
+            // Adjacent rows keep their layout spacing even while the card surface is pinned.
+            let nextTopFromPin = bounds.maxY + successorGap - pinLine
+            let uncovered = min(1, max(0, nextTopFromPin / band))
+            if uncovered > 0 {
+                topInset = min(travel, bounds.height - band)
+                visibleHeight = max(remaining, band)
+                surfaceOffset = max(0, band - remaining)
+                opacity = Double(uncovered * uncovered)
+                isBeingCovered = uncovered < 1
+                heldBandHeight = band
+            } else {
+                topInset = bounds.height
+                visibleHeight = 0
+                surfaceOffset = 0
+                opacity = 0
+                isBeingCovered = true
+                heldBandHeight = 0
+            }
+        } else {
+            topInset = min(bounds.height, travel)
+            visibleHeight = travel > 0 ? max(0, remaining) : nil
+            surfaceOffset = 0
+            opacity = band > 0 ? Double(min(1, max(0, remaining) / band)) : 1
+            isBeingCovered = false
+            heldBandHeight = 0
+        }
     }
 
     func titleOffset(for bandHeight: CGFloat) -> CGFloat {
@@ -28,13 +62,13 @@ struct WeatherCardFold: Equatable {
         return topInset - max(0, bandHeight - visibleHeight)
     }
 
-    func titleOpacity(for bandHeight: CGFloat) -> Double {
-        guard let visibleHeight else { return 1 }
-        return min(1, visibleHeight / bandHeight)
+    func bodyTopInset(for verticalInsets: CGFloat) -> CGFloat {
+        let earlyClip = max(0, heldBandHeight - verticalInsets)
+        return topInset + min(topInset, earlyClip)
     }
 
     func showsBody(startInset: CGFloat, endInset: CGFloat) -> Bool {
-        visibleHeight.map { $0 > startInset + endInset } ?? true
+        visibleHeight.map { $0 > max(heldBandHeight, startInset + endInset) } ?? true
     }
 }
 

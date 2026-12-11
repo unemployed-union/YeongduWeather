@@ -1,5 +1,14 @@
 # YeongduWeather 인수인계
 
+## 접힌 카드의 가림 전환
+
+2026-12-12 (KST). 접힌 카드는 다음 카드가 접근하는 동안 같은 높이와 위치에 머무른다. 시간별·일별 예보, 2열 및 단독 정보 행, 중기 기상전망에 같은 전환을 적용한다.
+
+- `WeatherTheme.swift`의 `WeatherCardFold`는 카드 하단과 기존 카드 간격으로 바로 다음 행의 상단을 구한다. 이 상단이 고정된 제목 영역을 덮는 비율에 따라 남은 비율의 제곱을 카드 전체의 불투명도로 적용한다. 겹침이 시작되면 뒤쪽 카드의 터치와 접근성 노출을 해제한다.
+- `WeatherCardAndBackdrop.swift`는 기존 표면과 제목을 시각적으로만 고정한다. 같은 행의 가장 높은 제목을 공통 높이로 사용한다. `WeatherDashboardView.swift`와 `WeatherMetricsGridView.swift`는 뒤에 배치된 카드·행을 앞에 렌더링한다. 지역 정보는 스크롤의 기존 상단 오버레이에서 그린다. 출처 푸터 앞 카드와 마지막 카드는 자신의 끝에 맞춰 사라진다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test`에서 65개를 통과했다. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`로 앱·위젯 통합 빌드를 확인했다.
+- 고정 날씨를 사용한 iPhone 18 Pro 시뮬레이터 UI 시나리오 3건에서 시간별→일별, 일별→2열, 2열→2열, 단독→전체 너비, 중간 스크롤 위치, 역방향, 빠른 스와이프, 지역 전환과 상세 진입을 확인했다. 연결된 iPhone은 개발자 모드가 꺼져 있었다. 실기기 녹화, ProMotion 프레임 계측 및 시스템의 동작 줄이기·VoiceOver 확인은 후속 범위다.
+
 ## 메인 화면 카드 접힘
 
 2026-12-12 (KST). 스크롤 상단의 직사각형 클립과 고정 제목의 별도 색 띠를 제거했다. 시간별·일별 예보, 미세먼지, 중기 기상전망 및 하단 정보 카드에 같은 접힘 방식을 적용했다.

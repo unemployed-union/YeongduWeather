@@ -4,13 +4,14 @@ import Testing
 
 @Suite("지역 관리·위치 권한·화면 모델 및 포맷터 테스트")
 struct LocationsAndDashboardViewModelTests {
-    @Test("날씨 카드는 제자리 높이를 유지하면서 고정선에서 접히고 끝에서 제목을 밀어 올린다")
+    @Test("마지막 날씨 카드는 고정선에서 접히고 끝에서 표면과 제목이 함께 사라진다")
     func dashboardCardFoldGeometry() {
         let pinLine: CGFloat = 164
         let titleBand: CGFloat = 48
         let cardHeight: CGFloat = 160
         func fold(at top: CGFloat) -> WeatherCardFold {
-            WeatherCardFold(bounds: CGRect(x: 0, y: top, width: 180, height: cardHeight), pinLine: pinLine)
+            WeatherCardFold(bounds: CGRect(x: 0, y: top, width: 180, height: cardHeight),
+                            pinLine: pinLine, titleBandHeight: titleBand)
         }
 
         let resting = fold(at: 180)
@@ -25,14 +26,51 @@ struct LocationsAndDashboardViewModelTests {
         let titleOnly = fold(at: 56)
         #expect(titleOnly.visibleHeight == 52)
         #expect(!titleOnly.showsBody(startInset: 42, endInset: 16))
-        #expect(titleOnly.titleOpacity(for: titleBand) == 1)
+        #expect(titleOnly.opacity == 1)
 
         let leaving = fold(at: 28)
         #expect(leaving.visibleHeight == 24)
         #expect(leaving.titleOffset(for: titleBand) == 112)
-        #expect(leaving.titleOpacity(for: titleBand) == 0.5)
+        #expect(leaving.opacity == 0.5)
         #expect(fold(at: 4) == fold(at: -100))
         #expect(fold(at: -100).visibleHeight == 0)
+    }
+
+    @Test("다음 행이 접힌 카드와 겹치는 거리로 표면 전체의 투명도를 결정한다")
+    func dashboardCardCoverGeometry() {
+        let pinLine: CGFloat = 164
+        let band: CGFloat = 48
+        let spacing: CGFloat = 12
+        let height: CGFloat = 160
+        func fold(nextTop: CGFloat) -> WeatherCardFold {
+            let bounds = CGRect(x: 0, y: nextTop - spacing - height, width: 180, height: height)
+            return WeatherCardFold(bounds: bounds, pinLine: pinLine, titleBandHeight: band, successorGap: spacing)
+        }
+
+        let gap = fold(nextTop: 216)
+        #expect(gap.visibleHeight == band)
+        #expect(gap.opacity == 1)
+        #expect(!gap.isBeingCovered)
+
+        let touching = fold(nextTop: 212)
+        #expect(touching.opacity == 1)
+        #expect(touching.surfaceOffset == spacing)
+        #expect(touching.bodyTopInset(for: 40) == height - 40)
+
+        let covering = fold(nextTop: 188)
+        #expect(covering.topInset == height - band)
+        #expect(covering.surfaceOffset == 36)
+        #expect(covering.visibleHeight == band)
+        #expect(covering.opacity == 0.25)
+        #expect(covering.isBeingCovered)
+        #expect(!covering.showsBody(startInset: 36, endInset: 16))
+
+        let covered = fold(nextTop: pinLine)
+        #expect(covered.opacity == 0)
+        #expect(covered.visibleHeight == 0)
+        #expect(covered == fold(nextTop: 0))
+        #expect(fold(nextTop: 188) == covering)
+        #expect(fold(nextTop: 212) == touching)
     }
 
     private func makeTempDirectory() throws -> URL {

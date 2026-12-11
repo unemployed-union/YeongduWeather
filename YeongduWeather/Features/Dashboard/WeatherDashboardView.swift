@@ -416,6 +416,7 @@ public struct WeatherPageContentStack: View {
                     openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
                 }
             )
+            .zIndex(1)
 
             DailyForecastCardView(
                 forecasts: result.freshness.upcomingDailyForecasts,
@@ -423,14 +424,18 @@ public struct WeatherPageContentStack: View {
                 referenceDate: result.freshness.evaluatedAt,
                 onSelectDate: { date in openDetail(.conditions, date: date) }
             )
+            .zIndex(2)
 
             WeatherMetricsGridView(result: result) { topic, time in
                 openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
             }
+            .zIndex(3)
 
             if let airQualityLocation {
                 AirQualityCard(target: airQualityLocation, title: locationName, isSelected: isSelectedForAirQuality)
                     .id(airQualityLocation.location.id)
+                    .environment(\.weatherCardHasSuccessor, false)
+                    .zIndex(4)
             }
         }
         .environment(\.weatherCardPinLine, cardPinLine)

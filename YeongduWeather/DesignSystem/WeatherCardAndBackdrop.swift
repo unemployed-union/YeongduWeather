@@ -7,6 +7,7 @@ private struct WeatherCardTintKey: EnvironmentKey {
 extension EnvironmentValues {
     @Entry var usesTranslucentWeatherCards = false
     @Entry var weatherCardPinLine: CGFloat? = nil
+    @Entry var weatherCardHasSuccessor = true
     @Entry fileprivate var weatherCardFoldMotion: WeatherCardFoldMotion? = nil
 
     var weatherCardTint: Color? {
@@ -29,6 +30,7 @@ public struct WeatherCardContainer<Content: View>: View {
     @Environment(\.weatherCardTint) private var tint
     @Environment(\.usesTranslucentWeatherCards) private var usesTranslucentWeatherCards
     @Environment(\.weatherCardPinLine) private var pinLine
+    @Environment(\.weatherCardHasSuccessor) private var hasSuccessor
     @Environment(\.weatherCardFoldMotion) private var rowMotion
     @State private var cardMotion = WeatherCardFoldMotion()
     @State private var titleHeight: CGFloat = 0
@@ -79,7 +81,9 @@ public struct WeatherCardContainer<Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .modifier(WeatherCardSurface(motion: motion, reduceTransparency: reduceTransparency, contrast: contrast,
                                      tint: tint, usesTranslucentMaterial: usesTranslucentWeatherCards))
-        .modifier(WeatherCardFoldTracking(pinLine: rowMotion == nil ? pinLine : nil, motion: cardMotion))
+        .preference(key: WeatherCardTitleBandKey.self, value: motion == nil ? 0 : titleHeight + 2 * padding)
+        .modifier(WeatherCardFoldTracking(pinLine: rowMotion == nil ? pinLine : nil, motion: cardMotion,
+                                         successorGap: hasSuccessor ? WeatherLayoutTokens.cardSpacing : nil))
     }
 
     @ViewBuilder
@@ -118,17 +122,32 @@ fileprivate final class WeatherCardFoldMotion {
     var fold = WeatherCardFold()
 }
 
+private struct WeatherCardTitleBandKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 private struct WeatherCardFoldTracking: ViewModifier {
     let pinLine: CGFloat?
     let motion: WeatherCardFoldMotion
+    var successorGap: CGFloat?
+    @State private var titleBandHeight: CGFloat = 0
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let pinLine {
-            content.onGeometryChange(for: WeatherCardFold.self) { geometry in
-                let bounds = geometry.frame(in: .named(WeatherPageScrollSpace.viewport))
-                return WeatherCardFold(bounds: bounds, pinLine: pinLine)
-            } action: { motion.fold = $0 }
+            let bandHeight = titleBandHeight
+            let gap = successorGap
+            content
+                .onPreferenceChange(WeatherCardTitleBandKey.self) { titleBandHeight = $0 }
+                .onGeometryChange(for: WeatherCardFold.self) { geometry in
+                    let bounds = geometry.frame(in: .named(WeatherPageScrollSpace.viewport))
+                    return WeatherCardFold(bounds: bounds, pinLine: pinLine,
+                                           titleBandHeight: bandHeight, successorGap: gap)
+                } action: { motion.fold = $0 }
         } else {
             content
         }
@@ -138,12 +157,14 @@ private struct WeatherCardFoldTracking: ViewModifier {
 /// The two card surfaces in a metric row share one measurement and one scroll state.
 struct WeatherCardFoldRow: ViewModifier {
     @Environment(\.weatherCardPinLine) private var pinLine
+    @Environment(\.weatherCardHasSuccessor) private var hasSuccessor
     @State private var motion = WeatherCardFoldMotion()
 
     func body(content: Content) -> some View {
         content
             .environment(\.weatherCardFoldMotion, pinLine == nil ? nil : motion)
-            .modifier(WeatherCardFoldTracking(pinLine: pinLine, motion: motion))
+            .modifier(WeatherCardFoldTracking(pinLine: pinLine, motion: motion,
+                                             successorGap: hasSuccessor ? WeatherLayoutTokens.cardSpacing : nil))
     }
 }
 
@@ -156,7 +177,6 @@ private struct WeatherFoldingCardTitle: ViewModifier {
         let fold = motion.fold
         content
             .offset(y: reduceMotion ? fold.topInset : fold.titleOffset(for: titleBandHeight))
-            .opacity(fold.titleOpacity(for: titleBandHeight))
     }
 }
 
@@ -170,7 +190,8 @@ private struct WeatherFoldingCardBody: ViewModifier {
         if let motion {
             let fold = motion.fold
             let showsBody = fold.showsBody(startInset: bodyStartInset, endInset: bodyEndInset)
-            let clip = WeatherCardFoldShape(topInset: fold.topInset, cornerRadius: 0)
+            let clip = WeatherCardFoldShape(topInset: fold.bodyTopInset(for: bodyStartInset + bodyEndInset),
+                                            cornerRadius: 0)
             content
                 .clipShape(clip)
                 .contentShape(clip)
@@ -255,8 +276,10 @@ private struct WeatherCardSurface: ViewModifier {
                 )
                 .allowsHitTesting(false)
             }
-            .allowsHitTesting(fold.visibleHeight != 0)
-            .accessibilityHidden(fold.visibleHeight == 0)
+            .opacity(fold.opacity)
+            .offset(y: fold.surfaceOffset)
+            .allowsHitTesting(fold.visibleHeight != 0 && !fold.isBeingCovered)
+            .accessibilityHidden(fold.visibleHeight == 0 || fold.isBeingCovered)
     }
 }
 
