@@ -9,7 +9,7 @@ public struct WeatherHeroHeaderView: View {
 
     @Environment(\.weatherPreferences) private var preferences
     @ScaledMetric(relativeTo: .largeTitle) private var temperatureFontSize = WeatherLayoutTokens.heroTemperatureSize
-    @ScaledMetric(relativeTo: .largeTitle) private var locationFontSize: CGFloat = 34
+    @Environment(\.weatherHeroScroll) private var scroll
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     public init(
@@ -39,23 +39,27 @@ public struct WeatherHeroHeaderView: View {
 
     public var body: some View {
         VStack(spacing: 4) {
-            if isCurrentLocation {
-                HStack(spacing: 4) {
-                    Image(systemName: "location.fill")
-                        .font(.caption2)
-                    Text(isReducedAccuracy ? "나의 위치 · 대략적 위치" : "나의 위치")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(.white.opacity(0.88))
-                .accessibilityHidden(true)
+            let title = WeatherHeroLocationTitle(locationName: locationName, isCurrentLocation: isCurrentLocation,
+                                                 isReducedAccuracy: isReducedAccuracy)
+            if let scroll {
+                WeatherHeroTitleAnchor(content: title, context: scroll)
+            } else {
+                title
             }
 
-            Text(locationName)
-                .font(.system(size: locationFontSize, weight: .regular))
-                .tracking(-0.7)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.white)
+            expandedDetails
+                .modifier(WeatherHeroDetailsFade(state: scroll?.state))
+        }
+        .padding(.top, 44)
+        .padding(.bottom, 29)
+        .frame(maxWidth: .infinity)
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilitySummary)
+    }
 
+    private var expandedDetails: some View {
+        VStack(spacing: 4) {
             Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
                 .font(.system(size: temperatureFontSize, weight: .thin, design: .default))
                 .tracking(-temperatureFontSize * 0.02)
@@ -98,12 +102,6 @@ public struct WeatherHeroHeaderView: View {
             statusBadgesRow
                 .padding(.top, 4)
         }
-        .padding(.top, 44)
-        .padding(.bottom, 29)
-        .frame(maxWidth: .infinity)
-        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilitySummary)
     }
 
     @ViewBuilder
@@ -187,5 +185,61 @@ public struct WeatherHeroHeaderView: View {
             parts.append("오래된 관측 \(WeatherPresentationFormatter.clockHMStringKST(for: observedAt))")
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+
+struct WeatherHeroLocationTitle: View {
+    let locationName: String
+    let isCurrentLocation: Bool
+    let isReducedAccuracy: Bool
+    @ScaledMetric(relativeTo: .largeTitle) private var locationFontSize: CGFloat = 34
+
+    var body: some View {
+        VStack(spacing: 4) {
+            if isCurrentLocation {
+                HStack(spacing: 4) {
+                    Image(systemName: "location.fill").font(.caption2)
+                    Text(isReducedAccuracy ? "나의 위치 · 대략적 위치" : "나의 위치")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(.white.opacity(0.88))
+                .accessibilityHidden(true)
+            }
+
+            Text(locationName)
+                .font(.system(size: locationFontSize, weight: .regular))
+                .tracking(-0.7)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(.white)
+        }
+    }
+}
+
+private struct WeatherHeroTitleAnchor: View {
+    let content: WeatherHeroLocationTitle
+    let context: WeatherHeroScrollContext
+
+    var body: some View {
+        let compactTop = context.compactTop
+        content
+            .opacity(context.state.hasMeasuredTitle ? 0 : 1)
+            .onGeometryChange(for: WeatherHeaderMotion.self) { geometry in
+                let minY = geometry.frame(in: .named(WeatherPageScrollSpace.viewport)).minY
+                return WeatherHeaderMotion(titleMinY: max(minY, compactTop + WeatherHeaderMotion.restingGap - WeatherHeaderMotion.travel),
+                                           compactTop: compactTop)
+            } action: { motion in
+                context.state.update(motion)
+            }
+    }
+}
+
+private struct WeatherHeroDetailsFade: ViewModifier {
+    let state: WeatherHeaderScrollState?
+    func body(content: Content) -> some View {
+        let progress = state?.motion?.progress ?? 0
+        content
+            .opacity(max(0, 1 - progress / 0.62))
+            .offset(y: WeatherHeaderMotion.titleCompensation * progress)
     }
 }

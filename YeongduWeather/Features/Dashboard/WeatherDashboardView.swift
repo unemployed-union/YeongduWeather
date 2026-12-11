@@ -87,9 +87,8 @@ public struct LocationWeatherPageView: View {
     private let isSelectedForAirQuality: Bool
 
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsCompactHeader = false
-    @State private var compactHeaderHeight: CGFloat = 100
+    @State private var headerScroll = WeatherHeaderScrollState()
+    @State private var compactHeaderHeight: CGFloat = 96
     @State private var compactHeaderTopInset: CGFloat = 0
 
     public init(
@@ -128,42 +127,40 @@ public struct LocationWeatherPageView: View {
     }
 
     public var body: some View {
+        pageContent.onChange(of: isWithinActiveWindow) { _, isActive in
+            if !isActive { headerScroll.reset() }
+        }
+    }
+
+    @ViewBuilder
+    private var pageContent: some View {
         if !isWithinActiveWindow {
             Color.clear
                 .ignoresSafeArea(.container, edges: .bottom)
         } else {
             let currentPhase = phase
             let currentResult = currentPhase.weatherResult
-            let activeMask = showsCompactHeader && currentResult != nil
+            let compactTop = compactHeaderTopInset + 12
 
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(spacing: WeatherLayoutTokens.cardSpacing) {
-                    switch currentPhase {
-                    case .idle:
-                        if page == .currentLocation {
+                    if case .locationError(let error, _) = currentPhase {
+                        locationErrorBanner(error)
+                    }
+
+                    if let currentResult {
+                        weatherContent(currentResult, compactTop: compactTop)
+                    } else {
+                        switch currentPhase {
+                        case .idle where page == .currentLocation:
                             currentLocationPromptCard
-                        } else {
+                        case .idle, .loading:
                             loadingPlaceholderView
+                        case .weatherError(let serviceError):
+                            weatherFailureCard(serviceError)
+                        case .loaded, .locationError:
+                            EmptyView()
                         }
-
-                    case .loading(let existing):
-                        if let existing {
-                            weatherContent(existing)
-                        } else {
-                            loadingPlaceholderView
-                        }
-
-                    case .loaded(let result):
-                        weatherContent(result)
-
-                    case .locationError(let locError, let fallback):
-                        locationErrorBanner(locError)
-                        if let fallback {
-                            weatherContent(fallback)
-                        }
-
-                    case .weatherError(let serviceError):
-                        weatherFailureCard(serviceError)
                     }
                 }
                 .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
@@ -174,21 +171,27 @@ public struct LocationWeatherPageView: View {
             }
             .coordinateSpace(name: WeatherPageScrollSpace.viewport)
             .environment(\.usesTranslucentWeatherCards, true)
-            .modifier(CompactHeaderMaskModifier(isActive: activeMask, compactHeaderHeight: compactHeaderHeight))
+            .modifier(WeatherHeaderContentClip(state: headerScroll, top: compactTop + compactHeaderHeight + 5,
+                                               hasWeather: currentResult != nil))
             .overlay(alignment: .top) {
-                if showsCompactHeader, let result = currentResult {
-                    CompactWeatherHeader(
+                if let result = currentResult {
+                    ScrollingWeatherHeader(
+                        state: headerScroll,
                         locationName: displayName,
                         isCurrentLocation: page == .currentLocation,
-                        result: result
-                    )
-                        .padding(.top, compactHeaderTopInset)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                            compactHeaderHeight = $0
+                        isReducedAccuracy: isReducedAccuracy,
+                        result: result,
+                        compactTop: compactTop,
+                        onHeightChange: { compactHeaderHeight = $0 },
+                        onSelect: {
+                            viewModel.dashboardDetailRequest = ForecastDetailRequest(
+                                locationName: displayName,
+                                initialDay: KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt),
+                                data: ForecastDetailData(result: result),
+                                initialTopic: .conditions
+                            )
                         }
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                        .transition(.opacity)
+                    )
                 }
             }
             .refreshable {
@@ -206,19 +209,16 @@ public struct LocationWeatherPageView: View {
         }
     }
 
-    private func weatherContent(_ result: WeatherLoadResult) -> some View {
+    private func weatherContent(_ result: WeatherLoadResult, compactTop: CGFloat) -> some View {
         var content = WeatherPageContentStack(
             locationName: displayName,
             isCurrentLocation: page == .currentLocation,
             isReducedAccuracy: isReducedAccuracy,
-            result: result,
-            onHeroScroll: { collapsed in
-                guard showsCompactHeader != collapsed else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                    showsCompactHeader = collapsed
-                }
-            }
+            result: result
         )
+        content.headerScroll = headerScroll
+        content.compactTop = compactTop
+        content.forecastPinLine = compactTop + compactHeaderHeight + 5
         content.presentDetail = { viewModel.dashboardDetailRequest = $0 }
         if let location = viewModel.location(for: page) {
             let current = page == .currentLocation ? viewModel.currentLocationContext : nil
@@ -386,7 +386,9 @@ public struct WeatherPageContentStack: View {
     public let isCurrentLocation: Bool
     public let isReducedAccuracy: Bool
     public let result: WeatherLoadResult
-    public let onHeroScroll: ((Bool) -> Void)?
+    var headerScroll: WeatherHeaderScrollState?
+    var compactTop: CGFloat = 12
+    var forecastPinLine: CGFloat?
     var presentDetail: ((ForecastDetailRequest) -> Void)?
     var airQualityLocation: AirQualityLocation?
     var isSelectedForAirQuality = false
@@ -397,34 +399,35 @@ public struct WeatherPageContentStack: View {
         locationName: String,
         isCurrentLocation: Bool = false,
         isReducedAccuracy: Bool = false,
-        result: WeatherLoadResult,
-        onHeroScroll: ((Bool) -> Void)? = nil
+        result: WeatherLoadResult
     ) {
         self.locationName = locationName
         self.isCurrentLocation = isCurrentLocation
         self.isReducedAccuracy = isReducedAccuracy
         self.result = result
-        self.onHeroScroll = onHeroScroll
     }
 
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
             hero
 
-            HourlyForecastStripView(
-                forecasts: result.freshness.upcomingHourlyForecasts,
-                referenceDate: result.freshness.evaluatedAt,
-                onSelect: { time in
-                    openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
-                }
-            )
+            Group {
+                HourlyForecastStripView(
+                    forecasts: result.freshness.upcomingHourlyForecasts,
+                    referenceDate: result.freshness.evaluatedAt,
+                    onSelect: { time in
+                        openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
+                    }
+                )
 
-            DailyForecastCardView(
-                forecasts: result.freshness.upcomingDailyForecasts,
-                currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
-                referenceDate: result.freshness.evaluatedAt,
-                onSelectDate: { date in openDetail(.conditions, date: date) }
-            )
+                DailyForecastCardView(
+                    forecasts: result.freshness.upcomingDailyForecasts,
+                    currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
+                    referenceDate: result.freshness.evaluatedAt,
+                    onSelectDate: { date in openDetail(.conditions, date: date) }
+                )
+            }
+            .environment(\.weatherForecastPinLine, forecastPinLine)
 
             WeatherMetricsGridView(result: result) { topic, time in
                 openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
@@ -470,9 +473,8 @@ public struct WeatherPageContentStack: View {
         }
     }
 
-    @ViewBuilder
     private var hero: some View {
-        let header = Button {
+        Button {
             openDetail(.conditions, date: result.freshness.evaluatedAt)
         } label: {
             WeatherHeroHeaderView(
@@ -481,73 +483,193 @@ public struct WeatherPageContentStack: View {
                 isReducedAccuracy: isReducedAccuracy,
                 result: result
             )
+            .environment(\.weatherHeroScroll, headerScroll.map {
+                WeatherHeroScrollContext(state: $0, compactTop: compactTop)
+            })
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityHint("기상 상태 상세 열기")
         .accessibilityIdentifier("weather-metric-conditions")
-        if let onHeroScroll {
-            header.onGeometryChange(for: Bool.self) { geometry in
-                geometry.frame(in: .named(WeatherPageScrollSpace.viewport)).maxY < 38
-            } action: { collapsed in
-                onHeroScroll(collapsed)
-            }
-        } else {
-            header
-        }
+        .modifier(ExpandedWeatherHeaderAccess(state: headerScroll))
     }
 }
 
-private enum WeatherPageScrollSpace {
+enum WeatherPageScrollSpace {
     static let viewport = "WeatherPageViewport"
 }
 
-private struct CompactWeatherHeader: View {
+struct WeatherHeaderMotion: Equatable {
+    static let travel: CGFloat = 152
+    static let restingGap: CGFloat = 44
+    static let titleCompensation = travel - restingGap
+
+    let progress: CGFloat
+    let titleTop: CGFloat
+    var isCompact: Bool { progress >= 0.90 }
+
+    init(titleMinY: CGFloat, compactTop: CGFloat) {
+        let restingTop = compactTop + Self.restingGap
+        let raw = (restingTop - titleMinY) / Self.travel
+        progress = min(1, max(0, raw))
+        titleTop = max(compactTop, titleMinY + Self.titleCompensation * progress)
+    }
+}
+
+@Observable
+final class WeatherHeaderScrollState {
+    private(set) var motion: WeatherHeaderMotion?
+    private(set) var hasMeasuredTitle = false
+    private(set) var isCompact = false
+    private(set) var clipsContent = false
+
+    func update(_ motion: WeatherHeaderMotion) {
+        self.motion = motion
+        if !hasMeasuredTitle { hasMeasuredTitle = true }
+        if isCompact != motion.isCompact { isCompact = motion.isCompact }
+        let clipsContent = motion.progress >= 1
+        if self.clipsContent != clipsContent { self.clipsContent = clipsContent }
+    }
+
+    func reset() {
+        motion = nil
+        hasMeasuredTitle = false
+        isCompact = false
+        clipsContent = false
+    }
+}
+
+struct WeatherHeroScrollContext {
+    let state: WeatherHeaderScrollState
+    let compactTop: CGFloat
+}
+
+extension EnvironmentValues {
+    @Entry var weatherHeroScroll: WeatherHeroScrollContext? = nil
+}
+
+private struct ExpandedWeatherHeaderAccess: ViewModifier {
+    let state: WeatherHeaderScrollState?
+
+    func body(content: Content) -> some View {
+        content.accessibilityHidden(state?.isCompact == true)
+    }
+}
+
+private struct WeatherHeaderContentClip: ViewModifier {
+    let state: WeatherHeaderScrollState
+    let top: CGFloat
+    let hasWeather: Bool
+
+    func body(content: Content) -> some View {
+        // Keep the ScrollView identity while clipping below the stationary header.
+        content.clipShape(VisibleWeatherRegion(top: hasWeather && state.clipsContent ? top : 0))
+    }
+}
+
+private struct VisibleWeatherRegion: Shape {
+    let top: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let inset = min(max(0, top), rect.height)
+        return Path(CGRect(x: rect.minX, y: rect.minY + inset, width: rect.width, height: rect.height - inset))
+    }
+}
+
+private struct ScrollingWeatherHeader: View {
+    let state: WeatherHeaderScrollState
     let locationName: String
     let isCurrentLocation: Bool
+    let isReducedAccuracy: Bool
     let result: WeatherLoadResult
-    @Environment(\.weatherPreferences) private var preferences
+    let compactTop: CGFloat
+    let onHeightChange: (CGFloat) -> Void
+    let onSelect: () -> Void
 
+    @Environment(\.weatherPreferences) private var preferences
     var body: some View {
         let current = result.freshness.visibleCurrentConditions
         let condition = current?.condition ?? result.freshness.upcomingHourlyForecasts.first?.condition
         let conditionText = WeatherPresentationFormatter.conditionText(for: condition)
-        let apparent = current.flatMap {
-            WeatherPresentationFormatter.apparentTemperatureHeroText(
-                $0.apparentTemperature, unit: preferences.temperatureUnit
-            )
+        let temperature = (current?.temperatureCelsius).map {
+            WeatherPresentationFormatter.degreeText($0, unit: preferences.temperatureUnit)
         }
+        let location = isCurrentLocation
+            ? (isReducedAccuracy ? "나의 대략적 위치 " : "나의 위치 ") + locationName
+            : locationName
+        let accessibleTemperature = WeatherPresentationFormatter.accessibilityDegreeText(
+            current?.temperatureCelsius, unit: preferences.temperatureUnit
+        )
+        return ScrollingWeatherHeaderLayer(
+            state: state,
+            title: WeatherHeroLocationTitle(locationName: locationName, isCurrentLocation: isCurrentLocation,
+                                            isReducedAccuracy: isReducedAccuracy),
+            conditionText: conditionText,
+            temperature: temperature,
+            accessibilitySummary: [location, accessibleTemperature, conditionText].joined(separator: ", "),
+            compactTop: compactTop,
+            onHeightChange: onHeightChange,
+            onSelect: onSelect
+        )
+    }
+}
 
-        VStack(spacing: 5) {
-            if isCurrentLocation {
-                Label("나의 위치", systemImage: "location.fill")
-                    .font(.caption.weight(.semibold))
-            }
+private struct ScrollingWeatherHeaderLayer: View {
+    let state: WeatherHeaderScrollState
+    let title: WeatherHeroLocationTitle
+    let conditionText: String
+    let temperature: String?
+    let accessibilitySummary: String
+    let compactTop: CGFloat
+    let onHeightChange: (CGFloat) -> Void
+    let onSelect: () -> Void
 
-            Text(locationName)
-                .font(.largeTitle.weight(.regular))
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-            HStack(spacing: 9) {
-                if let temperature = current?.temperatureCelsius {
-                    Text(WeatherPresentationFormatter.degreeText(temperature, unit: preferences.temperatureUnit))
-                        .monospacedDigit()
-                    Capsule()
-                        .fill(.white.opacity(0.65))
-                        .frame(width: 1, height: 15)
+    var body: some View {
+        let motion = state.motion
+        let progress = motion?.progress ?? 0
+
+        Button(action: onSelect) {
+            VStack(spacing: 4) {
+                title
+                    .scaleEffect(reduceMotion ? 1 : 1 - 0.20 * progress, anchor: .top)
+
+                HStack(spacing: 8) {
+                    if let temperature {
+                        Text(temperature).monospacedDigit()
+                        Capsule().fill(.white.opacity(0.65)).frame(width: 1, height: 15)
+                            .accessibilityHidden(true)
+                    }
+                    Text(conditionText)
                 }
-                Text(apparent ?? conditionText)
-                    .minimumScaleFactor(0.7)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.70)
+                .foregroundStyle(.white.opacity(0.82))
+                .opacity(max(0, (progress - 0.62) / 0.38))
+                .offset(y: reduceMotion ? 0 : -7 * progress)
             }
-            .font(.headline)
-            .lineLimit(1)
+            .foregroundStyle(.white)
+            .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
+            .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+            .padding(.bottom, 8)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
         }
-        .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
-        .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
-        .padding(.top, 12)
-        .padding(.bottom, 9)
+        .buttonStyle(.plain)
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { onHeightChange($0) }
+        .offset(y: motion?.titleTop ?? compactTop)
+        .opacity(motion == nil ? 0 : 1)
+        .allowsHitTesting(motion?.isCompact == true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint("기상 상태 상세 열기")
+        .accessibilityIdentifier("weather-compact-header")
+        .accessibilityHidden(motion?.isCompact != true)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -634,29 +756,6 @@ private struct DashboardBottomNavigationBar: View {
         .padding(.top, 8)
         .padding(.bottom, 6)
         .environment(\.colorScheme, .dark)
-    }
-}
-
-/// 상단 축약 헤더가 실제로 표시될 때만 스크롤 본문 상단 페이드 마스크를 적용한다.
-/// 비활성 상태에서 불필요한 `.mask { Rectangle() }` 오프스크린 합성 패스를 피한다.
-private struct CompactHeaderMaskModifier: ViewModifier {
-    let isActive: Bool
-    let compactHeaderHeight: CGFloat
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if isActive {
-            content.mask {
-                VStack(spacing: 0) {
-                    Color.clear.frame(height: compactHeaderHeight)
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 18)
-                    Rectangle()
-                }
-            }
-        } else {
-            content
-        }
     }
 }
 

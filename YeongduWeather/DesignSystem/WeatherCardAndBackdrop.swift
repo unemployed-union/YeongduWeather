@@ -6,6 +6,7 @@ private struct WeatherCardTintKey: EnvironmentKey {
 
 extension EnvironmentValues {
     @Entry var usesTranslucentWeatherCards = false
+    @Entry var weatherForecastPinLine: CGFloat? = nil
 
     var weatherCardTint: Color? {
         get { self[WeatherCardTintKey.self] }
@@ -26,6 +27,9 @@ public struct WeatherCardContainer<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.weatherCardTint) private var tint
     @Environment(\.usesTranslucentWeatherCards) private var usesTranslucentWeatherCards
+    @Environment(\.weatherForecastPinLine) private var pinLine
+    @State private var headingMotion = WeatherCardHeadingMotion()
+    @State private var titleHeight: CGFloat = 20
 
     public init(
         systemImage: String,
@@ -47,14 +51,13 @@ public struct WeatherCardContainer<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 10) {
-            if let onSelectHeader {
-                Button(action: onSelectHeader) {
-                    header.contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("상세 정보 열기")
+            if pinLine != nil {
+                headerControl
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { titleHeight = $0 }
+                    .modifier(WeatherPinnedCardHeading(motion: headingMotion, color: pinnedHeadingColor))
+                    .zIndex(1)
             } else {
-                header
+                headerControl
             }
 
             if showsDivider {
@@ -93,6 +96,23 @@ public struct WeatherCardContainer<Content: View>: View {
                 lineWidth: contrast == .increased ? 1 : 0.5
             )
         }
+        .modifier(WeatherCardHeadingTracking(pinLine: pinLine, titleHeight: titleHeight, motion: headingMotion))
+    }
+
+    @ViewBuilder
+    private var headerControl: some View {
+        if let onSelectHeader {
+            Button(action: onSelectHeader) { header.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityHint("상세 정보 열기")
+        } else {
+            header
+        }
+    }
+
+    private var pinnedHeadingColor: Color {
+        reduceTransparency ? Color(red: 0.13, green: 0.20, blue: 0.32)
+            : tint ?? Color(red: 0.11, green: 0.19, blue: 0.31)
     }
 
     private var header: some View {
@@ -112,6 +132,70 @@ public struct WeatherCardContainer<Content: View>: View {
             }
         }
         .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.86))
+    }
+}
+
+/// The title is pinned only while its own card occupies the viewport.
+struct WeatherCardHeadingPosition: Equatable {
+    let displacement: CGFloat
+
+    init(top: CGFloat, bottom: CGFloat, pinLine: CGFloat, titleHeight: CGFloat, padding: CGFloat) {
+        let remaining = max(0, bottom - top - titleHeight - 2 * padding)
+        displacement = min(max(0, pinLine - top), remaining)
+    }
+}
+
+@Observable
+private final class WeatherCardHeadingMotion {
+    var displacement: CGFloat = 0
+}
+
+private struct WeatherCardHeadingTracking: ViewModifier {
+    let pinLine: CGFloat?
+    let titleHeight: CGFloat
+    let motion: WeatherCardHeadingMotion
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let pinLine {
+            content.onGeometryChange(for: CGFloat.self) { geometry in
+                let bounds = geometry.frame(in: .named(WeatherPageScrollSpace.viewport))
+                // An offscreen card has no heading to move.
+                guard bounds.maxY > 0 else { return 0 }
+                return WeatherCardHeadingPosition(top: bounds.minY, bottom: bounds.maxY, pinLine: pinLine,
+                                                  titleHeight: titleHeight, padding: WeatherLayoutTokens.cardPadding)
+                    .displacement
+            } action: { motion.displacement = $0 }
+        } else {
+            content
+        }
+    }
+}
+
+private struct WeatherPinnedCardHeading: ViewModifier {
+    let motion: WeatherCardHeadingMotion
+    let color: Color
+
+    func body(content: Content) -> some View {
+        let displacement = motion.displacement
+        let blend = min(1, displacement / 12)
+        content
+            .padding(.horizontal, WeatherLayoutTokens.cardPadding)
+            .padding(.top, WeatherLayoutTokens.cardPadding)
+            .padding(.bottom, 7)
+            .background {
+                if displacement > 0 {
+                    LinearGradient(stops: [.init(color: color, location: 0.87), .init(color: .clear, location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .opacity(blend)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, -WeatherLayoutTokens.cardPadding)
+            .padding(.top, -WeatherLayoutTokens.cardPadding)
+            .padding(.bottom, -7)
+            .offset(y: displacement)
     }
 }
 

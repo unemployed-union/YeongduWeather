@@ -1,5 +1,15 @@
 # YeongduWeather 인수인계
 
+## 세로 스크롤 헤더 및 예보 카드 제목
+
+2026-12-02 (KST) 구현·검증, 2026-12-11 (KST) 커밋 정리. `WeatherDashboardView.swift`와 `WeatherHeroHeaderView.swift`에서 위치별 스크롤 진행도로 지역명의 위치·크기와 큰 기온·최고/최저의 투명도를 전환한다. 고정 헤더는 현재 기온과 날씨 상태를 한 줄에 표시하고, 확장·축소 중 한 경로만 접근성 상세 진입 버튼으로 노출한다. 동작 줄이기는 추가 확대·축소를 줄인다.
+
+- `WeatherCardAndBackdrop.swift`의 공통 카드에 제목 고정을 추가했다. 메인 시간별·일별 예보에만 적용하며, 제목은 자기 카드의 끝에서 밀려난다. 스크롤 윗부분을 직사각형으로 잘라 기존 날씨 배경을 보여준다.
+- 인접 지역의 뷰는 기존 창에서 스크롤을 유지한다. 창 밖으로 나간 페이지는 다시 배치될 때 헤더를 현재 스크롤 위치에서 계산한다.
+- 전후 Release 시뮬레이터 모델 측정과 실기기 미검증 범위는 [PERFORMANCE.md](PERFORMANCE.md)에 기록했다.
+- iPhone 18 Pro 시뮬레이터에서 Debug 회귀 테스트 63개와 별도 고정 날씨 UI 테스트 1건을 통과했다. UI에서 세로 축소와 역방향 복원, 예보 제목 고정, 시간별 가로 스크롤, 서울·부산 왕복과 상세 화면 복귀를 확인했다. 당시 XCTest 결과는 임시 경로 `/tmp/yeongdu-scroll-ui.xcresult`에 생성됐으며 현재 환경에서는 해당 번들을 찾을 수 없다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test`와 `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`를 실행했다. 후속 검증 범위는 실제 데이터 새로고침 중 스크롤, VoiceOver·접근성 큰 글자, 60/120Hz iPhone에서의 SwiftUI 및 애니메이션 히치 계측이다.
+
 ## 에어코리아 미세먼지·초미세먼지
 
 2026-12-02 (KST). 설정에서 켜는 선택 기능이다. 공공데이터포털에서 에어코리아 대기오염정보 및 측정소정보에 각각 활용 신청한다. 앱의 **설정 → 데이터 및 캐시 → 에어코리아**에서 기존 일반 키 재사용 또는 별도 키를 선택하고 두 서비스 연결을 확인한다. 별도 키는 두 서비스가 승인된 경우 독립 Keychain 항목에 저장한다.
