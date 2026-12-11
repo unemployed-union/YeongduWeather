@@ -171,8 +171,6 @@ public struct LocationWeatherPageView: View {
             }
             .coordinateSpace(name: WeatherPageScrollSpace.viewport)
             .environment(\.usesTranslucentWeatherCards, true)
-            .modifier(WeatherHeaderContentClip(state: headerScroll, top: compactTop + compactHeaderHeight + 5,
-                                               hasWeather: currentResult != nil))
             .overlay(alignment: .top) {
                 if let result = currentResult {
                     ScrollingWeatherHeader(
@@ -218,7 +216,7 @@ public struct LocationWeatherPageView: View {
         )
         content.headerScroll = headerScroll
         content.compactTop = compactTop
-        content.forecastPinLine = compactTop + compactHeaderHeight + 5
+        content.cardPinLine = compactTop + compactHeaderHeight + 5
         content.presentDetail = { viewModel.dashboardDetailRequest = $0 }
         if let location = viewModel.location(for: page) {
             let current = page == .currentLocation ? viewModel.currentLocationContext : nil
@@ -388,7 +386,7 @@ public struct WeatherPageContentStack: View {
     public let result: WeatherLoadResult
     var headerScroll: WeatherHeaderScrollState?
     var compactTop: CGFloat = 12
-    var forecastPinLine: CGFloat?
+    var cardPinLine: CGFloat?
     var presentDetail: ((ForecastDetailRequest) -> Void)?
     var airQualityLocation: AirQualityLocation?
     var isSelectedForAirQuality = false
@@ -411,23 +409,20 @@ public struct WeatherPageContentStack: View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
             hero
 
-            Group {
-                HourlyForecastStripView(
-                    forecasts: result.freshness.upcomingHourlyForecasts,
-                    referenceDate: result.freshness.evaluatedAt,
-                    onSelect: { time in
-                        openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
-                    }
-                )
+            HourlyForecastStripView(
+                forecasts: result.freshness.upcomingHourlyForecasts,
+                referenceDate: result.freshness.evaluatedAt,
+                onSelect: { time in
+                    openDetail(.conditions, date: time ?? result.freshness.evaluatedAt, time: time)
+                }
+            )
 
-                DailyForecastCardView(
-                    forecasts: result.freshness.upcomingDailyForecasts,
-                    currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
-                    referenceDate: result.freshness.evaluatedAt,
-                    onSelectDate: { date in openDetail(.conditions, date: date) }
-                )
-            }
-            .environment(\.weatherForecastPinLine, forecastPinLine)
+            DailyForecastCardView(
+                forecasts: result.freshness.upcomingDailyForecasts,
+                currentTemperatureCelsius: result.freshness.visibleCurrentConditions?.temperatureCelsius,
+                referenceDate: result.freshness.evaluatedAt,
+                onSelectDate: { date in openDetail(.conditions, date: date) }
+            )
 
             WeatherMetricsGridView(result: result) { topic, time in
                 openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
@@ -438,6 +433,7 @@ public struct WeatherPageContentStack: View {
                     .id(airQualityLocation.location.id)
             }
         }
+        .environment(\.weatherCardPinLine, cardPinLine)
         .environment(\.weatherCardTint, cardTint)
         .sheet(item: $detailRequest) { request in
             ForecastDetailView(request: request)
@@ -521,21 +517,17 @@ final class WeatherHeaderScrollState {
     private(set) var motion: WeatherHeaderMotion?
     private(set) var hasMeasuredTitle = false
     private(set) var isCompact = false
-    private(set) var clipsContent = false
 
     func update(_ motion: WeatherHeaderMotion) {
         self.motion = motion
         if !hasMeasuredTitle { hasMeasuredTitle = true }
         if isCompact != motion.isCompact { isCompact = motion.isCompact }
-        let clipsContent = motion.progress >= 1
-        if self.clipsContent != clipsContent { self.clipsContent = clipsContent }
     }
 
     func reset() {
         motion = nil
         hasMeasuredTitle = false
         isCompact = false
-        clipsContent = false
     }
 }
 
@@ -553,26 +545,6 @@ private struct ExpandedWeatherHeaderAccess: ViewModifier {
 
     func body(content: Content) -> some View {
         content.accessibilityHidden(state?.isCompact == true)
-    }
-}
-
-private struct WeatherHeaderContentClip: ViewModifier {
-    let state: WeatherHeaderScrollState
-    let top: CGFloat
-    let hasWeather: Bool
-
-    func body(content: Content) -> some View {
-        // Keep the ScrollView identity while clipping below the stationary header.
-        content.clipShape(VisibleWeatherRegion(top: hasWeather && state.clipsContent ? top : 0))
-    }
-}
-
-private struct VisibleWeatherRegion: Shape {
-    let top: CGFloat
-
-    func path(in rect: CGRect) -> Path {
-        let inset = min(max(0, top), rect.height)
-        return Path(CGRect(x: rect.minX, y: rect.minY + inset, width: rect.width, height: rect.height - inset))
     }
 }
 

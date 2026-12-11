@@ -19,16 +19,6 @@ public struct WeatherMetricsGridView: View {
         self.onSelect = onSelect
     }
 
-    private var columns: [GridItem] {
-        if dynamicTypeSize.isAccessibilitySize {
-            return [GridItem(.flexible())]
-        }
-        return [
-            GridItem(.flexible(), spacing: WeatherLayoutTokens.cardSpacing),
-            GridItem(.flexible(), spacing: WeatherLayoutTokens.cardSpacing),
-        ]
-    }
-
     private var visibleCurrent: CurrentConditions? {
         result.freshness.visibleCurrentConditions
     }
@@ -44,25 +34,7 @@ public struct WeatherMetricsGridView: View {
 
     public var body: some View {
         VStack(spacing: WeatherLayoutTokens.cardSpacing) {
-            LazyVGrid(columns: columns, spacing: WeatherLayoutTokens.cardSpacing) {
-                metricButton(.wind) { windTile }
-                metricButton(.humidity) { humidityTile }
-                metricButton(.probability) { precipitationProbabilityTile }
-                metricButton(.precipitation) { precipitationAmountTile }
-                if let apparentTileData {
-                    metricButton(.apparent) { apparentTemperatureTile(apparentTileData) }
-                }
-                metricButton(.sunrise) { sunriseSunsetPlaceholderTile }
-                if let snowTileData {
-                    metricButton(.snow, time: snowTileData.validAt) { snowfallTile(snowTileData) }
-                }
-                if let lightningTileData {
-                    metricButton(.lightning, time: lightningTileData.validAt) { lightningTile(lightningTileData) }
-                }
-                if let waveTileData {
-                    metricButton(.wave, time: waveTileData.validAt) { waveHeightTile(waveTileData) }
-                }
-            }
+            metricRows
 
             if let outlook = result.snapshot.midTermOutlook {
                 metricButton(.outlook) {
@@ -91,7 +63,48 @@ public struct WeatherMetricsGridView: View {
             }
 
             WeatherAttributionFooterView(result: result)
+                .modifier(WeatherCardFoldFooter())
         }
+    }
+
+    private var metricRows: some View {
+        let columnCount = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        let tiles = metricTiles
+        return LazyVStack(spacing: WeatherLayoutTokens.cardSpacing) {
+            ForEach(Array(stride(from: 0, to: tiles.count, by: columnCount)), id: \.self) { start in
+                WeatherMetricRowLayout(columns: columnCount) {
+                    ForEach(tiles[start..<min(start + columnCount, tiles.count)], id: \.topic) { item in
+                        metricButton(item.topic, time: item.time) {
+                            item.tile.accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+                .modifier(WeatherCardFoldRow())
+            }
+        }
+    }
+
+    private var metricTiles: [(topic: ForecastDetailTopic, time: Date?, tile: MetricTileView)] {
+        var tiles: [(ForecastDetailTopic, Date?, MetricTileView)] = [
+            (.wind, nil, windTile),
+            (.humidity, nil, humidityTile),
+            (.probability, nil, precipitationProbabilityTile),
+            (.precipitation, nil, precipitationAmountTile)
+        ]
+        if let apparentTileData {
+            tiles.append((.apparent, nil, apparentTemperatureTile(apparentTileData)))
+        }
+        tiles.append((.sunrise, nil, sunriseSunsetPlaceholderTile))
+        if let snowTileData {
+            tiles.append((.snow, snowTileData.validAt, snowfallTile(snowTileData)))
+        }
+        if let lightningTileData {
+            tiles.append((.lightning, lightningTileData.validAt, lightningTile(lightningTileData)))
+        }
+        if let waveTileData {
+            tiles.append((.wave, waveTileData.validAt, waveHeightTile(waveTileData)))
+        }
+        return tiles
     }
 
     @ViewBuilder
@@ -101,7 +114,6 @@ public struct WeatherMetricsGridView: View {
         if let onSelect {
             Button { onSelect(topic, time) } label: {
                 content()
-                    .contentShape(RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius))
             }
             .buttonStyle(.plain)
             .accessibilityHint("상세 정보 열기")
@@ -113,7 +125,7 @@ public struct WeatherMetricsGridView: View {
 
     // MARK: - 개별 상세 카드
 
-    private var precipitationProbabilityTile: some View {
+    private var precipitationProbabilityTile: MetricTileView {
         let nearestPop = nextHourly?.precipitationProbabilityPercent
         let todayMaxPop = todayDaily?.maxPrecipitationProbabilityPercent
         let headline = nearestPop.map { "\($0)%" } ?? todayMaxPop.map { "\($0)%" } ?? "데이터 없음"
@@ -137,7 +149,7 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var precipitationAmountTile: some View {
+    private var precipitationAmountTile: MetricTileView {
         let observed = visibleCurrent?.hourlyPrecipitation ?? .unavailable
         let upcoming = nextHourly?.hourlyPrecipitation ?? .unavailable
 
@@ -186,7 +198,7 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var windTile: some View {
+    private var windTile: MetricTileView {
         let observedWind = visibleCurrent.flatMap { $0.wind.hasReportedValue ? $0.wind : nil }
         let activeWind = observedWind ?? nextHourly.flatMap { $0.wind.hasReportedValue ? $0.wind : nil }
         let speedText = activeWind.map {
@@ -208,7 +220,7 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var humidityTile: some View {
+    private var humidityTile: MetricTileView {
         let currentReh = visibleCurrent?.humidityPercent
         let forecastReh = nextHourly?.humidityPercent
         let value = currentReh ?? forecastReh
@@ -250,7 +262,7 @@ public struct WeatherMetricsGridView: View {
         return nil
     }
 
-    private func apparentTemperatureTile(_ data: (headline: String, caption: String)) -> some View {
+    private func apparentTemperatureTile(_ data: (headline: String, caption: String)) -> MetricTileView {
         MetricTileView(
             systemImage: "thermometer.medium",
             title: "체감온도",
@@ -260,7 +272,7 @@ public struct WeatherMetricsGridView: View {
         )
     }
 
-    private var sunriseSunsetPlaceholderTile: some View {
+    private var sunriseSunsetPlaceholderTile: MetricTileView {
         let isDay = WeatherSceneTheme.isDaytimeKST(at: result.freshness.evaluatedAt)
         return MetricTileView(
             systemImage: isDay ? "sunset.fill" : "sunrise.fill",
@@ -293,7 +305,7 @@ public struct WeatherMetricsGridView: View {
         return nil
     }
 
-    private func snowfallTile(_ data: ForecastTile) -> some View {
+    private func snowfallTile(_ data: ForecastTile) -> MetricTileView {
         MetricTileView(
             systemImage: "snowflake",
             title: "1시간 신적설",
@@ -316,7 +328,7 @@ public struct WeatherMetricsGridView: View {
         return nil
     }
 
-    private func lightningTile(_ data: ForecastTile) -> some View {
+    private func lightningTile(_ data: ForecastTile) -> MetricTileView {
         MetricTileView(
             systemImage: "bolt.fill",
             title: ForecastDetailTopic.lightning.title,
@@ -334,7 +346,7 @@ public struct WeatherMetricsGridView: View {
         return nil
     }
 
-    private func waveHeightTile(_ data: ForecastTile) -> some View {
+    private func waveHeightTile(_ data: ForecastTile) -> MetricTileView {
         MetricTileView(
             systemImage: "water.waves",
             title: "유의파고",
@@ -387,7 +399,34 @@ private struct MetricTileView: View {
             }
             .frame(maxWidth: .infinity, minHeight: WeatherLayoutTokens.metricTileMinHeight - 56, alignment: .topLeading)
         }
-        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Keep both card bottoms aligned so a metric row releases both headings together.
+private struct WeatherMetricRowLayout: Layout {
+    let columns: Int
+    private let spacing = WeatherLayoutTokens.cardSpacing
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let gaps = CGFloat(columns - 1) * spacing
+        let width = proposal.width ?? ((subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0)
+                                      * CGFloat(columns) + gaps)
+        let columnProposal = ProposedViewSize(width: columnWidth(for: width), height: nil)
+        let height = subviews.map { $0.sizeThatFits(columnProposal).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = columnWidth(for: bounds.width)
+        let cell = ProposedViewSize(width: width, height: bounds.height)
+        for (index, subview) in subviews.enumerated() {
+            subview.place(at: CGPoint(x: bounds.minX + CGFloat(index) * (width + spacing), y: bounds.minY),
+                          anchor: .topLeading, proposal: cell)
+        }
+    }
+
+    private func columnWidth(for width: CGFloat) -> CGFloat {
+        max(0, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
     }
 }
 

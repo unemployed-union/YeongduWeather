@@ -1,5 +1,14 @@
 # YeongduWeather 인수인계
 
+## 메인 화면 카드 접힘
+
+2026-12-12 (KST). 스크롤 상단의 직사각형 클립과 고정 제목의 별도 색 띠를 제거했다. 시간별·일별 예보, 미세먼지, 중기 기상전망 및 하단 정보 카드에 같은 접힘 방식을 적용했다.
+
+- `WeatherCardAndBackdrop.swift`의 공통 카드에서 제목, 본문, 표면을 스크롤 배치와 분리했다. 접히는 높이로 소재·틴트·테두리의 둥근 경로를 만들고, 겹치는 본문은 제목 아래에서 잘라낸다. `WeatherTheme.swift`의 `WeatherCardFold`가 반대 방향 복원과 카드 끝에서의 제목 퇴장 위치를 계산한다.
+- `WeatherDashboardView.swift`는 기존 축소 헤더에서 카드 고정선을 전달한다. `WeatherMetricsGridView.swift`는 한 행에서 접힘 위치를 공유하고 좌우의 두 표면을 따로 그린다. `AirQualityView.swift`에서는 카드의 공통 터치 영역을 사용한다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test`에서 카드 접힘 기하 테스트를 포함해 총 64개가 통과했다. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`에서 앱과 위젯을 포함한 기기용 빌드가 성공했다.
+- 별도 번들의 고정 데이터 UI 테스트 4건에서 낮·밤 접힘, 빠른 방향 전환, 상세 진입·복귀, 좌우 지역 전환, 접근성 큰 글자를 확인했다. 실기기에서 동작 줄이기, VoiceOver, 실제 데이터 새로고침 중 스크롤과 ProMotion 성능 계측을 이어서 확인한다. [PERFORMANCE.md](PERFORMANCE.md)
+
 ## 세로 스크롤 헤더 및 예보 카드 제목
 
 2026-12-02 (KST) 구현·검증, 2026-12-11 (KST) 커밋 정리. `WeatherDashboardView.swift`와 `WeatherHeroHeaderView.swift`에서 위치별 스크롤 진행도로 지역명의 위치·크기와 큰 기온·최고/최저의 투명도를 전환한다. 고정 헤더는 현재 기온과 날씨 상태를 한 줄에 표시하고, 확장·축소 중 한 경로만 접근성 상세 진입 버튼으로 노출한다. 동작 줄이기는 추가 확대·축소를 줄인다.

@@ -4,6 +4,37 @@ import Testing
 
 @Suite("지역 관리·위치 권한·화면 모델 및 포맷터 테스트")
 struct LocationsAndDashboardViewModelTests {
+    @Test("날씨 카드는 제자리 높이를 유지하면서 고정선에서 접히고 끝에서 제목을 밀어 올린다")
+    func dashboardCardFoldGeometry() {
+        let pinLine: CGFloat = 164
+        let titleBand: CGFloat = 48
+        let cardHeight: CGFloat = 160
+        func fold(at top: CGFloat) -> WeatherCardFold {
+            WeatherCardFold(bounds: CGRect(x: 0, y: top, width: 180, height: cardHeight), pinLine: pinLine)
+        }
+
+        let resting = fold(at: 180)
+        #expect(resting.topInset == 0)
+        #expect(resting.visibleHeight == nil)
+
+        let partial = fold(at: 100)
+        #expect(partial.visibleHeight == 96)
+        #expect(partial.titleOffset(for: titleBand) == 64)
+        #expect(partial.showsBody(startInset: 42, endInset: 16))
+
+        let titleOnly = fold(at: 56)
+        #expect(titleOnly.visibleHeight == 52)
+        #expect(!titleOnly.showsBody(startInset: 42, endInset: 16))
+        #expect(titleOnly.titleOpacity(for: titleBand) == 1)
+
+        let leaving = fold(at: 28)
+        #expect(leaving.visibleHeight == 24)
+        #expect(leaving.titleOffset(for: titleBand) == 112)
+        #expect(leaving.titleOpacity(for: titleBand) == 0.5)
+        #expect(fold(at: 4) == fold(at: -100))
+        #expect(fold(at: -100).visibleHeight == 0)
+    }
+
     private func makeTempDirectory() throws -> URL {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
             .appendingPathComponent("YeongduWeatherUITests-\(UUID().uuidString)", isDirectory: true)

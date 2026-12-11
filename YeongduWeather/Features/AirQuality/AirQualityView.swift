@@ -53,7 +53,6 @@ struct AirQualityCard: View {
                     .foregroundStyle(.white)
                     .accessibilityElement(children: .combine)
                 }
-                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityHint("미세먼지 상세 열기")

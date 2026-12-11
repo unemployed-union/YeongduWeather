@@ -13,6 +13,31 @@ public enum WeatherLayoutTokens {
     public static let secondaryText = Color.white.opacity(0.78)
 }
 
+/// The scroll layout keeps its original height. Only the card's visible slice shrinks.
+struct WeatherCardFold: Equatable {
+    let topInset: CGFloat
+    let visibleHeight: CGFloat?
+
+    init(bounds: CGRect = .zero, pinLine: CGFloat = 0) {
+        topInset = min(bounds.height, max(0, pinLine - bounds.minY))
+        visibleHeight = pinLine > bounds.minY ? max(0, bounds.maxY - pinLine) : nil
+    }
+
+    func titleOffset(for bandHeight: CGFloat) -> CGFloat {
+        guard let visibleHeight else { return 0 }
+        return topInset - max(0, bandHeight - visibleHeight)
+    }
+
+    func titleOpacity(for bandHeight: CGFloat) -> Double {
+        guard let visibleHeight else { return 1 }
+        return min(1, visibleHeight / bandHeight)
+    }
+
+    func showsBody(startInset: CGFloat, endInset: CGFloat) -> Bool {
+        visibleHeight.map { $0 > startInset + endInset } ?? true
+    }
+}
+
 /// 날씨 상태 및 KST 낮·밤 시간대에 따른 장면 분류
 public enum WeatherSceneKind: String, Sendable, Equatable {
     case clearDay

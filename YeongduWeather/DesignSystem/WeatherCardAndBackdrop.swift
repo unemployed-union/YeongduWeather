@@ -6,7 +6,8 @@ private struct WeatherCardTintKey: EnvironmentKey {
 
 extension EnvironmentValues {
     @Entry var usesTranslucentWeatherCards = false
-    @Entry var weatherForecastPinLine: CGFloat? = nil
+    @Entry var weatherCardPinLine: CGFloat? = nil
+    @Entry fileprivate var weatherCardFoldMotion: WeatherCardFoldMotion? = nil
 
     var weatherCardTint: Color? {
         get { self[WeatherCardTintKey.self] }
@@ -27,9 +28,10 @@ public struct WeatherCardContainer<Content: View>: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.weatherCardTint) private var tint
     @Environment(\.usesTranslucentWeatherCards) private var usesTranslucentWeatherCards
-    @Environment(\.weatherForecastPinLine) private var pinLine
-    @State private var headingMotion = WeatherCardHeadingMotion()
-    @State private var titleHeight: CGFloat = 20
+    @Environment(\.weatherCardPinLine) private var pinLine
+    @Environment(\.weatherCardFoldMotion) private var rowMotion
+    @State private var cardMotion = WeatherCardFoldMotion()
+    @State private var titleHeight: CGFloat = 0
 
     public init(
         systemImage: String,
@@ -48,55 +50,36 @@ public struct WeatherCardContainer<Content: View>: View {
     }
 
     public var body: some View {
-        let shape = RoundedRectangle(cornerRadius: WeatherLayoutTokens.cardCornerRadius, style: .continuous)
+        let motion = pinLine.map { _ in rowMotion ?? cardMotion }
+        let padding = WeatherLayoutTokens.cardPadding
 
         VStack(alignment: .leading, spacing: 10) {
-            if pinLine != nil {
+            if let motion {
                 headerControl
                     .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded(.up) } action: { titleHeight = $0 }
-                    .modifier(WeatherPinnedCardHeading(motion: headingMotion, color: pinnedHeadingColor))
-                    .zIndex(1)
+                    .modifier(WeatherFoldingCardTitle(motion: motion, titleBandHeight: titleHeight + 2 * padding))
             } else {
                 headerControl
             }
 
-            if showsDivider {
-                Rectangle()
-                    .fill(.white.opacity(contrast == .increased ? 0.36 : 0.16))
-                    .frame(height: 0.5)
-                    .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 10) {
+                if showsDivider {
+                    Rectangle()
+                        .fill(.white.opacity(contrast == .increased ? 0.36 : 0.16))
+                        .frame(height: 0.5)
+                        .accessibilityHidden(true)
+                }
+                content()
             }
-
-            content()
+            .frame(maxWidth: .infinity, maxHeight: rowMotion == nil ? nil : .infinity, alignment: .topLeading)
+            .modifier(WeatherFoldingCardBody(motion: motion, bodyEndInset: padding,
+                                           bodyStartInset: padding + titleHeight + 10))
         }
-        .padding(WeatherLayoutTokens.cardPadding)
+        .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            if reduceTransparency {
-                shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
-            } else if usesTranslucentWeatherCards {
-                shape.fill(.thinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        shape.fill((tint ?? Color(red: 0.09, green: 0.17, blue: 0.30))
-                            .opacity(contrast == .increased ? 0.50 : 0.23))
-                    }
-            } else {
-                shape.fill(.ultraThinMaterial)
-                    .environment(\.colorScheme, .dark)
-                    .overlay {
-                        shape.fill(tint?.opacity(contrast == .increased ? 0.84 : 0.72)
-                            ?? Color(red: 0.09, green: 0.17, blue: 0.30).opacity(contrast == .increased ? 0.54 : 0.34))
-                    }
-            }
-        }
-        .overlay {
-            shape.strokeBorder(
-                Color.white.opacity(contrast == .increased ? 0.42 : 0.12),
-                lineWidth: contrast == .increased ? 1 : 0.5
-            )
-        }
-        .modifier(WeatherCardHeadingTracking(pinLine: pinLine, titleHeight: titleHeight, motion: headingMotion))
+        .modifier(WeatherCardSurface(motion: motion, reduceTransparency: reduceTransparency, contrast: contrast,
+                                     tint: tint, usesTranslucentMaterial: usesTranslucentWeatherCards))
+        .modifier(WeatherCardFoldTracking(pinLine: rowMotion == nil ? pinLine : nil, motion: cardMotion))
     }
 
     @ViewBuilder
@@ -108,11 +91,6 @@ public struct WeatherCardContainer<Content: View>: View {
         } else {
             header
         }
-    }
-
-    private var pinnedHeadingColor: Color {
-        reduceTransparency ? Color(red: 0.13, green: 0.20, blue: 0.32)
-            : tint ?? Color(red: 0.11, green: 0.19, blue: 0.31)
     }
 
     private var header: some View {
@@ -135,67 +113,150 @@ public struct WeatherCardContainer<Content: View>: View {
     }
 }
 
-/// The title is pinned only while its own card occupies the viewport.
-struct WeatherCardHeadingPosition: Equatable {
-    let displacement: CGFloat
-
-    init(top: CGFloat, bottom: CGFloat, pinLine: CGFloat, titleHeight: CGFloat, padding: CGFloat) {
-        let remaining = max(0, bottom - top - titleHeight - 2 * padding)
-        displacement = min(max(0, pinLine - top), remaining)
-    }
-}
-
 @Observable
-private final class WeatherCardHeadingMotion {
-    var displacement: CGFloat = 0
+fileprivate final class WeatherCardFoldMotion {
+    var fold = WeatherCardFold()
 }
 
-private struct WeatherCardHeadingTracking: ViewModifier {
+private struct WeatherCardFoldTracking: ViewModifier {
     let pinLine: CGFloat?
-    let titleHeight: CGFloat
-    let motion: WeatherCardHeadingMotion
+    let motion: WeatherCardFoldMotion
 
     @ViewBuilder
     func body(content: Content) -> some View {
         if let pinLine {
-            content.onGeometryChange(for: CGFloat.self) { geometry in
+            content.onGeometryChange(for: WeatherCardFold.self) { geometry in
                 let bounds = geometry.frame(in: .named(WeatherPageScrollSpace.viewport))
-                // An offscreen card has no heading to move.
-                guard bounds.maxY > 0 else { return 0 }
-                return WeatherCardHeadingPosition(top: bounds.minY, bottom: bounds.maxY, pinLine: pinLine,
-                                                  titleHeight: titleHeight, padding: WeatherLayoutTokens.cardPadding)
-                    .displacement
-            } action: { motion.displacement = $0 }
+                return WeatherCardFold(bounds: bounds, pinLine: pinLine)
+            } action: { motion.fold = $0 }
         } else {
             content
         }
     }
 }
 
-private struct WeatherPinnedCardHeading: ViewModifier {
-    let motion: WeatherCardHeadingMotion
-    let color: Color
+/// The two card surfaces in a metric row share one measurement and one scroll state.
+struct WeatherCardFoldRow: ViewModifier {
+    @Environment(\.weatherCardPinLine) private var pinLine
+    @State private var motion = WeatherCardFoldMotion()
 
     func body(content: Content) -> some View {
-        let displacement = motion.displacement
-        let blend = min(1, displacement / 12)
         content
-            .padding(.horizontal, WeatherLayoutTokens.cardPadding)
-            .padding(.top, WeatherLayoutTokens.cardPadding)
-            .padding(.bottom, 7)
+            .environment(\.weatherCardFoldMotion, pinLine == nil ? nil : motion)
+            .modifier(WeatherCardFoldTracking(pinLine: pinLine, motion: motion))
+    }
+}
+
+private struct WeatherFoldingCardTitle: ViewModifier {
+    let motion: WeatherCardFoldMotion
+    let titleBandHeight: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let fold = motion.fold
+        content
+            .offset(y: reduceMotion ? fold.topInset : fold.titleOffset(for: titleBandHeight))
+            .opacity(fold.titleOpacity(for: titleBandHeight))
+    }
+}
+
+private struct WeatherFoldingCardBody: ViewModifier {
+    let motion: WeatherCardFoldMotion?
+    let bodyEndInset: CGFloat
+    let bodyStartInset: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let motion {
+            let fold = motion.fold
+            let showsBody = fold.showsBody(startInset: bodyStartInset, endInset: bodyEndInset)
+            let clip = WeatherCardFoldShape(topInset: fold.topInset, cornerRadius: 0)
+            content
+                .clipShape(clip)
+                .contentShape(clip)
+                .allowsHitTesting(showsBody)
+                .accessibilityHidden(!showsBody)
+        } else {
+            content
+        }
+    }
+}
+
+struct WeatherCardFoldFooter: ViewModifier {
+    @Environment(\.weatherCardPinLine) private var pinLine
+    @State private var motion = WeatherCardFoldMotion()
+
+    func body(content: Content) -> some View {
+        content
+            .modifier(WeatherFoldingCardBody(motion: pinLine == nil ? nil : motion,
+                                           bodyEndInset: 0, bodyStartInset: 0))
+            .modifier(WeatherCardFoldTracking(pinLine: pinLine, motion: motion))
+    }
+}
+
+private struct WeatherCardFoldShape: InsettableShape {
+    let topInset: CGFloat
+    var cornerRadius = WeatherLayoutTokens.cardCornerRadius
+    var borderInset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let visibleHeight = rect.height - topInset
+        guard visibleHeight > 2 * borderInset else { return Path() }
+        let slice = CGRect(x: rect.minX, y: rect.minY + topInset, width: rect.width, height: visibleHeight)
+        let radius = min(cornerRadius, visibleHeight / 2)
+        return RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .inset(by: borderInset)
+            .path(in: slice)
+    }
+
+    func inset(by amount: CGFloat) -> Self {
+        var shape = self
+        shape.borderInset += amount
+        return shape
+    }
+}
+
+private struct WeatherCardSurface: ViewModifier {
+    let motion: WeatherCardFoldMotion?
+    let reduceTransparency: Bool
+    let contrast: ColorSchemeContrast
+    let tint: Color?
+    let usesTranslucentMaterial: Bool
+
+    func body(content: Content) -> some View {
+        let fold = motion?.fold ?? WeatherCardFold()
+        let shape = WeatherCardFoldShape(topInset: fold.topInset)
+        content
+            .clipShape(shape)
+            .contentShape(shape)
             .background {
-                if displacement > 0 {
-                    LinearGradient(stops: [.init(color: color, location: 0.87), .init(color: .clear, location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .opacity(blend)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                if reduceTransparency {
+                    shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
+                } else if usesTranslucentMaterial {
+                    shape.fill(.thinMaterial)
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            shape.fill((tint ?? Color(red: 0.09, green: 0.17, blue: 0.30))
+                                .opacity(contrast == .increased ? 0.50 : 0.23))
+                        }
+                } else {
+                    shape.fill(.ultraThinMaterial)
+                        .environment(\.colorScheme, .dark)
+                        .overlay {
+                            shape.fill(tint?.opacity(contrast == .increased ? 0.84 : 0.72)
+                                ?? Color(red: 0.09, green: 0.17, blue: 0.30).opacity(contrast == .increased ? 0.54 : 0.34))
+                        }
                 }
             }
-            .padding(.horizontal, -WeatherLayoutTokens.cardPadding)
-            .padding(.top, -WeatherLayoutTokens.cardPadding)
-            .padding(.bottom, -7)
-            .offset(y: displacement)
+            .overlay {
+                shape.strokeBorder(
+                    Color.white.opacity(contrast == .increased ? 0.42 : 0.12),
+                    lineWidth: contrast == .increased ? 1 : 0.5
+                )
+                .allowsHitTesting(false)
+            }
+            .allowsHitTesting(fold.visibleHeight != 0)
+            .accessibilityHidden(fold.visibleHeight == 0)
     }
 }
 
