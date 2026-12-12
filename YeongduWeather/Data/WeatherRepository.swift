@@ -47,6 +47,8 @@ public actor WeatherRepository {
     private var inFlightWaiters: [GridCoordinate: Set<UUID>] = [:]
     private var rateLimitCooldownUntil: Date?
     private var lastRateLimitRetryAfterSeconds: Int?
+    private var historyCooldownUntil: Date?
+    private var historyFlight: (grid: GridCoordinate, day: Date, id: UUID, task: Task<WeatherDayHistory, Never>)?
 
     public init(
         client: any WeatherGatewayFetching,
@@ -187,6 +189,7 @@ public actor WeatherRepository {
 
     /// 특정 격자의 메모리 및 공유 디스크 스냅샷 삭제 (지역·개인정보 정리 시 사용)
     public func removeCachedWeather(for grid: GridCoordinate) {
+        if historyFlight?.grid == grid { historyFlight?.task.cancel() }
         memoryCache[grid] = nil
         store.remove(for: grid)
     }
@@ -194,6 +197,108 @@ public actor WeatherRepository {
     public func resetRateLimitCooldown() {
         rateLimitCooldownUntil = nil
         lastRateLimitRetryAfterSeconds = nil
+        historyCooldownUntil = nil
+    }
+
+    func cachedDetailHistory(grid: GridCoordinate, day: Date) -> WeatherDayHistory {
+        let today = KMACalendar.startOfDayKST(for: clock.now)
+        return today == day ? store.loadHistory(grid: grid, day: day) : WeatherDayHistory(day: day)
+    }
+
+    /// Called by a visible detail sheet. At most one history request is sent at a time.
+    func refreshDetailHistory(grid: GridCoordinate, day: Date) async -> WeatherDayHistory {
+        while let flight = historyFlight {
+            let result = await flight.task.value
+            if historyFlight?.id == flight.id { historyFlight = nil }
+            if flight.grid == grid, flight.day == day { return result }
+        }
+        let now = clock.now
+        guard !Task.isCancelled, day == KMACalendar.startOfDayKST(for: now),
+              store.accessMode == .readWrite, let client = client as? EmbeddedGatewayWeatherClient,
+              (rateLimitCooldownUntil ?? .distantPast) <= now,
+              (historyCooldownUntil ?? .distantPast) <= now else {
+            return cachedDetailHistory(grid: grid, day: day)
+        }
+        let id = UUID()
+        let task = Task { await backfillDetailHistory(grid: grid, day: day, at: now, client: client) }
+        historyFlight = (grid, day, id, task)
+        let result = await task.value
+        if historyFlight?.id == id { historyFlight = nil }
+        return result
+    }
+
+    private func backfillDetailHistory(grid: GridCoordinate, day: Date, at now: Date,
+                                       client: EmbeddedGatewayWeatherClient) async -> WeatherDayHistory {
+        let snapshot = loadCachedEnvelope(for: grid)?.envelope.snapshot
+        guard snapshot?.containsMockData != true else { return WeatherDayHistory(day: day) }
+        var additions = WeatherDayHistory(day: day)
+        additions.addObservation(snapshot?.current)
+        additions.addForecasts(snapshot?.hourly.filter { $0.validAt <= now } ?? [])
+        let cached = cachedDetailHistory(grid: grid, day: day)
+        let retryAt = now.addingTimeInterval(30 * 60)
+        do {
+            let latest = baseTimeCalculator.latestAvailableSlot(for: .ultraShortNowcast, at: now)
+            var slot = latest
+            while slot.issuedAt >= day {
+                try Task.checkCancellation()
+                let hour = slot.issuedAt
+                if additions.observations[hour] == nil, cached.observations[hour] == nil,
+                   (cached.unavailableObservationUntil[hour] ?? .distantPast) <= now {
+                    do {
+                        let observation = try await client.historicalNowcast(grid: grid, slot: slot, at: now)
+                        if let observation, !observation.provenance.isMockData {
+                            additions.addObservation(observation)
+                        } else {
+                            additions.unavailableObservationUntil[hour] = retryAt
+                        }
+                    } catch KMAUpstreamError.noData {
+                        additions.unavailableObservationUntil[hour] = retryAt
+                    } catch KMAUpstreamError.unsupportedOrInvalidParameter, KMAUpstreamError.metadataMismatch {
+                        // Some endpoints can reject historical slots or return a different round.
+                        // Preserve known hours and still try the independent past forecast.
+                        additions.unavailableObservationUntil[hour] = retryAt
+                        break
+                    }
+                }
+                slot = baseTimeCalculator.previousSlot(before: slot)
+            }
+
+            let forecastHours = Set((cached.forecasts + additions.forecasts).compactMap { forecast -> Date? in
+                guard forecast.condition.sky != nil, forecast.precipitationProbabilityPercent != nil else { return nil }
+                return forecast.validAt
+            })
+            let missingTimes = Set((0..<24).lazy.map { KMACalendar.addingHoursKST($0, to: day) }
+                .filter { $0 <= now && !forecastHours.contains($0) })
+            if !missingTimes.isEmpty, (cached.forecastCheckedAt ?? .distantPast).addingTimeInterval(3600) <= now {
+                try Task.checkCancellation()
+                let result = await client.historicalShortForecast(grid: grid, day: day, missingTimes: missingTimes, at: now)
+                additions.addForecasts(result.forecasts)
+                if let failure = result.failure { throw failure }
+                additions.forecastCheckedAt = now
+            }
+        } catch KMAUpstreamError.rateLimited(let retryAfter) {
+            let until = clock.now.addingTimeInterval(retryAfter.map(Double.init) ?? defaultRateLimitCooldownSeconds)
+            if until > (rateLimitCooldownUntil ?? .distantPast) {
+                lastRateLimitRetryAfterSeconds = retryAfter
+                rateLimitCooldownUntil = until
+            }
+        } catch {
+            if !Task.isCancelled { historyCooldownUntil = clock.now.addingTimeInterval(60) }
+        }
+
+        guard !Task.isCancelled, day == KMACalendar.startOfDayKST(for: clock.now) else { return cached }
+        let merge: (inout WeatherDayHistory) -> Void = { history in
+            history.addForecasts(additions.forecasts)
+            additions.observations.values.forEach { history.addObservation($0) }
+            for (hour, until) in additions.unavailableObservationUntil where history.observations[hour] == nil {
+                history.unavailableObservationUntil[hour] = until
+            }
+            history.forecastCheckedAt = additions.forecastCheckedAt ?? history.forecastCheckedAt
+        }
+        if let updated = try? store.updateHistory(grid: grid, day: day, merge) { return updated }
+        var fallback = cached
+        merge(&fallback)
+        return fallback
     }
 
     public func pruneDiskSnapshots() {
@@ -286,7 +391,7 @@ public actor WeatherRepository {
                     etag: gatewayResponse.etag,
                     snapshot: gatewayResponse.snapshot
                 )
-                return (try? storeRef.save(incoming)) ?? incoming
+                return (try? storeRef.save(incoming, preservingDetailHistory: true)) ?? incoming
             }
         }
 

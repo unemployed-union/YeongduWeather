@@ -9,8 +9,9 @@ struct ForecastDetailRequest: Identifiable {
     var initialTime: Date? = nil
 }
 
-/// A local projection of one existing load result. Selecting dates never starts a request.
+/// Local detail projection of the latest snapshot and, when available, today's history.
 struct ForecastDetailData {
+    let grid: GridCoordinate
     let referenceDate: Date
     let updatedAt: Date
     let outlook: MidTermOutlook?
@@ -24,16 +25,18 @@ struct ForecastDetailData {
 
     var today: Date { KMACalendar.startOfDayKST(for: referenceDate) }
 
-    init(result: WeatherLoadResult) {
-        referenceDate = result.freshness.evaluatedAt
+    init(result: WeatherLoadResult, referenceDate: Date? = nil) {
+        grid = result.snapshot.grid
+        let referenceDate = referenceDate ?? result.freshness.evaluatedAt
+        self.referenceDate = referenceDate
         updatedAt = result.snapshot.generatedAt
         outlook = result.snapshot.midTermOutlook
-        let today = KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt)
+        let today = KMACalendar.startOfDayKST(for: referenceDate)
         visibleCurrent = result.freshness.visibleCurrentConditions.flatMap {
-            KMACalendar.startOfDayKST(for: $0.observedAt) == today && $0.observedAt <= result.freshness.evaluatedAt
+            KMACalendar.startOfDayKST(for: $0.observedAt) == today && $0.observedAt <= referenceDate
                 ? $0 : nil
         }
-        observation = result.snapshot.current.flatMap { $0.observedAt <= result.freshness.evaluatedAt ? $0 : nil }
+        observation = result.snapshot.current.flatMap { $0.observedAt <= referenceDate ? $0 : nil }
         isMock = result.snapshot.containsMockData
         isSaved = result.freshness.showsSavedDataIndicator
         forecasts = Dictionary(grouping: result.snapshot.hourly.sorted { $0.validAt < $1.validAt }) {
@@ -47,10 +50,11 @@ struct ForecastDetailData {
         dateOptions = options.sorted()
     }
 
-    func day(at start: Date) -> ForecastDetailDay {
+    func day(at start: Date, history: WeatherDayHistory? = nil) -> ForecastDetailDay {
         let current = observation.flatMap { KMACalendar.startOfDayKST(for: $0.observedAt) == start ? $0 : nil }
         return ForecastDetailDay(start: start, daily: daily[start], hourly: forecasts[start] ?? [],
-                                 observation: current, today: today)
+                                 observation: current, today: today, history: history?.day == start ? history : nil,
+                                 referenceDate: referenceDate)
     }
 
     var temperatureSpan: (min: Double, max: Double)? {
@@ -60,8 +64,8 @@ struct ForecastDetailData {
     }
 
     /// 표시 가능한 전체 날짜의 유효 체감온도 범위를 기준으로 막대 그래프의 공통 스케일(°C)을 계산한다.
-    var apparentTemperatureSpan: (min: Double, max: Double)? {
-        let ranges = dateOptions.compactMap { day(at: $0).apparentTemperatureRange }
+    func apparentTemperatureSpan(history: WeatherDayHistory?) -> (min: Double, max: Double)? {
+        let ranges = dateOptions.compactMap { day(at: $0, history: history).apparentTemperatureRange }
         guard let low = ranges.map(\.minCelsius).min(),
               let high = ranges.map(\.maxCelsius).max(),
               low <= high else {
@@ -70,7 +74,7 @@ struct ForecastDetailData {
         return (low == high ? low - 1 : low, low == high ? high + 1 : high)
     }
 
-    func supports(_ topic: ForecastDetailTopic, preferences: WeatherPreferences) -> Bool {
+    func supports(_ topic: ForecastDetailTopic, preferences: WeatherPreferences, history: WeatherDayHistory? = nil) -> Bool {
         switch topic {
         case .conditions, .temperature, .warnings: return true
         case .outlook: return outlook != nil
@@ -78,7 +82,7 @@ struct ForecastDetailData {
         case .lightning: return forecasts.values.contains { $0.contains { $0.condition.lightning?.forecastText != nil } }
         default:
             guard let metric = topic.primaryMetric else { return false }
-            return dateOptions.contains { day(at: $0).availability(for: metric, preferences: preferences) != .unavailable }
+            return dateOptions.contains { day(at: $0, history: history).availability(for: metric, preferences: preferences) != .unavailable }
         }
     }
 }
@@ -88,10 +92,23 @@ struct ForecastDetailDay {
     let daily: DailyForecast?
     let hourly: [HourlyForecast]
     let observation: CurrentConditions?
+    let observations: [Date: CurrentConditions]
+    private let archivedForecasts: [Date: [HourlyForecast]]
+    private let liveForecasts: [Date: HourlyForecast]
+    private let referenceDate: Date?
+    private let usesHistory: Bool
+    let times: [Date]
 
     var end: Date { KMACalendar.addingDaysKST(1, to: start) }
     var finalForecastHour: Date { KMACalendar.addingHoursKST(23, to: start) }
-    var hasData: Bool { daily != nil || !hourly.isEmpty || observation != nil }
+    var hasData: Bool { daily != nil || !hourly.isEmpty || !observations.isEmpty }
+
+    var timedConditions: [(time: Date, condition: WeatherCondition)] {
+        times.compactMap { time in
+            let condition = condition(at: time)
+            return condition.representativeSummary == .unknown ? nil : (time, condition)
+        }
+    }
 
     func chartTimeDomain(samples: [ForecastDetailSample], now: Date) -> ClosedRange<Date> {
         let finalHour = finalForecastHour
@@ -101,21 +118,87 @@ struct ForecastDetailDay {
         return start...max(lateSample, current)
     }
 
-    init(start: Date, daily: DailyForecast?, hourly: [HourlyForecast], observation: CurrentConditions?, today: Date? = nil) {
+    init(start: Date, daily: DailyForecast?, hourly: [HourlyForecast], observation: CurrentConditions?, today: Date? = nil,
+         history: WeatherDayHistory? = nil, referenceDate: Date? = nil) {
         let bounds = start..<KMACalendar.addingDaysKST(1, to: start)
         let inDay = hourly.filter { bounds.contains($0.validAt) }
         self.start = start
         self.daily = daily
         let isFuture = today.map { start > $0 } ?? false
-        self.hourly = isFuture && !inDay.isEmpty && inDay.allSatisfy { $0.validAt == start } ? [] : inDay
-        self.observation = observation.flatMap { bounds.contains($0.observedAt) ? $0 : nil }
+        let live = isFuture && !inDay.isEmpty && inDay.allSatisfy { $0.validAt == start } ? [] : inDay
+        let byTime = Dictionary(live.map { ($0.validAt, $0) }, uniquingKeysWith: { first, _ in first })
+        let archived = Dictionary(grouping: (history?.forecasts ?? []).filter { bounds.contains($0.validAt) }, by: \.validAt)
+        liveForecasts = byTime
+        archivedForecasts = archived
+        // Keep one row per valid time for existing daily summaries and non-chart lists.
+        self.hourly = (live + archived.compactMap { time, forecasts in
+            guard byTime[time] == nil else { return nil }
+            return forecasts.max { $0.primaryProvenance.issuedAt < $1.primaryProvenance.issuedAt }
+        }).sorted { $0.validAt < $1.validAt }
+        let current = observation.flatMap { bounds.contains($0.observedAt) ? $0 : nil }
+        self.observation = current
+        var observations = history?.observations.filter { bounds.contains($0.key) && $0.key <= (referenceDate ?? .distantFuture) } ?? [:]
+        if let current, observations[current.observedAt].map({ $0.provenance.fetchedAt > current.provenance.fetchedAt }) != true {
+            observations[current.observedAt] = current
+        }
+        self.observations = observations
+        self.times = Set(byTime.keys).union(archived.keys).union(observations.keys).sorted()
+        self.referenceDate = referenceDate
+        self.usesHistory = history != nil
+    }
+
+    private func forecast(at time: Date, field: (HourlyForecast) -> DataProvenance,
+                          matching predicate: (HourlyForecast) -> Bool) -> HourlyForecast? {
+        let live = liveForecasts[time]
+        if (!usesHistory || time > (referenceDate ?? .distantFuture)), let live, predicate(live) { return live }
+        return ((archivedForecasts[time] ?? []) + (live.map { [$0] } ?? []))
+            .filter { predicate($0) && field($0).issuedAt < time }
+            .max {
+                let first = field($0), second = field($1)
+                return (first.issuedAt, first.fetchedAt) < (second.issuedAt, second.fetchedAt)
+            }
+    }
+
+    func forecastReading(at time: Date, for metric: ForecastDetailMetric,
+                         matching predicate: (ForecastDetailReading) -> Bool) -> ForecastDetailReading? {
+        forecast(at: time, field: { ForecastDetailReading.forecast($0).provenance(for: metric) },
+                 matching: { predicate(.forecast($0)) }).map(ForecastDetailReading.forecast)
+    }
+
+    func condition(at time: Date) -> WeatherCondition {
+        let observed = observations[time]?.condition
+        let live = liveForecasts[time]?.condition
+        if !usesHistory { return observed ?? live ?? WeatherCondition() }
+        let sky = forecast(at: time, field: { $0.condition.skyProvenance ?? $0.primaryProvenance }, matching: { slot in
+            guard let sky = slot.condition.sky else { return false }
+            if case .unknown = sky { return false }
+            return true
+        })
+        let precipitation = forecast(at: time,
+            field: { slot in slot.supplementedFields.first { $0.field == .precipitationType }?.provenance ?? slot.primaryProvenance },
+            matching: { $0.condition.precipitation != nil })
+        let observedPrecipitation = observed?.precipitation.flatMap { value -> PrecipitationType? in
+            if case .unknown = value { return nil }
+            return value
+        }
+        let predictedSky = sky.map { $0.condition.skyProvenance ?? $0.primaryProvenance }
+        let alignedSky = observed?.skyProvenance.flatMap { source in
+            source.validAt == time && source.issuedAt < time && (predictedSky?.issuedAt ?? .distantPast) < source.issuedAt
+                ? source : nil
+        }
+        return WeatherCondition(sky: alignedSky == nil ? sky?.condition.sky : observed?.sky,
+                                precipitation: observedPrecipitation ?? precipitation?.condition.precipitation,
+                                lightning: sky?.condition.lightning ?? precipitation?.condition.lightning,
+                                skyProvenance: alignedSky ?? predictedSky)
     }
 
     func availability(for metric: ForecastDetailMetric, preferences: WeatherPreferences) -> WeatherMetricAvailability {
-        if hourly.contains(where: { metric.numericValue(in: .forecast($0), preferences: preferences) != nil }) {
+        if hourly.contains(where: { slot in
+            forecastReading(at: slot.validAt, for: metric) { metric.numericValue(in: $0, preferences: preferences) != nil } != nil
+        }) {
             return .hourly
         }
-        if let observation, metric.numericValue(in: .observed(observation), preferences: preferences) != nil {
+        if observations.values.contains(where: { metric.numericValue(in: .observed($0), preferences: preferences) != nil }) {
             return .hourly
         }
         switch metric {
@@ -126,11 +209,11 @@ struct ForecastDetailDay {
                 || daily?.morning?.precipitationProbabilityPercent != nil
                 || daily?.afternoon?.precipitationProbabilityPercent != nil { return .daily }
         case .precipitation:
-            if observation?.hourlyPrecipitation.isAvailable == true || hourly.contains(where: { $0.hourlyPrecipitation.isAvailable }) {
+            if observations.values.contains(where: { $0.hourlyPrecipitation.isAvailable }) || hourly.contains(where: { $0.hourlyPrecipitation.isAvailable }) {
                 return .reported
             }
         case .wind:
-            if observation?.wind.hasReportedValue == true || hourly.contains(where: { $0.wind.hasReportedValue }) {
+            if observations.values.contains(where: { $0.wind.hasReportedValue }) || hourly.contains(where: { $0.wind.hasReportedValue }) {
                 return .reported
             }
         case .snow:
@@ -141,20 +224,24 @@ struct ForecastDetailDay {
     }
 
     func samples(for metric: ForecastDetailMetric, preferences: WeatherPreferences) -> [ForecastDetailSample] {
-        var samples: [Date: ForecastDetailSample] = [:]
-        for forecast in hourly {
-            let reading = ForecastDetailReading.forecast(forecast)
-            if let value = metric.numericValue(in: reading, preferences: preferences), value.isFinite {
-                samples[reading.date] = ForecastDetailSample(reading: reading, value: value)
+        times.compactMap { time in
+            if let observation = observations[time] {
+                let reading = ForecastDetailReading.observed(observation)
+                if let value = metric.numericValue(in: reading, preferences: preferences) {
+                    return ForecastDetailSample(reading: reading, value: value)
+                }
+                if metric == .precipitation, observation.hourlyPrecipitation.isAvailable { return nil }
             }
+            guard let reading = forecastReading(at: time, for: metric, matching: {
+                metric.numericValue(in: $0, preferences: preferences) != nil
+            }), let value = metric.numericValue(in: reading, preferences: preferences) else { return nil }
+            return ForecastDetailSample(reading: reading, value: value)
         }
-        if let observation {
-            let reading = ForecastDetailReading.observed(observation)
-            if let value = metric.numericValue(in: reading, preferences: preferences), value.isFinite {
-                samples[reading.date] = ForecastDetailSample(reading: reading, value: value)
-            }
-        }
-        return samples.values.sorted { $0.id < $1.id }
+    }
+
+    func windDirection(at time: Date) -> ForecastDetailReading? {
+        if let observation = observations[time], observation.wind.directionDegrees != nil { return .observed(observation) }
+        return forecastReading(at: time, for: .wind) { $0.wind.directionDegrees != nil }
     }
 
     var representativeCondition: WeatherCondition? {
@@ -169,10 +256,12 @@ struct ForecastDetailDay {
     /// 유효한 체감온도 값이 하나도 없는 날짜(중기예보 구간 등)에는 `nil`을 반환한다.
     var apparentTemperatureRange: ApparentTemperatureRangeSummary? {
         var valuesByDate: [Date: ApparentTemperatureValue] = [:]
-        for slot in hourly where slot.apparentTemperature.celsiusValue != nil {
-            valuesByDate[slot.validAt] = slot.apparentTemperature
+        for slot in hourly {
+            if let reading = forecastReading(at: slot.validAt, for: .apparent, matching: { $0.apparent.celsiusValue != nil }) {
+                valuesByDate[slot.validAt] = reading.apparent
+            }
         }
-        if let observation, observation.apparentTemperature.celsiusValue != nil {
+        for observation in observations.values where observation.apparentTemperature.celsiusValue != nil {
             valuesByDate[observation.observedAt] = observation.apparentTemperature
         }
 
@@ -555,7 +644,9 @@ extension ForecastDetailData {
         preferences: WeatherPreferences
     ) -> ForecastDetailReading? {
         let isToday = day.start == today
-        if isToday, let current = visibleCurrent {
+        let latestObservation = day.observations.values.filter { referenceDate.timeIntervalSince($0.observedAt) <= 3600 }
+            .max { $0.observedAt < $1.observedAt }
+        if isToday, let current = latestObservation ?? visibleCurrent {
             let reading = ForecastDetailReading.observed(current)
             if metric.formattedValueText(in: reading, preferences: preferences) != nil {
                 return reading
@@ -598,11 +689,12 @@ extension ForecastDetailData {
                     }
                 }
             }
-            let skySource = category == .conditions ? day.observation?.condition.skyProvenance.map { [$0] } ?? [] : []
+            let skySource = category == .conditions ? day.hourly.compactMap { day.condition(at: $0.validAt).skyProvenance } : []
             let readings = day.hourly.map(ForecastDetailReading.forecast)
-                + (day.observation.map { [.observed($0)] } ?? [])
+                + day.observations.values.map(ForecastDetailReading.observed)
             return dailySources + skySource + metrics.flatMap { metric in
-                readings
+                let chartSources = day.samples(for: metric, preferences: preferences).flatMap { $0.reading.sources(for: metric) }
+                return chartSources + readings
                     .filter { metric.formattedValueText(in: $0, preferences: preferences) != nil }
                     .flatMap { $0.sources(for: metric) }
             }

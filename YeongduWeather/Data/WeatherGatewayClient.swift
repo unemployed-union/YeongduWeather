@@ -302,6 +302,15 @@ public struct EmbeddedGatewayWeatherClient: WeatherGatewayFetching {
         self.engine = engine
     }
 
+    func historicalNowcast(grid: GridCoordinate, slot: KMABaseSlot, at now: Date) async throws -> CurrentConditions? {
+        try await engine.historicalNowcast(grid: grid, slot: slot, at: now)
+    }
+
+    func historicalShortForecast(grid: GridCoordinate, day: Date, missingTimes: Set<Date>, at now: Date)
+        async -> (forecasts: [HourlyForecast], failure: KMAUpstreamError?) {
+        await engine.historicalShortForecast(grid: grid, day: day, missingTimes: missingTimes, at: now)
+    }
+
     public func fetchWeather(
         grid: GridCoordinate,
         midTermRegion: MidTermRegionCode?,

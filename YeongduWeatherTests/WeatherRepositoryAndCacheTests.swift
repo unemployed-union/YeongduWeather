@@ -10,6 +10,110 @@ struct WeatherRepositoryAndCacheTests {
         return dir
     }
 
+    @Test("오후 첫 상세 진입에서 자정 이후 실황과 전날 예보를 복원하고 결측·출처를 유지한다")
+    func detailHistoryBackfillsAndReusesExactSlots() async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let now = try #require(KMACalendar.parseKST(dateString: "20261212", timeString: "1454"))
+        let day = KMACalendar.startOfDayKST(for: now)
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let store = WeatherSnapshotStore(rootDirectoryURL: tempDir)
+        let transport = DetailHistoryTestTransport()
+        let clock = MutableWeatherClock(now: now)
+        let engine = KMAWeatherGatewayEngine(upstreamClient: KMAUpstreamClient(
+            credentialProvider: MockKMACredentialProvider(), transport: transport), clock: clock)
+        let client = EmbeddedGatewayWeatherClient(engine: engine)
+        let repository = WeatherRepository(client: client, store: store, clock: clock, allowsMockData: false)
+        let result = try await repository.weather(for: grid, forceRefresh: true)
+        let cold = await transport.takeCalls()
+        #expect(cold.filter { $0.operation == "getUltraSrtNcst" }.map(\.time) == ["1400"])
+        #expect(cold.filter { ["getUltraSrtNcst", "getUltraSrtFcst", "getVilageFcst"].contains($0.operation) }
+            .allSatisfy { $0.date == "20261212" })
+        #expect(store.loadHistory(grid: grid, day: day).observations.count == 1)
+        let data = ForecastDetailData(result: result)
+        let preferences = WeatherPreferences()
+        let firstTime = data.day(at: day).samples(for: .temperature, preferences: preferences).first?.id
+        #expect(firstTime == day.addingTimeInterval(14 * 3600))
+
+        async let first = repository.refreshDetailHistory(grid: grid, day: day)
+        async let joined = repository.refreshDetailHistory(grid: grid, day: day)
+        let (history, simultaneous) = await (first, joined)
+        #expect(history == simultaneous)
+        let calls = await transport.takeCalls()
+        #expect(calls.filter { $0.operation == "getUltraSrtNcst" }.map(\.time) == (0...13).reversed().map { String(format: "%02d00", $0) })
+        #expect(calls.filter { $0.operation == "getVilageFcst" } == [.init(operation: "getVilageFcst", date: "20261211", time: "2300")])
+        #expect(history.observations.count == 13)
+        #expect(history.observations[day]?.condition.sky == nil)
+
+        let restored = data.day(at: day, history: history)
+        let temperature = restored.samples(for: .temperature, preferences: preferences)
+        #expect(temperature.count == 24)
+        #expect(temperature.prefix(8).allSatisfy { $0.reading.isObserved })
+        #expect(temperature[8...9].allSatisfy { !$0.reading.isObserved })
+        #expect(temperature[14].reading.isObserved && !temperature[15].reading.isObserved)
+        #expect(restored.apparentTemperatureRange?.hasFullDayCoverage == true)
+        #expect(restored.condition(at: day).sky == .clear)
+        #expect(restored.condition(at: day).skyProvenance?.product == .shortTermForecast)
+        #expect(restored.windDirection(at: day)?.wind.directionDegrees == 315)
+        #expect(restored.samples(for: .precipitation, preferences: preferences).first?.value == 0)
+        #expect(restored.samples(for: .humidity, preferences: preferences).first?.reading.isObserved == true)
+        let probability = restored.samples(for: .probability, preferences: preferences)
+        #expect(probability.count == 24 && probability.allSatisfy { !$0.reading.isObserved })
+        #expect(ForecastDetailSeries.make(from: temperature, now: now).contains { $0.isPastForecast })
+        #expect(restored.chartTimeDomain(samples: temperature, now: now).upperBound == KMACalendar.addingHoursKST(23, to: day))
+
+        let reopened = WeatherRepository(client: client, store: store, clock: clock, allowsMockData: false)
+        #expect(await reopened.cachedDetailHistory(grid: grid, day: day) == history)
+        _ = await reopened.refreshDetailHistory(grid: grid, day: day)
+        #expect(await transport.takeCalls().isEmpty)
+
+        clock.advance(seconds: 22 * 60)
+        let next = await reopened.refreshDetailHistory(grid: grid, day: day)
+        #expect(next.observations[KMACalendar.addingHoursKST(15, to: day)] != nil)
+        #expect(await transport.takeCalls().filter { $0.operation == "getUltraSrtNcst" }.map(\.time) == ["1500"])
+
+        _ = try await reopened.weather(for: grid, forceRefresh: true)
+        #expect(store.load(for: grid)?.snapshot.current?.observedAt == KMACalendar.addingHoursKST(15, to: day))
+        #expect(store.loadHistory(grid: grid, day: day).observations[day] != nil)
+        _ = await transport.takeCalls()
+
+        clock.advance(seconds: 9 * 3600)
+        let tomorrow = KMACalendar.addingDaysKST(1, to: day)
+        #expect(await reopened.cachedDetailHistory(grid: grid, day: day).observations.isEmpty)
+        _ = await reopened.refreshDetailHistory(grid: grid, day: tomorrow)
+        #expect(await transport.takeCalls().filter { $0.operation == "getUltraSrtNcst" } == [
+            .init(operation: "getUltraSrtNcst", date: "20261213", time: "0000")
+        ])
+    }
+
+    @Test("상세 실황 오류는 추가 호출을 중단하며 기존 자료와 다른 격자의 캐시를 보존한다", arguments: [
+        KMAUpstreamError.networkUnavailable("offline"), .authOrConfigurationFailure(code: "30", message: "invalid"),
+        .rateLimited(retryAfterSeconds: 60)
+    ])
+    func detailHistoryStopsAfterFailure(error: KMAUpstreamError) async throws {
+        let tempDir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let now = try #require(KMACalendar.parseKST(dateString: "20261212", timeString: "1454"))
+        let day = KMACalendar.startOfDayKST(for: now)
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let other = try GridCoordinate.validated(nx: 98, ny: 76)
+        let store = WeatherSnapshotStore(rootDirectoryURL: tempDir)
+        let transport = DetailHistoryTestTransport()
+        let clock = FixedWeatherClock(now: now)
+        let engine = KMAWeatherGatewayEngine(upstreamClient: KMAUpstreamClient(
+            credentialProvider: MockKMACredentialProvider(), transport: transport), clock: clock)
+        let repository = WeatherRepository(client: EmbeddedGatewayWeatherClient(engine: engine), store: store, clock: clock)
+        _ = try await repository.weather(for: grid, forceRefresh: true)
+        _ = await transport.takeCalls()
+        await transport.failOldObservations(with: error)
+        let history = await repository.refreshDetailHistory(grid: grid, day: day)
+        #expect(history.observations.count == 1)
+        #expect(await transport.takeCalls().map(\.time) == ["1300"])
+        #expect(await repository.cachedDetailHistory(grid: other, day: day).observations.isEmpty)
+        _ = await repository.refreshDetailHistory(grid: grid, day: day)
+        #expect(await transport.takeCalls().isEmpty)
+    }
+
     @Test("동일 격자에 대한 동시 다중 요청은 단일 네트워크 호출로 합쳐진다")
     func concurrentSameGridRequestsDeduplicated() async throws {
         let tempDir = try makeTempDirectory()
@@ -316,6 +420,40 @@ struct WeatherRepositoryAndCacheTests {
 }
 
 // MARK: - 테스트 보조 더블
+
+private actor DetailHistoryTestTransport: KMAUpstreamTransport {
+    struct Call: Equatable {
+        let operation: String
+        let date: String
+        let time: String
+    }
+
+    nonisolated let isMockTransport = false
+    private let fixture = KMAMockUpstreamTransport()
+    private var calls: [Call] = []
+    private var failure: KMAUpstreamError?
+
+    func takeCalls() -> [Call] {
+        defer { calls.removeAll() }
+        return calls
+    }
+
+    func failOldObservations(with error: KMAUpstreamError) { failure = error }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = try #require(request.url)
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let operation = url.lastPathComponent
+        let date = query.first { $0.name == "base_date" }?.value ?? ""
+        let time = query.first { $0.name == "base_time" }?.value ?? ""
+        calls.append(Call(operation: operation, date: date, time: time))
+        if operation == "getUltraSrtNcst" {
+            if let failure, time < "1400" { throw failure }
+            if ["0800", "0900"].contains(time) { throw KMAUpstreamError.noData }
+        }
+        return try await fixture.send(request)
+    }
+}
 
 private final class MutableWeatherClock: WeatherClock, @unchecked Sendable {
     private let lock = NSLock()

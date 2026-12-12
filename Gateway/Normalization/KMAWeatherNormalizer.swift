@@ -485,6 +485,22 @@ public enum KMAWeatherNormalizer {
 
     // MARK: - 실황 정규화
 
+    static func historyObservation(
+        from payload: KMACollectedPayloads.TimedPayload<[KMANowcastRawItem]>
+    ) -> CurrentConditions? {
+        buildCurrentConditions(nowcastResult: .success(payload), ultraBuckets: [:], shortBuckets: [:],
+                               referenceDate: payload.slot.issuedAt).0
+    }
+
+    static func historyForecasts(
+        from payload: KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>,
+        within hours: Range<Date>
+    ) -> [HourlyForecast] {
+        let buckets = parseForecastBuckets(from: .success(payload), product: .shortTermForecast).buckets
+        return buckets.values.filter { hours.contains($0.validAt) && $0.hasHourlyWeatherElement }
+            .map { buildMergedSlot(primary: $0, supplement: nil) }
+    }
+
     private static func buildCurrentConditions(
         nowcastResult: Result<KMACollectedPayloads.TimedPayload<[KMANowcastRawItem]>, KMAUpstreamError>,
         ultraBuckets: [Date: RawSlotBucket],

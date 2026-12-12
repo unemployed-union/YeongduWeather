@@ -411,12 +411,7 @@ private struct LocationSearchPreviewSheet: View {
 
                 ScrollView(.vertical, showsIndicators: false) {
                     if let loadedResult {
-                        WeatherPageContentStack(
-                            locationName: location.displayName,
-                            isCurrentLocation: false,
-                            isReducedAccuracy: false,
-                            result: loadedResult
-                        )
+                        previewContent(loadedResult)
                         .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
                         .padding(.bottom, 24)
                     } else if failedError != nil {
@@ -460,6 +455,13 @@ private struct LocationSearchPreviewSheet: View {
                 failedError = .temporaryServerFailure(statusCode: nil)
             }
         }
+    }
+
+    private func previewContent(_ result: WeatherLoadResult) -> some View {
+        var content = WeatherPageContentStack(locationName: location.displayName, result: result)
+        content.detailRepository = viewModel.repository
+        content.detailClock = viewModel.clock
+        return content
     }
 }
 

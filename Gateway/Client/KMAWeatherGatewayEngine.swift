@@ -605,6 +605,42 @@ public actor KMAWeatherGatewayEngine {
         )
     }
 
+    /// Reads one exact nowcast slot. Rewinding would attach another hour's data to a missing slot.
+    func historicalNowcast(grid: GridCoordinate, slot: KMABaseSlot, at now: Date)
+        async throws -> CurrentConditions? {
+        let result = await fetchSlotCached(slot: slot, targetKey: "\(grid.nx),\(grid.ny)", at: now,
+                                           ttlSeconds: 3600) { [upstreamClient] slot in
+            try await upstreamClient.fetchNowcast(grid: grid, slot: slot)
+        }
+        return KMAWeatherNormalizer.historyObservation(from: try result.get())
+    }
+
+    func historicalShortForecast(grid: GridCoordinate, day: Date, missingTimes: Set<Date>, at now: Date)
+        async -> (forecasts: [HourlyForecast], failure: KMAUpstreamError?) {
+        // The last bulletin before midnight normally covers the first hour of the selected day.
+        let slot = baseTimeCalculator.latestAvailableSlot(for: .shortTermForecast, at: day.addingTimeInterval(-1))
+        let bounds = day..<KMACalendar.addingDaysKST(1, to: day)
+        var collected: [HourlyForecast] = []
+        var missing = missingTimes
+        for bulletin in [slot, baseTimeCalculator.previousSlot(before: slot)] {
+            if Task.isCancelled { break }
+            let result = await fetchSlotCached(slot: bulletin, targetKey: "\(grid.nx),\(grid.ny)", at: now,
+                                               ttlSeconds: 3600) { [upstreamClient] slot in
+                try await upstreamClient.fetchShortTermForecast(grid: grid, slot: slot)
+            }
+            switch result {
+            case .failure(.noData): continue
+            case .failure(let error): return (collected, error)
+            case .success(let payload):
+                let forecasts = KMAWeatherNormalizer.historyForecasts(from: payload, within: bounds)
+                collected += forecasts
+                missing.subtract(forecasts.lazy.filter { $0.condition.sky != nil && $0.precipitationProbabilityPercent != nil }.map(\.validAt))
+            }
+            if missing.isEmpty { break }
+        }
+        return (collected, nil)
+    }
+
     private func fetchMorningExtremaFallbackIfNeeded(
         shortResult: Result<KMACollectedPayloads.TimedPayload<[KMAForecastRawItem]>, KMAUpstreamError>,
         grid: GridCoordinate,

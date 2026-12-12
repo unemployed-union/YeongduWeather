@@ -1,5 +1,18 @@
 # YeongduWeather 인수인계
 
+## 오늘 상세 기상의 지난 시간 복원
+
+2026-12-12 (KST). 기존 스냅샷에는 최신 초단기실황 한 건과 최신 예보 회차만 남았다. 상세 화면은 스냅샷의 시간별 자료를 읽었으므로 늦게 첫 실행하면 이미 지나간 시각의 원본 자체가 없었다.
+
+- `WeatherRepository`와 `KMAWeatherGatewayEngine`은 상세 화면이 오늘 수치 지표를 열 때만 KST 00시부터 최신 조회 가능 회차까지 빠진 실황을 조회한다. 보관된 초단기·단기예보를 재사용하고, 과거 하늘 상태·강수확률이 비면 전날 23시 단기예보와 필요 시 직전 회차를 확인한다. 기존 단기예보 활용 승인을 사용한다. `WeatherSnapshotStore`는 격자별 당일 기록을 기존 스냅샷 파일과 별도로 저장한다.
+- `ForecastDetailData`, `ForecastDetailView`, `ForecastDetailChart`는 시각·항목별 관측을 우선하며 발표가 앞선 예보와 실제 결측을 구분한다. 하늘 아이콘은 해당 시각의 예보 또는 관측된 강수 형태에 근거하고, 뷰에는 실제 관측 시각과 예보 유효 시각을 표시한다. 체감온도에는 기존 산출 방식과 최저·최고 범위를 사용한다. `WeatherDashboardView`, `WeatherAppViewModel`, `LocationsManagementView`는 기존 상세 진입 요청에 선택 격자와 기준 시각을 연결한다.
+- 14:54 첫 진입 픽스처에서 일반 스냅샷의 실황은 14시 1회였다. 상세 화면은 추가로 00~13시 실황 14회와 전날 23시 단기예보 1회를 조회했다. 같은 격자·날짜의 동시 요청과 즉시 재진입에서는 추가 전송이 없었다. 앱 실행·지역 전환·백그라운드·위젯에 추가 과거 조회가 없다. 네트워크·API 인증·호출량 제한, 정시 및 자정 경계, 재실행 캐시와 결측 예보 복원을 포함해 아래 명령으로 71개 테스트를 통과했다.
+  - `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test`
+  - `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`로 앱·위젯 통합 빌드 성공.
+- iPhone 18 Pro의 별도 모의 응답 빌드에서 한국어 24시간제 상세 차트의 00시 관측, 08시 과거 예보 드래그, 23시 예보 선택을 검증했다. 캡처에서 관측 마름모, 과거 예보 스타일, 시간별 아이콘, 양끝 마커와 현재 시각선을 확인했다.
+- API허브의 동네예보 안내는 `base_date` 기준 실황 최근 1일, 초단기·단기예보 최근 3일을 명시한다. 공공데이터포털 명세는 각 요청의 발표일·시각을 지정한다. 앱이 쓰는 공공데이터포털 경로의 실제 과거 회차 보존 범위는 인증 응답으로 확인할 항목이다. 서울 등 여러 격자의 실응답과 실기기 성능 계측은 미검증이다. 연결된 iPhone은 개발자 모드가 꺼져 있었다. [동네예보 데이터 활용안내](https://data.kma.go.kr/community/nuriLovePopup.do) · [공공데이터포털 단기예보 조회서비스](https://www.data.go.kr/data/15084084/openapi.do)
+- 실조회에서 당일 자료가 부족할 때 ASOS 기간 조회(최대 31일)와 AWS 시간통계 정시 조회를 검토할 수 있다. 지점 관측 자료이며 관측소 매핑과 별도 API허브 키·활용 신청이 필요하다. 일반회원 공개 한도는 하루 20,000건·5GB이고 변동될 수 있다. 제품별 당일 배포 지연과 격자와의 대표성은 후속 검증 대상이다. [ASOS 시간자료](https://apihub.kma.go.kr/apiList.do?apiSeq=2) · [AWS 시간통계](https://apihub.kma.go.kr/apiList.do?seqApi=2&seqApiSub=239) · [API허브 이용안내](https://apihub.kma.go.kr/apiInfo.do)
+
 ## iPhone 시스템 시간제 적용
 
 2026-12-12 (KST). `WeatherPresentationFormatter.swift`의 공유 포맷터는 현재 로캘의 Foundation `j`(시) 및 `jm`(시·분) 템플릿과 Asia/Seoul을 사용한다. 한국어 24시간제의 시는 00~23 두 자리로 표시한다. 시간별 예보의 ‘지금’ 조건과 API 요청·응답, 캐시, 날짜 경계는 기존 정책을 따른다.

@@ -76,6 +76,44 @@ public struct StoredWeatherEnvelope: Codable, Hashable, Sendable {
     }
 }
 
+/// Today's detail-only cache. The shared snapshot and its freshness rules are independent.
+struct WeatherDayHistory: Codable, Equatable, Sendable {
+    let day: Date
+    var observations: [Date: CurrentConditions] = [:]
+    var forecasts: [HourlyForecast] = []
+    var unavailableObservationUntil: [Date: Date] = [:]
+    var forecastCheckedAt: Date?
+
+    mutating func addForecasts(_ incoming: [HourlyForecast]) {
+        let bounds = day..<KMACalendar.addingDaysKST(1, to: day)
+        let newForecasts = incoming.filter {
+            bounds.contains($0.validAt) && !$0.primaryProvenance.isMockData && $0.primaryProvenance.issuedAt < $0.validAt
+        }
+        for forecast in newForecasts {
+            if let index = forecasts.firstIndex(where: {
+                $0.validAt == forecast.validAt && $0.primaryProvenance.product == forecast.primaryProvenance.product
+                    && $0.primaryProvenance.issuedAt == forecast.primaryProvenance.issuedAt
+                    && $0.supplementedFields.map(\.provenance.issuedAt) == forecast.supplementedFields.map(\.provenance.issuedAt)
+            }) {
+                if forecasts[index].primaryProvenance.fetchedAt < forecast.primaryProvenance.fetchedAt {
+                    forecasts[index] = forecast
+                }
+            } else {
+                forecasts.append(forecast)
+            }
+        }
+    }
+
+    mutating func addObservation(_ value: CurrentConditions?) {
+        guard let value, !value.provenance.isMockData, value.provenance.product == .ultraShortNowcast,
+              KMACalendar.startOfDayKST(for: value.observedAt) == day else { return }
+        if observations[value.observedAt].map({ $0.provenance.fetchedAt >= value.provenance.fetchedAt }) != true {
+            observations[value.observedAt] = value
+        }
+        unavailableObservationUntil[value.observedAt] = nil
+    }
+}
+
 /// 앱과 위젯이 공유하는 격자별 스냅샷 저장소 (`Caches/Weather/v1/`).
 /// - 임시 파일 기록 후 원자적 교체하여 읽기 중 부분 손상을 방지한다.
 /// - 첫 잠금 해제 이후 잠금 상태에서도 백그라운드·위젯 프로세스가 읽고 쓸 수 있도록 파일 보호 수준을 지정한다.
@@ -130,6 +168,10 @@ public struct WeatherSnapshotStore: Sendable {
 
     @discardableResult
     public func save(_ incoming: StoredWeatherEnvelope) throws -> StoredWeatherEnvelope {
+        try save(incoming, preservingDetailHistory: false)
+    }
+
+    func save(_ incoming: StoredWeatherEnvelope, preservingDetailHistory: Bool) throws -> StoredWeatherEnvelope {
         guard accessMode == .readWrite else {
             return incoming
         }
@@ -137,13 +179,25 @@ public struct WeatherSnapshotStore: Sendable {
         return try Self.writeLock.withLock {
             let grid = incoming.snapshot.grid
             let mergedEnvelope: StoredWeatherEnvelope
-            if let existing = load(for: grid),
+            let existing = load(for: grid)
+            if let existing,
                existing.snapshot.containsMockData == incoming.snapshot.containsMockData {
                 mergedEnvelope = Self.mergeProtectingNewerSections(incoming: incoming, existing: existing)
             } else {
                 mergedEnvelope = incoming
             }
 
+            if preservingDetailHistory, !mergedEnvelope.snapshot.containsMockData {
+                let day = KMACalendar.startOfDayKST(for: incoming.savedAt)
+                let replacement = mergedEnvelope.snapshot
+                let old = existing.flatMap { $0.snapshot.containsMockData ? nil : $0.snapshot }
+                try? updateHistoryUnlocked(grid: grid, day: day) {
+                    $0.addObservation(old?.current)
+                    $0.addObservation(replacement.current)
+                    $0.addForecasts(old?.hourly ?? [])
+                    $0.addForecasts(replacement.hourly)
+                }
+            }
             try AppGroupJSONFileIO.writeAtomically(
                 mergedEnvelope,
                 to: fileURL(for: grid),
@@ -157,6 +211,7 @@ public struct WeatherSnapshotStore: Sendable {
         guard accessMode == .readWrite else { return }
         Self.writeLock.withLock {
             try? FileManager.default.removeItem(at: fileURL(for: grid))
+            try? FileManager.default.removeItem(at: historyFileURL(for: grid))
         }
     }
 
@@ -190,7 +245,7 @@ public struct WeatherSnapshotStore: Sendable {
             for url in jsonFiles {
                 let modDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
                 if referenceDate.timeIntervalSince(modDate) > maxAgeSeconds {
-                    try? fm.removeItem(at: url)
+                    removeSnapshotAndHistory(at: url)
                 } else {
                     remaining.append((url, modDate))
                 }
@@ -200,10 +255,55 @@ public struct WeatherSnapshotStore: Sendable {
                 let sortedOldestFirst = remaining.sorted { $0.modifiedAt < $1.modifiedAt }
                 let overflow = sortedOldestFirst.prefix(remaining.count - maxSnapshotCount)
                 for item in overflow {
-                    try? fm.removeItem(at: item.url)
+                    removeSnapshotAndHistory(at: item.url)
+                }
+            }
+            let historyFiles = (try? fm.contentsOfDirectory(at: historyDirectory, includingPropertiesForKeys: nil)) ?? []
+            let today = KMACalendar.startOfDayKST(for: referenceDate)
+            for url in historyFiles where url.pathExtension == "json" {
+                if AppGroupJSONFileIO.decodeIfPresent(WeatherDayHistory.self, from: url)?.day != today
+                    || !fm.fileExists(atPath: directoryURL.appendingPathComponent(url.lastPathComponent).path) {
+                    try? fm.removeItem(at: url)
                 }
             }
         }
+    }
+
+    private var historyDirectory: URL { directoryURL.appendingPathComponent("detail", isDirectory: true) }
+
+    private func historyFileURL(for grid: GridCoordinate) -> URL {
+        historyDirectory.appendingPathComponent(fileURL(for: grid).lastPathComponent)
+    }
+
+    private func removeSnapshotAndHistory(at url: URL) {
+        try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: historyDirectory.appendingPathComponent(url.lastPathComponent))
+    }
+
+    func loadHistory(grid: GridCoordinate, day: Date) -> WeatherDayHistory {
+        if let history = AppGroupJSONFileIO.decodeIfPresent(WeatherDayHistory.self, from: historyFileURL(for: grid)),
+           history.day == day { return history }
+        return WeatherDayHistory(day: day)
+    }
+
+    @discardableResult
+    func updateHistory(grid: GridCoordinate, day: Date, _ update: (inout WeatherDayHistory) -> Void) throws -> WeatherDayHistory {
+        try Self.writeLock.withLock { try updateHistoryUnlocked(grid: grid, day: day, update) }
+    }
+
+    @discardableResult
+    private func updateHistoryUnlocked(grid: GridCoordinate, day: Date, _ update: (inout WeatherDayHistory) -> Void) throws -> WeatherDayHistory {
+        let url = historyFileURL(for: grid)
+        let stored = AppGroupJSONFileIO.decodeIfPresent(WeatherDayHistory.self, from: url)
+        var history = WeatherDayHistory(day: day)
+        if let stored, stored.day == day { history = stored }
+        let previous = history
+        update(&history)
+        if accessMode == .readWrite, history != previous,
+           (stored?.day ?? day) <= day {
+            try AppGroupJSONFileIO.writeAtomically(history, to: url, tempPrefix: ".tmp_detail")
+        }
+        return history
     }
 
     // MARK: - 단조성 보호 병합 (오래된 응답이 최신 섹션을 덮어쓰지 않음)

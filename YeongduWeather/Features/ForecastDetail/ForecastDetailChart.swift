@@ -23,6 +23,7 @@ struct ForecastDetailChart: View {
     let unit: String
     let now: Date
     let chartSelection: ForecastDetailChartSelection
+    let timedConditions: [(time: Date, condition: WeatherCondition)]
 
     @ScaledMetric(relativeTo: .caption) private var plotHeight = 190.0
 
@@ -175,15 +176,15 @@ struct ForecastDetailChart: View {
     }
 
     private func conditionIcons(proxy: ChartProxy, frame: CGRect) -> some View {
-        let sectors = Dictionary(grouping: samples) { Int($0.id.timeIntervalSince(day.start) / 10_800) }
+        let sectors = Dictionary(grouping: timedConditions) { Int($0.time.timeIntervalSince(day.start) / 10_800) }
         return ForEach(0..<8) { sector in
             if let readings = sectors[sector] {
                 let center = day.start.addingTimeInterval(Double(sector) * 10_800 + 5_400)
-                if let sample = readings.min(by: { abs($0.id.timeIntervalSince(center)) < abs($1.id.timeIntervalSince(center)) }),
-                   let x = proxy.position(forX: sample.id) {
-                    WeatherConditionIconView(condition: sample.reading.condition,
-                        isDaytime: WeatherSceneTheme.isDaytimeKST(at: sample.id), font: .footnote)
-                        .opacity(!sample.reading.isObserved && sample.id < now ? 0.6 : 1)
+                if let reading = readings.min(by: { abs($0.time.timeIntervalSince(center)) < abs($1.time.timeIntervalSince(center)) }),
+                   let x = proxy.position(forX: reading.time) {
+                    WeatherConditionIconView(condition: reading.condition,
+                        isDaytime: WeatherSceneTheme.isDaytimeKST(at: reading.time), font: .footnote)
+                        .opacity(reading.time < now && day.observations[reading.time]?.precipitationType?.hasActivePrecipitation != true ? 0.6 : 1)
                         .position(x: frame.minX + x, y: frame.minY - 12)
                 }
             }

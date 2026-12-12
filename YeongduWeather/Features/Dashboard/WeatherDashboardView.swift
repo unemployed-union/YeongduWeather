@@ -67,7 +67,7 @@ public struct WeatherDashboardView: View {
                 .environment(\.weatherPreferences, viewModel.preferences)
         }
         .sheet(item: $viewModel.dashboardDetailRequest) { request in
-            ForecastDetailView(request: request)
+            ForecastDetailView(request: request, repository: viewModel.repository)
                 .environment(\.weatherPreferences, viewModel.preferences)
         }
         .environment(\.weatherPreferences, viewModel.preferences)
@@ -182,10 +182,11 @@ public struct LocationWeatherPageView: View {
                         compactTop: compactTop,
                         onHeightChange: { compactHeaderHeight = $0 },
                         onSelect: {
+                            let data = ForecastDetailData(result: result, referenceDate: viewModel.clock.now)
                             viewModel.dashboardDetailRequest = ForecastDetailRequest(
                                 locationName: displayName,
-                                initialDay: KMACalendar.startOfDayKST(for: result.freshness.evaluatedAt),
-                                data: ForecastDetailData(result: result),
+                                initialDay: data.today,
+                                data: data,
                                 initialTopic: .conditions
                             )
                         }
@@ -217,6 +218,7 @@ public struct LocationWeatherPageView: View {
         content.headerScroll = headerScroll
         content.compactTop = compactTop
         content.cardPinLine = compactTop + compactHeaderHeight + 5
+        content.detailClock = viewModel.clock
         content.presentDetail = { viewModel.dashboardDetailRequest = $0 }
         if let location = viewModel.location(for: page) {
             let current = page == .currentLocation ? viewModel.currentLocationContext : nil
@@ -388,6 +390,8 @@ public struct WeatherPageContentStack: View {
     var compactTop: CGFloat = 12
     var cardPinLine: CGFloat?
     var presentDetail: ((ForecastDetailRequest) -> Void)?
+    var detailRepository: WeatherRepository?
+    var detailClock: (any WeatherClock)?
     var airQualityLocation: AirQualityLocation?
     var isSelectedForAirQuality = false
     @State private var detailRequest: ForecastDetailRequest?
@@ -427,7 +431,7 @@ public struct WeatherPageContentStack: View {
             .zIndex(2)
 
             WeatherMetricsGridView(result: result) { topic, time in
-                openDetail(topic, date: time ?? result.freshness.evaluatedAt, time: time)
+                openDetail(topic, date: time ?? detailClock?.now ?? result.freshness.evaluatedAt, time: time)
             }
             .zIndex(3)
 
@@ -441,16 +445,17 @@ public struct WeatherPageContentStack: View {
         .environment(\.weatherCardPinLine, cardPinLine)
         .environment(\.weatherCardTint, cardTint)
         .sheet(item: $detailRequest) { request in
-            ForecastDetailView(request: request)
+            ForecastDetailView(request: request, repository: detailRepository)
                 .environment(\.weatherPreferences, preferences)
         }
     }
 
     private func openDetail(_ topic: ForecastDetailTopic, date: Date, time: Date? = nil) {
+        let data = ForecastDetailData(result: result, referenceDate: detailClock?.now)
         let request = ForecastDetailRequest(
             locationName: locationName,
             initialDay: KMACalendar.startOfDayKST(for: date),
-            data: ForecastDetailData(result: result),
+            data: data,
             initialTopic: topic,
             initialTime: time
         )

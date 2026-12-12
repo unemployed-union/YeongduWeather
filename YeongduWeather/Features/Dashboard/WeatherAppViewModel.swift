@@ -53,7 +53,7 @@ public final class WeatherAppViewModel {
     private static let selectionPersistDebounceDuration: Duration = .milliseconds(350)
     private static let currentLocationReuseInterval: TimeInterval = 5 * 60
 
-    private let repository: WeatherRepository
+    let repository: WeatherRepository
     private let locationsStore: SavedLocationsStore
     private let preferencesStore: WeatherPreferencesStore
     private let diagnosticsStore: WeatherRefreshDiagnosticsStore
@@ -216,7 +216,7 @@ public final class WeatherAppViewModel {
             return
         }
 
-        let detailData = ForecastDetailData(result: result)
+        let detailData = ForecastDetailData(result: result, referenceDate: clock.now)
         guard detailData.supports(topic, preferences: preferences) else { return }
         let title = page == .currentLocation
             ? currentLocationContext?.displayName(for: preferences.currentLocationNameStyle) ?? resolvedLocation.displayName

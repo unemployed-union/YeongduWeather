@@ -951,7 +951,7 @@ extension WeatherNormalizationAndMergeTests {
         #expect(emptyDay.apparentTemperatureRange == nil)
         #expect(ForecastDetailMetric.apparent.emptyStateMessage(on: emptyDay) == "이 날짜의 체감온도 자료가 없습니다.")
 
-        let span = try #require(detailData.apparentTemperatureSpan)
+        let span = try #require(detailData.apparentTemperatureSpan(history: nil))
         let dec3ForecastOnlyMin = try #require(dec3PartialSlots.first?.apparentTemperature.celsiusValue)
         #expect(span.min == min(expectedWindChillAtZeroAndFourMps, dec3ForecastOnlyMin))
         #expect(span.max == 14.0)
