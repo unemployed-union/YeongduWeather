@@ -59,7 +59,7 @@ struct WeatherRepositoryAndCacheTests {
         #expect(restored.samples(for: .humidity, preferences: preferences).first?.reading.isObserved == true)
         let probability = restored.samples(for: .probability, preferences: preferences)
         #expect(probability.count == 24 && probability.allSatisfy { !$0.reading.isObserved })
-        #expect(ForecastDetailSeries.make(from: temperature, now: now).contains { $0.isPastForecast })
+        #expect(ForecastDetailSeries.make(from: temperature, now: now).contains { $0.isPast })
         #expect(restored.chartTimeDomain(samples: temperature, now: now).upperBound == KMACalendar.addingHoursKST(23, to: day))
 
         let reopened = WeatherRepository(client: client, store: store, clock: clock, allowsMockData: false)

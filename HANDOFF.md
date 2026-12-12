@@ -1,5 +1,14 @@
 # YeongduWeather 인수인계
 
+## 상세 기상 차트 선택과 관측·예보 연결
+
+2026-12-12 (KST). `ForecastDetailSeries`가 관측과 예보를 별도 시리즈로 나눠 인접한 표본 사이의 선과 영역이 끊겼다. 이제 최대 1시간 간격의 표본을 연결하고, 현재 시각이 그 사이에 있으면 렌더링 좌표 하나를 공유해 점선 영역을 실선 영역으로 넘긴다. `LineMark`와 `AreaMark`는 동일한 선형 경로를 사용하고, 선의 끝과 연결부는 둥글게 처리한다. 결측 구간은 연결하지 않는다.
+
+- `ForecastDetailChart.swift`는 평상시 시간별 원과 마름모를 걷어내고 기온의 최고·최저, 고립 표본의 짧은 표시, 선택된 흰색 표식을 그린다. 과거 스타일은 시각으로 구분하고 관측·예보의 출처는 선택 시 표시한다. 강수량·신적설은 시간대별 막대로 유지한다.
+- `ForecastDetailView.swift`는 선택 요약을 해당 차트 위에 표시한다. 선택한 시각과 아이콘, 값과 출처가 기존 요약 자리를 사용한다. 드래그가 끝나도 선택을 읽을 수 있으며, 같은 지점 재터치·결측 구간 터치·날짜 변경·VoiceOver의 선택 해제로 기본 요약을 복원한다. `ForecastDetailData.swift`의 분 단위 추정값은 인접 표본에만 적용하고 날씨 아이콘의 기준 시각을 표시한다. API와 캐시, 시간제 포맷과 체감온도·중기예보의 범위 표시는 기존 경로를 사용한다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 71개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`로 앱과 위젯 통합 빌드 성공. 경계 좌표·결측·추정값 검증은 WeatherNormalizationAndMergeTests.swift와 WeatherRepositoryAndCacheTests.swift에 반영했다.
+- 임시 Mock 시뮬레이터 XCTest 2건 통과. 한국어 12/24시간제 자정, 관측에서 14:34 추정값까지 드래그, 23시 예보, 재터치 해제, 날짜·체감온도 전환을 확인했다. 선택선으로 접근성 프레임 상단이 4pt 달라져 캡처의 격자선과 프레임 하단을 비교했고 그래프 위치는 동일했다. 실기기는 개발자 모드가 꺼져 있어 실제 API 화면과 스크롤·드래그 성능 계측은 후속 확인이 필요하다.
+
 ## 오늘 상세 기상의 지난 시간 복원
 
 2026-12-12 (KST). 기존 스냅샷에는 최신 초단기실황 한 건과 최신 예보 회차만 남았다. 상세 화면은 스냅샷의 시간별 자료를 읽었으므로 늦게 첫 실행하면 이미 지나간 시각의 원본 자체가 없었다.

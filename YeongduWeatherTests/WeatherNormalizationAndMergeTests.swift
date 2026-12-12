@@ -473,7 +473,7 @@ extension WeatherNormalizationAndMergeTests {
         #expect(!data.supports(.sunrise, preferences: .default))
     }
 
-    @Test("상세 차트는 시간 공백을 이어 그리지 않고 관측과 예보를 분리한다")
+    @Test("상세 차트는 결측을 건너뛰고 인접한 관측과 예보는 같은 시간 경계에서 잇는다")
     func forecastDetailChartSeriesAndSelection() throws {
         let now = try #require(KMACalendar.parseKST(dateString: "20261231", timeString: "2030"))
         let day = KMACalendar.startOfDayKST(for: now)
@@ -495,8 +495,16 @@ extension WeatherNormalizationAndMergeTests {
         let preferences = WeatherPreferences()
         let samples = detail.samples(for: .temperature, preferences: preferences)
         let groups = ForecastDetailSeries.make(from: samples, now: now)
-        #expect(groups.map { $0.samples.count } == [2, 1, 2])
-        #expect(groups.map(\.isPastForecast) == [true, false, false])
+        #expect(groups.map { $0.points.count } == [2, 2, 3])
+        #expect(groups.map(\.isPast) == [true, true, false])
+        #expect(groups[1].points.last?.id == now && groups[2].points.first?.id == now)
+        #expect(groups[1].points.last?.value == 4.5 && groups[2].points.first?.value == 4.5)
+        let selected = try #require(ForecastDetailScrubValue.resolve(at: now, samples: samples, interpolates: true))
+        #expect(selected.point.value == 4.5 && selected.interval != nil)
+        #expect(selected.point.id == now)
+        #expect(ForecastDetailScrubValue.resolve(at: observedAt, samples: samples, interpolates: true)?.interval == nil)
+        #expect(ForecastDetailScrubValue.resolve(at: now, samples: samples, interpolates: false)?.point.id == observedAt)
+        #expect(ForecastDetailScrubValue.resolve(at: day.addingTimeInterval(19 * 3600), samples: samples, interpolates: true) == nil)
         #expect(samples.first(where: { $0.id == observedAt })?.reading.isObserved == true)
         #expect(detail.samples(for: .probability, preferences: preferences).count == forecasts.count)
         #expect(detail.samples(for: .apparent, preferences: preferences).first?.value == 3)
@@ -643,7 +651,7 @@ extension WeatherNormalizationAndMergeTests {
         let series = ForecastDetailSeries.make(from: apparentSamples, now: now)
         let gaps = ForecastDetailSeries.gaps(in: dec2Start..<dec3Start, samples: apparentSamples)
         #expect(series.count == 1)
-        #expect(series.first?.samples.count == 24)
+        #expect(series.first?.points.count == 24)
         #expect(gaps.isEmpty)
 
         // 출처 구분 및 실제 온도 vs 체감온도 값 비교 검증

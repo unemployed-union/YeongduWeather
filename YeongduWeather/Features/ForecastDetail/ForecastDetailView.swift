@@ -61,8 +61,7 @@ struct ForecastDetailView: View {
                             Button {
                                 if category != option {
                                     category = option
-                                    chartSelection.time = nil
-                                    chartSelection.metric = nil
+                                    chartSelection.clear()
                                     if option == .temperature { temperatureMetric = .temperature }
                                     if option == .apparent { temperatureMetric = .apparent }
                                     if option == .warnings { hasOpenedWarnings = true }
@@ -131,8 +130,13 @@ struct ForecastDetailView: View {
                     if category.hasDates { datePicker }
                     VStack(alignment: .leading, spacing: 16) {
                         if category.primaryMetric != nil {
-                            ForecastDetailSelectionSummary(selection: chartSelection) { time, metric in
-                                summary(for: day, selectedTime: time, selectedMetric: metric)
+                            if let metric = effectivePrimaryMetric, metric != .apparent,
+                               day.availability(for: metric, preferences: preferences) == .hourly,
+                               !day.samples(for: metric, preferences: preferences).isEmpty {
+                                locationAndDate(for: day)
+                                    .padding(.horizontal, 14)
+                            } else {
+                                summary(for: day)
                             }
                             if isLoadingHistory, day.start == request.data.today {
                                 ProgressView("오늘의 지난 시간 자료 확인 중")
@@ -173,8 +177,7 @@ struct ForecastDetailView: View {
                         let available = request.data.day(at: date, history: history).hasData
                         Button {
                             selectedDay = date
-                            chartSelection.time = nil
-                            chartSelection.metric = nil
+                            chartSelection.clear()
                         } label: {
                             VStack(spacing: 4) {
                                 Text(WeatherPresentationFormatter.koreanWeekdayKST(for: date)).font(.caption.weight(.medium))
@@ -212,44 +215,39 @@ struct ForecastDetailView: View {
         }
     }
 
-    private func summary(for day: ForecastDetailDay, selectedTime: Date?,
-                         selectedMetric: ForecastDetailMetric?) -> some View {
-        let baseMetric = category.primaryMetric ?? .temperature
-        let metric = selectedMetric ?? (baseMetric.isTemperature ? temperatureMetric : baseMetric)
-        let samples = day.samples(for: metric, preferences: preferences)
-        let picked = selectedTime.flatMap { time in samples.first { $0.id == time } }
-        let representative = request.data.representativeReading(
-            for: metric,
-            on: day,
-            category: category,
-            preferences: preferences
-        )
-        let reading = picked?.reading ?? selectedTime.flatMap { time in
-            if let observation = day.observations[time],
-               metric.formattedValueText(in: .observed(observation), preferences: preferences) != nil { return .observed(observation) }
-            return day.forecastReading(at: time, for: metric) {
-                metric.formattedValueText(in: $0, preferences: preferences) != nil
+    private var effectivePrimaryMetric: ForecastDetailMetric? {
+        category.primaryMetric.map { $0.isTemperature ? temperatureMetric : $0 }
+    }
+
+    private func locationAndDate(for day: ForecastDetailDay) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(request.locationName).font(.headline)
+                Spacer(minLength: 8)
+                Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
             }
-        } ?? representative
+            VStack(alignment: .leading, spacing: 4) {
+                Text(request.locationName).font(.headline)
+                Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func summary(for day: ForecastDetailDay) -> some View {
+        let baseMetric = category.primaryMetric ?? .temperature
+        let metric = effectivePrimaryMetric ?? .temperature
+        let reading = request.data.representativeReading(
+            for: metric, on: day, category: category, preferences: preferences
+        )
         let value = reading.flatMap { metric.formattedValueText(in: $0, preferences: preferences) }
         let condition = reading.map { reading in
             let aligned = day.condition(at: reading.date)
-            return selectedTime != nil || aligned.representativeSummary != .unknown ? aligned : reading.condition
+            return aligned.representativeSummary != .unknown ? aligned : reading.condition
         } ?? day.representativeCondition
         let iconTime = reading?.date ?? day.start.addingTimeInterval(43_200)
 
         return VStack(alignment: .leading, spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(request.locationName).font(.headline)
-                    Spacer(minLength: 8)
-                    Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(request.locationName).font(.headline)
-                    Text(WeatherPresentationFormatter.fullDateKST(for: day.start)).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
+            locationAndDate(for: day)
             if day.hasData {
                 HStack(spacing: 9) {
                     if let value {
@@ -380,6 +378,14 @@ struct ForecastDetailView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
             } else if !samples.isEmpty {
+                let isPrimary = metric == effectivePrimaryMetric
+                ForecastDetailChartSummary(
+                    day: day, samples: samples, metric: metric, selection: chartSelection,
+                    isPrimary: isPrimary, now: request.data.referenceDate, preferences: preferences,
+                    representative: request.data.representativeReading(
+                        for: metric, on: day, category: category, preferences: preferences
+                    )
+                )
                 ForecastDetailChart(
                     day: day,
                     samples: samples,
@@ -389,12 +395,9 @@ struct ForecastDetailView: View {
                     unit: metric.unit(in: preferences),
                     now: request.data.referenceDate,
                     chartSelection: chartSelection,
-                    timedConditions: metric.isTemperature ? day.timedConditions : []
+                    isPrimary: isPrimary
                 )
-                if metric.isTemperature {
-                    Text("점은 제공 시각의 값입니다. 옅은 점선은 지나간 예보입니다.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                if isPrimary, metric.isTemperature { extremaSummary(for: day, metric: metric) }
             } else if metric == .temperature, let daily = day.daily,
                       daily.minTemperature != nil || daily.maxTemperature != nil {
                 dailyTemperatureRange(daily)
@@ -409,10 +412,7 @@ struct ForecastDetailView: View {
                     Text("체감 온도").tag(ForecastDetailMetric.apparent)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: temperatureMetric) { _, nextMetric in
-                    chartSelection.metric = nil
-                    if nextMetric == .apparent { chartSelection.time = nil }
-                }
+                .onChange(of: temperatureMetric) { _, _ in chartSelection.clear() }
 
                 if day.hourly.isEmpty, let daily = day.daily {
                     halfDaySummary(daily)
@@ -645,11 +645,83 @@ private struct ForecastDetailPreview: View {
 #endif
 
 
-private struct ForecastDetailSelectionSummary<Content: View>: View {
+private struct ForecastDetailChartSummary: View {
+    let day: ForecastDetailDay
+    let samples: [ForecastDetailSample]
+    let metric: ForecastDetailMetric
     let selection: ForecastDetailChartSelection
-    @ViewBuilder let content: (Date?, ForecastDetailMetric?) -> Content
+    let isPrimary: Bool
+    let now: Date
+    let preferences: WeatherPreferences
+    let representative: ForecastDetailReading?
 
     var body: some View {
-        content(selection.time, selection.metric)
+        let selected = selection.value(for: metric, samples: samples, isPrimary: isPrimary)
+        let reading = selected?.nearest.reading ?? representative
+        let time = selected?.point.id ?? reading?.date
+        let iconTime = reading?.date ?? day.start
+        let aligned = day.condition(at: iconTime)
+        let condition = aligned.representativeSummary == .unknown ? reading?.condition : aligned
+        let value = selected.map { formatted($0) }
+            ?? reading.flatMap { metric.formattedValueText(in: $0, preferences: preferences) }
+        let source = selected?.sourceLabel(for: metric) ?? reading?.sourceLabel(for: metric)
+        let product = reading.map { $0.provenance(for: metric).product.detailTitle }
+        let attribution: String? = if selected?.interval != nil {
+            if let condition, condition.representativeSummary != .unknown {
+                String(localized: "날씨 아이콘 \(WeatherPresentationFormatter.clockHMStringKST(for: iconTime)) 기준")
+            } else { nil }
+        } else {
+            product
+        }
+        let subtitle = [source, attribution].compactMap { $0 }.joined(separator: " · ")
+
+        VStack(spacing: 4) {
+            // Fixed text rows scale with Dynamic Type and keep the chart still while scrubbing.
+            Text("오전 12:00")
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    if let time {
+                        Text(WeatherPresentationFormatter.clockHMStringKST(for: time)).lineLimit(1)
+                    }
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Text("0°")
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    HStack(spacing: 8) {
+                        if let condition, condition.representativeSummary != .unknown {
+                            WeatherConditionIconView(condition: condition,
+                                isDaytime: WeatherSceneTheme.isDaytimeKST(at: iconTime), font: .title2)
+                                .accessibilityLabel(WeatherPresentationFormatter.conditionText(for: condition))
+                        }
+                        Text(value ?? "—")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityLabel(value.map { "\(metric.title) \($0)" } ?? String(localized: "수치 없음"))
+                    }
+                }
+                .font(.largeTitle.weight(.medium).monospacedDigit())
+                .foregroundStyle(.primary)
+            Text("기상 자료\n기준 시각")
+                .hidden()
+                .accessibilityHidden(true)
+                .frame(maxWidth: .infinity)
+                .overlay { Text(subtitle).lineLimit(2).multilineTextAlignment(.center) }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("forecast-chart-summary-\(metric.rawValue)")
+    }
+
+    private func formatted(_ selected: ForecastDetailScrubValue) -> String {
+        let value = selected.point.value.formatted(.number.precision(.fractionLength(0...1)))
+        return value + (metric.isTemperature ? "°" : metric.unit(in: preferences))
     }
 }

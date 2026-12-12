@@ -772,24 +772,88 @@ struct ForecastDetailSample: Identifiable {
     }
 }
 
-/// Stable source groups prevent the chart from joining gaps or connecting a forecast to an observation.
+/// Rendered line coordinates and scrubbing share the same linear interpolation.
+struct ForecastDetailPlotPoint: Identifiable {
+    let id: Date
+    let value: Double
+
+    init(_ sample: ForecastDetailSample) {
+        id = sample.id
+        value = sample.value
+    }
+
+    init(at time: Date, between first: ForecastDetailSample, and second: ForecastDetailSample) {
+        id = time
+        let fraction = time.timeIntervalSince(first.id) / second.id.timeIntervalSince(first.id)
+        value = first.value + (second.value - first.value) * fraction
+    }
+}
+
+struct ForecastDetailScrubValue {
+    let point: ForecastDetailPlotPoint
+    let nearest: ForecastDetailSample
+    let interval: (ForecastDetailSample, ForecastDetailSample)?
+
+    init(_ sample: ForecastDetailSample) {
+        point = ForecastDetailPlotPoint(sample)
+        nearest = sample
+        interval = nil
+    }
+
+    private init(time: Date, first: ForecastDetailSample, second: ForecastDetailSample) {
+        point = ForecastDetailPlotPoint(at: time, between: first, and: second)
+        nearest = time.timeIntervalSince(first.id) <= second.id.timeIntervalSince(time) ? first : second
+        interval = (first, second)
+    }
+
+    static func resolve(at time: Date, samples: [ForecastDetailSample], interpolates: Bool) -> Self? {
+        if let exact = samples.first(where: { abs($0.id.timeIntervalSince(time)) <= 60 }) { return Self(exact) }
+        // Bars and isolated readings can be selected through their own sample, including zero bars.
+        if !interpolates { return ForecastDetailSample.nearest(to: time, in: samples).map(Self.init) }
+        guard let next = samples.firstIndex(where: { $0.id > time }), next > 0 else { return nil }
+        let first = samples[next - 1], second = samples[next]
+        guard ForecastDetailSeries.areAdjacent(first, second) else { return nil }
+        let minute = Date(timeIntervalSinceReferenceDate: (time.timeIntervalSinceReferenceDate / 60).rounded() * 60)
+        return Self(time: minute, first: first, second: second)
+    }
+
+    func sourceLabel(for metric: ForecastDetailMetric) -> String {
+        guard let (first, second) = interval else { return nearest.reading.sourceLabel(for: metric) }
+        switch (first.reading.isObserved, second.reading.isObserved) {
+        case (true, true): return String(localized: "관측 사이 추정값")
+        case (false, false): return String(localized: "예보 사이 추정값")
+        default: return String(localized: "관측·예보 사이 추정값")
+        }
+    }
+}
+
+/// Segments split only at genuine gaps and at the display style boundary for the current time.
 struct ForecastDetailSeries: Identifiable {
-    var id: Date { samples[0].id }
-    var samples: [ForecastDetailSample]
-    let isPastForecast: Bool
+    var id: Date { points[0].id }
+    var points: [ForecastDetailPlotPoint]
+    let isPast: Bool
+
+    static func areAdjacent(_ first: ForecastDetailSample, _ second: ForecastDetailSample) -> Bool {
+        let separation = second.id.timeIntervalSince(first.id)
+        return separation > 0 && separation <= 3600
+    }
 
     static func make(from samples: [ForecastDetailSample], now: Date) -> [Self] {
-        var groups: [Self] = []
-        for sample in samples {
-            let pastForecast = !sample.reading.isObserved && sample.id < now
-            if let previous = groups.last?.samples.last,
-               sample.id.timeIntervalSince(previous.id) <= 3600,
-               previous.reading.isObserved == sample.reading.isObserved,
-               groups.last?.isPastForecast == pastForecast {
-                groups[groups.count - 1].samples.append(sample)
-            } else {
-                groups.append(Self(samples: [sample], isPastForecast: pastForecast))
+        guard let first = samples.first else { return [] }
+        var groups = [Self(points: [ForecastDetailPlotPoint(first)], isPast: first.id < now)]
+        for (previous, sample) in zip(samples, samples.dropFirst()) {
+            let point = ForecastDetailPlotPoint(sample)
+            if !areAdjacent(previous, sample) {
+                groups.append(Self(points: [point], isPast: sample.id < now))
+                continue
             }
+            if previous.id < now && now <= sample.id {
+                let boundary = ForecastDetailPlotPoint(at: now, between: previous, and: sample)
+                groups[groups.count - 1].points.append(boundary)
+                groups.append(Self(points: now == sample.id ? [boundary] : [boundary, point], isPast: false))
+                continue
+            }
+            groups[groups.count - 1].points.append(point)
         }
         return groups
     }
