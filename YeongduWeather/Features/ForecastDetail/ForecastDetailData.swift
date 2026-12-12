@@ -90,7 +90,16 @@ struct ForecastDetailDay {
     let observation: CurrentConditions?
 
     var end: Date { KMACalendar.addingDaysKST(1, to: start) }
+    var finalForecastHour: Date { KMACalendar.addingHoursKST(23, to: start) }
     var hasData: Bool { daily != nil || !hourly.isEmpty || observation != nil }
+
+    func chartTimeDomain(samples: [ForecastDetailSample], now: Date) -> ClosedRange<Date> {
+        let finalHour = finalForecastHour
+        let lateHours = finalHour..<end
+        let lateSample = samples.lazy.map(\.id).filter { lateHours.contains($0) }.max() ?? finalHour
+        let current = lateHours.contains(now) ? now : finalHour
+        return start...max(lateSample, current)
+    }
 
     init(start: Date, daily: DailyForecast?, hourly: [HourlyForecast], observation: CurrentConditions?, today: Date? = nil) {
         let bounds = start..<KMACalendar.addingDaysKST(1, to: start)

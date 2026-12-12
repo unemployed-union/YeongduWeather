@@ -29,8 +29,13 @@ struct ForecastDetailChart: View {
     var body: some View {
         let selection = chartSelection.metric == nil || chartSelection.metric == metric ? chartSelection.time : nil
         let domain = axis.domain
+        let timeDomain = day.chartTimeDomain(samples: samples, now: now)
         let groups = ForecastDetailSeries.make(from: samples, now: now)
-        let gaps = ForecastDetailSeries.gaps(in: day.start..<day.end, samples: samples)
+        let gaps = ForecastDetailSeries.gaps(in: day.start..<day.end, samples: samples).compactMap { gap -> Range<Date>? in
+            // Keep the daily coverage calculation and trim only its visible shading.
+            let end = min(gap.upperBound, timeDomain.upperBound)
+            return gap.lowerBound < end ? gap.lowerBound..<end : nil
+        }
         let selected = samples.first { $0.id == selection }
         let high = samples.max { $0.value < $1.value }
         let low = samples.min { $0.value < $1.value }
@@ -74,16 +79,16 @@ struct ForecastDetailChart: View {
                         .foregroundStyle(Color.accentColor)
                 }
             }
-            .chartXScale(domain: day.start...day.end, range: .plotDimension(padding: 0))
+            .chartXScale(domain: timeDomain, range: .plotDimension(padding: 5))
             .chartYScale(domain: domain)
             .chartXAxis {
-                AxisMarks(values: [0, 6, 12, 18, 24].map { KMACalendar.addingHoursKST($0, to: day.start) }) { tick in
+                AxisMarks(values: [0, 6, 12, 18, 23].map { KMACalendar.addingHoursKST($0, to: day.start) }) { tick in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3]))
                     AxisTick()
                     if let date = tick.as(Date.self) {
-                        let anchor: UnitPoint = date == day.start ? .leading : (date == day.end ? .trailing : .center)
-                        AxisValueLabel(anchor: anchor, collisionResolution: date == day.end ? .disabled : .automatic) {
-                            Text(date == day.end ? "24:00" : WeatherPresentationFormatter.clockHMStringKST(for: date))
+                        let anchor: UnitPoint = date == day.start ? .leading : (date == day.finalForecastHour ? .trailing : .center)
+                        AxisValueLabel(anchor: anchor) {
+                            Text(WeatherPresentationFormatter.clockHMStringKST(for: date))
                                 .font(.caption2.monospacedDigit())
                         }
                     }
@@ -96,9 +101,8 @@ struct ForecastDetailChart: View {
                     AxisMarks(position: .trailing, values: .automatic(desiredCount: 5), content: yAxisMark)
                 }
             }
-            .weatherChartScrubbing { time in
-                guard (day.start..<day.end).contains(time),
-                      let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
+            .weatherChartScrubbing(timeDomain: timeDomain) { time in
+                guard let point = ForecastDetailSample.nearest(to: time, in: samples) else { return }
                 chartSelection.select(point, metric: metric)
             } plotAdornment: { proxy, frame in
                 if metric.isTemperature {
@@ -290,6 +294,7 @@ extension View {
     }
 
     func weatherChartScrubbing<Adornment: View>(
+        timeDomain: ClosedRange<Date>? = nil,
         onSelect: @escaping (Date) -> Void,
         @ViewBuilder plotAdornment: @escaping (ChartProxy, CGRect) -> Adornment
     ) -> some View {
@@ -297,15 +302,25 @@ extension View {
             GeometryReader { geometry in
                 if let plot = proxy.plotFrame {
                     let frame = geometry[plot]
+                    let selectAtX: (CGFloat) -> Void = { x in
+                        guard (0...frame.width).contains(x) else { return }
+                        if let timeDomain, let left = proxy.position(forX: timeDomain.lowerBound), x <= left {
+                            onSelect(timeDomain.lowerBound)
+                        } else if let timeDomain, let right = proxy.position(forX: timeDomain.upperBound), x >= right {
+                            onSelect(timeDomain.upperBound)
+                        } else if let time: Date = proxy.value(atX: x) {
+                            onSelect(time)
+                        }
+                    }
                     plotAdornment(proxy, frame)
                     Rectangle()
                         .fill(.clear)
                         .contentShape(Rectangle())
-                        .gesture(SpatialTapGesture().onEnded { event in select(event.location.x, width: frame.width, proxy: proxy, onSelect: onSelect) })
+                        .gesture(SpatialTapGesture().onEnded { event in selectAtX(event.location.x) })
                         .simultaneousGesture(
                             DragGesture(minimumDistance: 8).onChanged { event in
                                 guard abs(event.translation.width) > abs(event.translation.height) else { return }
-                                select(event.location.x, width: frame.width, proxy: proxy, onSelect: onSelect)
+                                selectAtX(event.location.x)
                             }
                         )
                         .frame(width: frame.width, height: frame.height)
@@ -313,10 +328,5 @@ extension View {
                 }
             }
         }
-    }
-
-    private func select(_ x: CGFloat, width: CGFloat, proxy: ChartProxy, onSelect: (Date) -> Void) {
-        guard x >= 0, x < width, let time: Date = proxy.value(atX: x) else { return }
-        onSelect(time)
     }
 }

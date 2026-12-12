@@ -1,10 +1,19 @@
 # YeongduWeather 인수인계
 
+## 날짜별 상세 차트의 오른쪽 경계
+
+2026-12-12 (KST). 기존 차트의 오른쪽 빈 구간은 23시 마지막 예보와 다음 날 00시 축 경계 사이의 1시간이었다. `ForecastDetailData.swift`의 `chartTimeDomain`은 기본 범위를 KST 00~23시로 잡고, 같은 날짜의 23시 이후 표본이나 현재 시각이 있으면 실제 시각까지 확장한다. 다음 날 자료는 기존 일별 필터에서 제외한다.
+
+- `ForecastDetailChart.swift`의 공통 차트는 모든 표식에 같은 시간축을 사용한다. 양끝 마커에 5pt씩 확보하며 가장자리 터치는 경계 시각을 선택한다. 기존 일별 기준으로 계산한 결측 음영을 표시 범위에서 잘라 23시 결측을 보존한다. 최근 24시간 미세먼지 차트에는 날짜별 범위를 적용하지 않는다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 68개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공. 회귀 테스트에 연말 날짜 경계, 23시 결측, 23:59 관측·현재 시각, 00시·23시 선택을 포함했다.
+
+- 시뮬레이터의 고정 날씨 UI 테스트에서 날짜 변경, 드래그, 양끝 선택을 확인했다. 캡처에서 00시 관측 마름모와 23시 예보 마커가 모두 표시되고, 선과 채우기가 오른쪽 마지막 표본에서 끝나는 것을 확인했다. 실기기와 실시간 기상청 응답은 미검증이다.
+
 ## 상세 차트 축과 앱의 다크 모드
 
 2026-12-12 (KST). `ForecastDetailData.swift`의 `ForecastDetailAxis`는 유효 표본의 최소·최대와 최소 4도 표시 폭으로 온도축을 계산한다. 양쪽 여유와 1·2·5·10 계열 눈금을 적용한다. 예를 들어 −1~6°C는 −2~8°C로 표시한다. 백분율은 0~100%, 강수량·풍속 등은 0 이상, PM10·PM2.5는 기존 24시간 관측 및 농도 정책을 사용한다.
 
-- `ForecastDetailChart.swift`는 KST 00:00~다음 날 00:00과 실제 표본 시각을 유지한다. X축의 내부 여백과 점을 자르던 플롯 클립을 제거했다. 날씨 아이콘은 차트의 좌표를 사용하며, `AirQualityView.swift`의 농도 차트에도 내부 가로 패딩 정리를 적용했다.
+- 이 단계에서 `ForecastDetailChart.swift`의 X축 내부 여백과 점을 자르던 플롯 클립을 제거했다. 날씨 아이콘은 차트의 좌표를 사용하며, `AirQualityView.swift`의 농도 차트에도 내부 가로 패딩 정리를 적용했다.
 - `ForecastDetailView.swift`는 날짜와 단위 설정이 바뀔 때 축을 준비한다. 시각 선택은 상세 요약과 차트에서 관찰한다. 체감온도와 시간별 자료가 없는 중기예보는 기존 범위 표시를 사용한다.
 - `YeongduWeather/Info.plist`의 `UIUserInterfaceStyle=Dark`를 앱 전체에 적용한다. 위젯은 별도 plist를 쓰므로 시스템 렌더링 정책을 따른다.
 - `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 67개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공. Debug·Release 산출물의 앱 plist에서 `Dark`를 확인했고, 내장 위젯의 plist에는 해당 키가 없다.

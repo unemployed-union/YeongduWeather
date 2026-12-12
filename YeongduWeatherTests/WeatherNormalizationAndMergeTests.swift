@@ -507,6 +507,48 @@ extension WeatherNormalizationAndMergeTests {
         #expect(KMACalendar.isoDateStringKST(for: detail.end) == "2027-01-01")
     }
 
+    @Test("일별 그래프는 23시를 끝으로 쓰고 유효한 자정 전 관측과 현재 시각을 포함한다")
+    func forecastDetailChartTimeDomain() throws {
+        let start = try #require(KMACalendar.parseKST(dateString: "20261231", timeString: "0000"))
+        let finalHour = start.addingTimeInterval(23 * 3600)
+        let midnight = start.addingTimeInterval(24 * 3600)
+        let late = midnight.addingTimeInterval(-60)
+        let forecasts = (0...24).map { hour in
+            let time = KMACalendar.addingHoursKST(hour, to: start)
+            return HourlyForecast(validAt: time, temperatureCelsius: Double(hour), apparentTemperature: .unavailable,
+                condition: WeatherCondition(sky: .clear), precipitationProbabilityPercent: 10,
+                hourlyPrecipitation: .none, hourlySnowfall: .unavailable, humidityPercent: nil, wind: WindVector(),
+                primaryProvenance: DataProvenance(product: .shortTermForecast, issuedAt: start, validAt: time, fetchedAt: start))
+        }
+        func observation(at date: Date) -> CurrentConditions {
+            CurrentConditions(observedAt: date, temperatureCelsius: 2, apparentTemperature: .unavailable,
+                humidityPercent: nil, precipitationType: nil, hourlyPrecipitation: .none, wind: WindVector(),
+                condition: WeatherCondition(sky: .clear),
+                provenance: DataProvenance(product: .ultraShortNowcast, issuedAt: date, validAt: date, fetchedAt: date))
+        }
+        let day = ForecastDetailDay(start: start, daily: nil, hourly: forecasts, observation: observation(at: start))
+        let samples = day.samples(for: .temperature, preferences: .default)
+        #expect(samples.count == 24)
+        #expect(day.chartTimeDomain(samples: samples, now: start) == start...finalHour)
+        #expect(ForecastDetailSample.nearest(to: start, in: samples)?.reading.isObserved == true)
+        #expect(ForecastDetailSample.nearest(to: finalHour, in: samples)?.id == finalHour)
+        #expect(ForecastDetailSeries.gaps(in: start..<midnight, samples: samples).isEmpty)
+
+        let missing = Array(samples.dropLast())
+        #expect(day.chartTimeDomain(samples: missing, now: midnight) == start...finalHour)
+        #expect(ForecastDetailSeries.gaps(in: start..<midnight, samples: missing).contains {
+            $0.contains(finalHour.addingTimeInterval(-60))
+        })
+        #expect(ForecastDetailSample.nearest(to: finalHour, in: missing) == nil)
+        #expect(day.chartTimeDomain(samples: samples, now: late) == start...late)
+        let lateDay = ForecastDetailDay(start: start, daily: nil, hourly: forecasts, observation: observation(at: late))
+        #expect(lateDay.chartTimeDomain(samples: lateDay.samples(for: .temperature, preferences: .default), now: midnight) == start...late)
+
+        let nextDay = ForecastDetailDay(start: midnight, daily: nil, hourly: forecasts, observation: observation(at: late))
+        #expect(nextDay.chartTimeDomain(samples: nextDay.samples(for: .temperature, preferences: .default), now: late)
+            == midnight...KMACalendar.addingHoursKST(23, to: midnight))
+    }
+
     @Test("상세 지표는 보완 필드의 출처와 체감온도 산출의 입력 출처를 유지한다")
     func forecastDetailsAttributeSupplementedFields() {
         let date = Date(timeIntervalSince1970: 100_000)
