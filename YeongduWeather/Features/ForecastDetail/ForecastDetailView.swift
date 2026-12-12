@@ -126,8 +126,8 @@ struct ForecastDetailView: View {
         } else {
             if category.hasDates {
                 let dates = request.data.dateOptions.filter { request.data.day(at: $0, history: history).hasData }
-                ForecastDayPager(day: $selectedDay, dates: dates, selection: chartSelection) { select in
-                    datePicker(dates: dates, select: select)
+                ForecastDayPager(day: $selectedDay, dates: dates, selection: chartSelection) { highlighted, select in
+                    datePicker(dates: dates, selectedDay: highlighted, select: select)
                 } page: { date, selection in
                     detailContent(for: request.data.day(at: date, history: history), selection: selection)
                 }
@@ -181,7 +181,7 @@ struct ForecastDetailView: View {
         .padding(.bottom, 28)
     }
 
-    private func datePicker(dates: [Date], select: @escaping (Date) -> Void) -> some View {
+    private func datePicker(dates: [Date], selectedDay: Date, select: @escaping (Date) -> Void) -> some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
@@ -753,45 +753,103 @@ struct ForecastPlotFrames: PreferenceKey {
 @Observable
 private final class ForecastPageMotion {
     var x: CGFloat = 0
+    @ObservationIgnored var presented: CGFloat = 0
+    @ObservationIgnored var generation = 0
+    var destination: Date?
+    @ObservationIgnored var origin: CGFloat?
+    @ObservationIgnored var rejected = false
+    @ObservationIgnored var plots: [CGRect] = []
 }
 
 private struct ForecastPageOffset: ViewModifier {
     let motion: ForecastPageMotion
-    func body(content: Content) -> some View { content.offset(x: motion.x) }
+    func body(content: Content) -> some View {
+        content.modifier(ForecastPresentedOffset(x: motion.x, motion: motion))
+    }
+}
+
+private struct ForecastPresentedOffset: ViewModifier, Animatable {
+    nonisolated var x: CGFloat
+    let motion: ForecastPageMotion
+    nonisolated var animatableData: CGFloat {
+        get { x }
+        set { x = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.offset(x: x).onChange(of: x) { _, value in motion.presented = value }
+    }
+}
+
+private struct ForecastSwipeTracking: ViewModifier {
+    let changed: (DragGesture.Value) -> Void
+    let ended: (DragGesture.Value?) -> Void
+    @GestureState private var tracking = false
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 8)
+                .updating($tracking) { _, state, _ in state = true }
+                .onChanged(changed)
+                .onEnded { ended($0) }
+        )
+        .onChange(of: tracking) { _, active in
+            if !active { ended(nil) }
+        }
+    }
+}
+
+// Highlight the committed destination at release without rebuilding the chart pages.
+private struct ForecastDateHeader<Header: View>: View {
+    let day: Date
+    let motion: ForecastPageMotion
+    let header: (Date, @escaping (Date) -> Void) -> Header
+    let select: (Date) -> Void
+
+    var body: some View {
+        header(motion.destination ?? day, select)
+    }
 }
 
 private struct ForecastDayPager<Header: View, Page: View>: View {
     @Binding var day: Date
     let dates: [Date]
     let selection: ForecastDetailChartSelection
-    @ViewBuilder let header: (@escaping (Date) -> Void) -> Header
+    @ViewBuilder let header: (Date, @escaping (Date) -> Void) -> Header
     @ViewBuilder let page: (Date, ForecastDetailChartSelection) -> Page
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = ForecastPageMotion()
     @State private var previewSelection = ForecastDetailChartSelection(time: nil)
-    @State private var target: Date?
-    @State private var settling = false
+    @State private var jump: Date?
     @State private var width: CGFloat = 0
-    @State private var plots: [CGRect] = []
-    @GestureState private var tracking = false
-    @State private var rejected = false
+
+    // Prepare at most one page on either side, without selecting it or requesting history.
+    private var neighbors: [Date] {
+        guard !reduceMotion, width > 0 else { return [] }
+        let previous = dates.last { $0 < day }
+        let next = dates.first { $0 > day }
+        return [previous, next].compactMap { $0 }.map { date in
+            if let jump, (jump > day) == (date > day) { return jump }
+            return date
+        }
+    }
 
     var body: some View {
         VStack(spacing: 16) {
-            header { date in
-                guard !settling, !tracking, dates.contains(date) else { return }
-                guard date != day else { selection.clear(); return }
-                target = date
-                finish(commit: true)
+            ForecastDateHeader(day: day, motion: motion, header: header) { date in
+                guard motion.origin == nil, date != motion.destination, dates.contains(date) else { return }
+                if date == day { selection.clear() }
+                if date != day && !neighbors.contains(date) { jump = date }
+                finish(to: date == day ? nil : date, velocity: 0)
             }
             .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
 
             ScrollView {
                 page(day, selection)
                     .coordinateSpace(name: "forecast-page")
-                    .onPreferenceChange(ForecastPlotFrames.self) { plots = $0 }
+                    .onPreferenceChange(ForecastPlotFrames.self) { motion.plots = $0 }
                     .overlay(alignment: .top) {
-                        if let target, !reduceMotion {
+                        ForEach(neighbors, id: \.self) { target in
                             page(target, previewSelection)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .visualEffect { view, geometry in
@@ -808,56 +866,79 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
                     .modifier(ForecastPageOffset(motion: motion))
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                     .contentShape(Rectangle())
-                    .simultaneousGesture(swipe)
-                    .onChange(of: tracking) { _, active in
-                        if !active {
-                            rejected = false
-                            if !settling && target != nil { finish(commit: false) }
-                        }
-                    }
+                    .modifier(ForecastSwipeTracking(changed: drag, ended: release))
             }
         }
     }
 
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 14)
-            .updating($tracking) { _, state, _ in state = true }
-            .onChanged { event in
-                guard !settling, !rejected, width > 0 else { return }
-                if target == nil {
-                    guard !plots.contains(where: { $0.contains(event.startLocation) }),
-                          let next = ForecastDaySwipe.target(from: day, dates: dates, translation: event.translation)
-                    else { rejected = true; return }
-                    target = next
-                }
-                if let target, !reduceMotion {
-                    let sign: CGFloat = target > day ? -1 : 1
-                    motion.x = sign * min(width, max(0, sign * event.translation.width))
-                }
+    private func drag(_ event: DragGesture.Value) {
+        guard !motion.rejected, width > 0 else { return }
+        let delta = event.translation
+        if motion.origin == nil {
+            guard abs(delta.width) > 1.6 * abs(delta.height),
+                  !motion.plots.contains(where: { $0.contains(event.startLocation) })
+            else { motion.rejected = true; return }
+
+            // Interrupt the old completion and continue from the visible position.
+            motion.generation += 1
+            var origin = motion.presented
+            if let destination = motion.destination, dates.contains(destination) {
+                // Rebase both directions on the committed page without moving the visible pair.
+                origin += destination > day ? width : -width
+                jump = jump == nil ? nil : day
+                select(destination)
             }
-            .onEnded { event in
-                guard !settling, let target else { return }
-                let destination = ForecastDaySwipe.target(from: day, dates: dates, translation: event.translation)
-                finish(commit: destination == target && ForecastDaySwipe.shouldCommit(
-                    distance: event.translation.width, predicted: event.predictedEndTranslation.width, width: width
-                ))
-            }
+            motion.destination = nil
+            motion.origin = origin
+        }
+        guard !reduceMotion else { return }
+        let distance = (motion.origin ?? 0) + delta.width
+        motion.x = ForecastDaySwipe.offset(distance, width: width, hasNeighbor: neighbor(distance) != nil)
     }
 
-    private func finish(commit: Bool) {
-        guard let target else { return }
-        settling = true
-        let animation: Animation? = reduceMotion ? nil : .easeOut(duration: commit ? 0.24 : 0.18)
+    private func neighbor(_ distance: CGFloat) -> Date? {
+        if let jump, (jump > day) == (distance < 0) { return jump }
+        return ForecastDaySwipe.target(from: day, dates: dates, translation: CGSize(width: distance, height: 0))
+    }
+
+    private func release(_ event: DragGesture.Value?) {
+        motion.rejected = false
+        guard motion.origin != nil else { return }
+        motion.origin = nil
+        guard let event, abs(event.translation.width) > 1.6 * abs(event.translation.height) else {
+            finish(to: nil, velocity: 0)
+            return
+        }
+        // Residual travel from an interrupted turn must not count as a new swipe.
+        let distance = event.translation.width
+        let predicted = event.predictedEndTranslation.width
+        let commit = ForecastDaySwipe.shouldCommit(distance: distance, predicted: predicted, width: width)
+        finish(to: commit ? neighbor(distance) : nil, velocity: event.velocity.width)
+    }
+
+    private func select(_ date: Date) {
+        selection.clear()
+        day = date
+    }
+
+    private func finish(to destination: Date?, velocity: CGFloat) {
+        motion.generation += 1
+        let generation = motion.generation
+        motion.destination = destination
+        let end: CGFloat = destination.map { $0 > day ? -width : width } ?? 0
+        let remaining = end - motion.presented
+        let curve = ForecastDaySwipe.settling(remaining: remaining, velocity: velocity, width: width)
+        let animation: Animation? = reduceMotion || abs(remaining) < 0.5 ? nil :
+            .timingCurve(1.0 / 3, curve.controlY, 2.0 / 3, 1, duration: curve.seconds)
         withAnimation(animation, completionCriteria: .removed) {
-            motion.x = commit && !reduceMotion ? (target > day ? -width : width) : 0
+            motion.x = reduceMotion ? 0 : end
         } completion: {
-            if commit && dates.contains(target) {
-                selection.clear()
-                day = target
-            }
+            guard generation == motion.generation else { return }
+            if let destination, dates.contains(destination) { select(destination) }
+            motion.destination = nil
+            motion.presented = 0
             motion.x = 0
-            self.target = nil
-            settling = false
+            jump = nil
         }
     }
 }

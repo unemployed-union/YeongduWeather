@@ -883,4 +883,20 @@ enum ForecastDaySwipe {
         guard width > 0, distance * predicted > 0 else { return false }
         return abs(distance) >= width * 0.24 || (abs(distance) >= 36 && abs(predicted) >= width * 0.48)
     }
+
+    static func offset(_ distance: CGFloat, width: CGFloat, hasNeighbor: Bool) -> CGFloat {
+        guard width > 0 else { return 0 }
+        if hasNeighbor { return min(width, max(-width, distance)) }
+        // Diminishing resistance at the first and last selectable day.
+        return distance * 0.32 / (1 + abs(distance) / (0.4 * width))
+    }
+
+    static func settling(remaining: CGFloat, velocity: CGFloat, width: CGFloat) -> (seconds: Double, controlY: Double) {
+        let span = max(1, abs(remaining))
+        let speed = max(0, remaining < 0 ? -velocity : velocity)
+        let duration = (0.14 + 0.18 * min(1, span / max(1, width))) / (1 + speed / 2400)
+        let seconds = max(0.10, duration)
+        // With linear Bezier time, the initial slope is 3 * controlY. Bound it to avoid overshoot.
+        return (seconds, min(1, speed * seconds / (3 * span)))
+    }
 }

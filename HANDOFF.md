@@ -1,5 +1,13 @@
 # YeongduWeather 인수인계
 
+## 날짜 스와이프 정착과 연속 입력
+
+2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager에서 고정 easeOut과 정착 중 입력 차단을 제거했다. 플롯 제스처와 한 개의 세로 ScrollView를 유지하기 위해 기존 DragGesture를 사용한다. 양쪽 각 한 페이지를 기존 자료로 준비하고, 날짜 버튼으로 건너뛸 때는 해당 방향의 미리보기만 교체한다. 이동 중에는 ForecastPageOffset만 연속 이동량을 관찰한다. 재입력 시 화면상의 위치에서 이어가고 세대 번호로 이전 완료 처리를 무효화한다.
+
+- `ForecastDetailData.swift`의 ForecastDaySwipe에서 가장자리 저항과 잔여 거리·진행 속도 기반 0.10~0.32초 정착 곡선을 계산한다. 시간축이 선형인 3차 베지어의 첫 제어점을 제한해 목표를 넘지 않게 한다. `WeatherNormalizationAndMergeTests.swift`에 대칭 저항·거리·속도·기울기 검증을 추가했다.
+- 아래 날짜 전환 단계의 xcodebuild 명령으로 73개 테스트 통과, 무서명 Release 빌드 성공. 별도 Mock 시뮬레이터 XCTest 2건 통과. 짧은 드래그 후 정지·취소, 첫날 바깥 방향, 빠른 이동, 양방향 이동과 날짜 건너뛰기, 차트 드래그·온도 유지·세로 스크롤·닫기를 확인했다. 전환 직후 상단 강조가 뒤늦게 갱신되던 문제는 ForecastDateHeader가 손을 놓아 확정한 목적지를 읽도록 수정했고 캡처에서 27일 일치를 확인했다.
+- 실기기 개발자 모드가 꺼져 있어 ProMotion·프레임 비용·메모리 측정은 미검증. 전환 중 재입력과 방향 반전, 마지막 날짜 경계, 중기 전환, 동작 줄이기의 실제 체감은 후속 확인 대상이다.
+
 ## 상세 온도 카드 통합
 
 2026-12-12 (KST). `ForecastDetailView.swift`의 `detailContent`가 온도 종류와 무관하게 카드 밖에 도시·날짜를 표시한다. `metricSection`은 배경·Picker를 유지하고 체감 요약(`summaryContent`)과 범위 막대를 한 카드에 배치한다. 중기 일별 범위와 0.3초 전환 유지.
@@ -8,7 +16,7 @@
 
 ## 날짜별 상세 화면 스와이프와 온도 전환
 
-2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager는 고정 날짜 목록 아래의 세로 ScrollView를 유지한다. 버튼과 스와이프는 같은 finish 경로로 날짜를 확정하고 기존 차트 선택을 해제한다. 드래그 중에는 대상 날짜 하나를 기존 자료로 미리 표시하고 연속 이동량은 offset 전용 뷰에서 읽는다. `ForecastDetailChart.swift`에서 기존 플롯 좌표를 전달해 차트에서 시작한 드래그를 제외한다. `ForecastDetailData.swift`의 ForecastDaySwipe는 방향과 거리·예상 이동량을 판정한다.
+2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager는 고정 날짜 목록 아래의 세로 ScrollView를 유지한다. 버튼과 스와이프는 같은 finish 경로로 날짜를 확정하고 기존 차트 선택을 해제한다. `ForecastDetailChart.swift`에서 기존 플롯 좌표를 전달해 차트에서 시작한 드래그를 제외한다. `ForecastDetailData.swift`의 ForecastDaySwipe는 방향과 거리·예상 이동량을 판정한다.
 
 - 온도 선택은 날짜와 독립적이다. 카드 배경과 Picker를 유지하고 내부 제목·그래프·범위를 0.3초 동안 교차 페이드하며 높이를 조정한다. 동작 줄이기에서는 수평 이동과 높이 애니메이션을 생략한다.
 - `WeatherNormalizationAndMergeTests.swift`에 이동 경계·비활성 날짜 건너뛰기·방향 반전·임계값 검증 추가. `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 72개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공.

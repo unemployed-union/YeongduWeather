@@ -984,3 +984,22 @@ extension WeatherNormalizationAndMergeTests {
         #expect(ForecastDaySwipe.shouldCommit(distance: 52, predicted: 240, width: 400))
     }
 }
+
+extension WeatherNormalizationAndMergeTests {
+    @Test("날짜 페이지는 손가락을 따라가며 양 끝에서 저항하고 남은 거리와 속도에 맞춰 정착한다")
+    func detailDayMotion() {
+        #expect(ForecastDaySwipe.offset(-115, width: 400, hasNeighbor: true) == -115)
+        #expect(ForecastDaySwipe.offset(50, width: 400, hasNeighbor: true) == 50)
+        #expect(ForecastDaySwipe.offset(500, width: 400, hasNeighbor: true) == 400)
+        let edge = ForecastDaySwipe.offset(100, width: 400, hasNeighbor: false)
+        #expect(edge > 0 && edge < 32)
+        #expect(ForecastDaySwipe.offset(-100, width: 400, hasNeighbor: false) == -edge)
+        #expect(ForecastDaySwipe.offset(200, width: 400, hasNeighbor: false) < 2 * edge)
+        let slow = ForecastDaySwipe.settling(remaining: -250, velocity: 0, width: 400)
+        let fast = ForecastDaySwipe.settling(remaining: -250, velocity: -1450, width: 400)
+        #expect(fast.seconds < slow.seconds && fast.controlY > slow.controlY)
+        #expect(ForecastDaySwipe.settling(remaining: 10, velocity: 9000, width: 400).controlY == 1)
+        #expect(ForecastDaySwipe.settling(remaining: 100, velocity: -200, width: 400).controlY == 0)
+        #expect(ForecastDaySwipe.settling(remaining: 50, velocity: 0, width: 400).seconds < slow.seconds)
+    }
+}
