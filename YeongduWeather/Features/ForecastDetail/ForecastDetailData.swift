@@ -874,6 +874,24 @@ struct ForecastDetailSeries: Identifiable {
 }
 
 enum ForecastDaySwipe {
+    // At an edge, keep the spare slot on the available side. Returning from
+    // tomorrow then reuses all three pages instead of discarding the third.
+    static func pages(around day: Date, dates: [Date], jump: Date? = nil) -> [Date] {
+        var left = dates.last { $0 < day }
+        var right = dates.first { $0 > day }
+        if let jump, dates.contains(jump) {
+            if jump < day { left = jump }
+            if jump > day { right = jump }
+        }
+        var pages = [left, day, right].compactMap { $0 }
+        if left == nil, let right, let extra = dates.first(where: { $0 > day && $0 != right }) {
+            pages.append(extra)
+        } else if right == nil, let left, let extra = dates.last(where: { $0 < day && $0 != left }) {
+            pages.insert(extra, at: 0)
+        }
+        return pages
+    }
+
     static func target(from day: Date, dates: [Date], translation: CGSize) -> Date? {
         guard abs(translation.width) > 1.6 * abs(translation.height) else { return nil }
         return translation.width < 0 ? dates.first { $0 > day } : dates.last { $0 < day }

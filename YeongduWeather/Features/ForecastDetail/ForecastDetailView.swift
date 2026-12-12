@@ -15,13 +15,13 @@ struct ForecastDetailView: View {
     @State private var hasOpenedWarnings: Bool
     @State private var history: WeatherDayHistory?
     @State private var historyRevision = 0
+    @State private var hasOpenedToday = false
     @State private var isLoadingHistory = false
 
     private struct PageInput: Equatable {
         let requestID: UUID
         let category: ForecastDetailTopic
         let temperature: ForecastDetailMetric
-        let loading: Bool
         let reduceMotion: Bool
         let day: Date
         let preferences: WeatherPreferences
@@ -86,9 +86,10 @@ struct ForecastDetailView: View {
         .task(id: hasOpenedWarnings) {
             if hasOpenedWarnings && !request.data.isMock { await warnings.loadIfNeeded() }
         }
-        .task(id: selectedDay == request.data.today && category.primaryMetric != nil) {
-            guard let repository, selectedDay == request.data.today, category.primaryMetric != nil, !request.data.isMock else { return }
-            let day = selectedDay
+        // The sheet owns this snapshot. Leaving today's page must not restart its history flight.
+        .task(id: hasOpenedToday) {
+            guard hasOpenedToday, let repository, !request.data.isMock else { return }
+            let day = request.data.today
             let grid = request.data.grid
             let cached = await repository.cachedDetailHistory(grid: grid, day: day)
             guard !Task.isCancelled else { return }
@@ -119,11 +120,15 @@ struct ForecastDetailView: View {
                 let dates = request.data.dateOptions.filter { request.data.day(at: $0, history: history).hasData }
                 ForecastDayPager(day: $selectedDay, dates: dates, selection: chartSelection) { highlighted, select in
                     datePicker(dates: dates, selectedDay: highlighted, select: select)
+                        .onChange(of: highlighted == request.data.today && category.primaryMetric != nil,
+                                  initial: true) { _, today in
+                            if today && !hasOpenedToday { hasOpenedToday = true }
+                        }
                 } page: { date in
                     let input = PageInput(requestID: request.id, category: category, temperature: temperatureMetric,
-                                          loading: date == request.data.today && isLoadingHistory,
                                           reduceMotion: reduceMotion, day: date, preferences: preferences,
-                                          historyRevision: historyRevision)
+                                          historyRevision: date == request.data.today || temperatureMetric == .apparent
+                                              ? historyRevision : 0)
                     ForecastPageContent(input: input) {
                         detailContent(for: request.data.day(at: date, history: history), selection: chartSelection)
                     }
@@ -153,17 +158,15 @@ struct ForecastDetailView: View {
                     .padding(16)
                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
                 }
-                if isLoadingHistory, day.start == request.data.today {
-                    ProgressView("오늘의 지난 시간 자료 확인 중")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
                 if day.hasData {
-                    ForEach(category.metrics.filter {
+                    // Prepare the chart once per metric, even if ForEach queries a row twice.
+                    let sections = category.metrics.filter {
                         category != .conditions || ![.snow, .wave].contains($0)
                             || day.availability(for: $0, preferences: preferences) != .unavailable
-                    }) { metric in
-                        metricSection(metric, on: day, selection: selection)
+                    }.map { metric in
+                        (metric: metric, content: metricSection(metric, on: day, selection: selection))
                     }
+                    ForEach(sections, id: \.metric) { $0.content }
                 } else {
                     ContentUnavailableView("날씨 데이터 없음", systemImage: "calendar.badge.exclamationmark",
                                            description: Text("이 날짜에 저장된 관측이나 예보가 없습니다."))
@@ -172,6 +175,9 @@ struct ForecastDetailView: View {
                 nonChartContent(for: day)
             }
             information(for: day)
+            if day.start == request.data.today, category.primaryMetric != nil {
+                ForecastHistoryStatus(loading: $isLoadingHistory)
+            }
         }
         .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
         .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
@@ -739,6 +745,18 @@ private struct ForecastDetailChartSummary: View {
     }
 }
 
+// Loading status must not change the vertical origin of the prepared charts.
+private struct ForecastHistoryStatus: View {
+    @Binding var loading: Bool
+
+    var body: some View {
+        if loading {
+            ProgressView("오늘의 지난 시간 자료 확인 중")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
 struct ForecastPlotFrames: PreferenceKey {
     static var defaultValue: [CGRect] { [] }
     static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
@@ -881,15 +899,9 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
     @State private var jump: Date?
     @State private var width: CGFloat = 0
 
-    // Prepare at most one page on either side, without selecting it or requesting history.
-    private var neighbors: [Date] {
-        guard !reduceMotion, width > 0 else { return [] }
-        let previous = dates.last { $0 < day }
-        let next = dates.first { $0 > day }
-        return [previous, next].compactMap { $0 }.map { date in
-            if let jump, (jump > day) == (date > day) { return jump }
-            return date
-        }
+    private var pages: [Date] {
+        guard !reduceMotion, width > 0 else { return [day] }
+        return ForecastDaySwipe.pages(around: day, dates: dates, jump: jump)
     }
 
     var body: some View {
@@ -899,7 +911,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
                 if case .dragging = motion.phase { return }
                 if case .settling(let destination) = motion.phase, date == destination { return }
                 if date == day { selection.clear() }
-                if date != day && !neighbors.contains(date) { jump = date }
+                if date != day, date != neighbor(date > day ? -width : width) { jump = date }
                 finish(to: date == day ? nil : date, velocity: 0)
             }
             .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
@@ -907,8 +919,10 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
             ScrollView {
                 // Keep each date in the same subtree across a commit. Only the selected
                 // page contributes height and plot hit regions to the vertical scroll view.
+                let window = pages
+                let center = window.firstIndex(of: day) ?? 0
                 ZStack(alignment: .top) {
-                    ForEach(([day] + neighbors).sorted(), id: \.self) { date in
+                    ForEach(window, id: \.self) { date in
                         let active = date == day
                         page(date)
                             .coordinateSpace(name: "forecast-page")
@@ -920,7 +934,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
                                 return view.offset(y: active ? 0 : max(0, min(-frame.minY, height - frame.maxY)))
                             }
                             .frame(height: active ? nil : 0, alignment: .top)
-                            .offset(x: active ? 0 : (date > day ? width : -width))
+                            .offset(x: CGFloat((window.firstIndex(of: date) ?? center) - center) * width)
                             .allowsHitTesting(active)
                             .accessibilityHidden(!active)
                     }

@@ -967,6 +967,22 @@ extension WeatherNormalizationAndMergeTests {
 }
 
 extension WeatherNormalizationAndMergeTests {
+    @Test("날짜 양 끝에서 왕복하면 같은 세 페이지를 유지하고 직접 선택한 날짜는 바로 옆에 둔다")
+    func forecastPageWindow() {
+        let day = KMACalendar.startOfDayKST(for: Date())
+        let dates = [0, 1, 2, 4, 5].map { KMACalendar.addingDaysKST($0, to: day) }
+        let windows = dates.map { ForecastDaySwipe.pages(around: $0, dates: dates) }
+        #expect(windows[0] == Array(dates.prefix(3)))
+        #expect(windows[0] == windows[1])
+        #expect(windows[2] == Array(dates[1...3]))
+        #expect(windows[3] == windows[4])
+        #expect(windows[4] == Array(dates.suffix(3)))
+        #expect(ForecastDaySwipe.pages(around: day, dates: dates, jump: dates[2]) == [day, dates[2], dates[1]])
+        #expect(ForecastDaySwipe.pages(around: dates[4], dates: dates, jump: day) == [dates[3], day, dates[4]])
+        #expect(ForecastDaySwipe.pages(around: day, dates: []) == [day])
+        #expect(ForecastDaySwipe.pages(around: day, dates: Array(dates.prefix(2))) == Array(dates.prefix(2)))
+    }
+
     @Test("날짜 스와이프는 선택 가능한 인접 날짜로만 이동하고 대각선·짧은 이동·반전을 취소한다")
     func detailDaySwipe() {
         let today = KMACalendar.startOfDayKST(for: Date())
