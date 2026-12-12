@@ -757,7 +757,6 @@ private final class ForecastPageMotion {
     @ObservationIgnored var generation = 0
     var destination: Date?
     @ObservationIgnored var origin: CGFloat?
-    @ObservationIgnored var rejected = false
     @ObservationIgnored var plots: [CGRect] = []
 }
 
@@ -781,20 +780,78 @@ private struct ForecastPresentedOffset: ViewModifier, Animatable {
     }
 }
 
-private struct ForecastSwipeTracking: ViewModifier {
-    let changed: (DragGesture.Value) -> Void
-    let ended: (DragGesture.Value?) -> Void
-    @GestureState private var tracking = false
+/// Fail before recognition so the enclosing scroll view and sheet retain vertical pans.
+/// The page uses a noninteractive background anchor. A plot handles only its own touches.
+struct ForecastHorizontalPan: UIViewRepresentable {
+    var pageContainsPlot: ((CGPoint) -> Bool)?
+    let changed: (CGFloat, CGFloat) -> Void
+    var ended: ((CGFloat, CGFloat) -> Void)?
+    var cancelled: (() -> Void)?
 
-    func body(content: Content) -> some View {
-        content.simultaneousGesture(
-            DragGesture(minimumDistance: 8)
-                .updating($tracking) { _, state, _ in state = true }
-                .onChanged(changed)
-                .onEnded { ended($0) }
-        )
-        .onChange(of: tracking) { _, active in
-            if !active { ended(nil) }
+    func makeUIView(context: Context) -> Anchor {
+        Anchor(handler: self)
+    }
+
+    func updateUIView(_ view: Anchor, context: Context) { view.handler = self }
+
+    static func dismantleUIView(_ view: Anchor, coordinator: ()) { view.detach() }
+
+    final class Anchor: UIView, UIGestureRecognizerDelegate {
+        var handler: ForecastHorizontalPan
+        private var start = CGPoint.zero
+        private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan))
+
+        init(handler: ForecastHorizontalPan) {
+            self.handler = handler
+            super.init(frame: .zero)
+            isUserInteractionEnabled = handler.pageContainsPlot == nil
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard window != nil else { return }
+            if handler.pageContainsPlot == nil {
+                addGestureRecognizer(pan)
+            } else {
+                var ancestor = superview
+                while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+                ancestor?.addGestureRecognizer(pan)
+            }
+        }
+
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            start = touch.location(in: self)
+            return bounds.contains(start) && handler.pageContainsPlot?(start) != true
+        }
+
+        override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard gestureRecognizer === pan else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
+            // UIKit may reset translation to zero at recognition, especially on fast flicks.
+            let point = pan.location(in: self)
+            return abs(point.x - start.x) > 1.6 * abs(point.y - start.y)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            guard let scroll = other.view as? UIScrollView else { return false }
+            return other === scroll.panGestureRecognizer && (scroll === pan.view || isDescendant(of: scroll))
+        }
+
+        @objc private func handlePan() {
+            let distance = pan.location(in: self).x - start.x
+            switch pan.state {
+            case .began, .changed: handler.changed(distance, pan.location(in: self).x)
+            case .ended: handler.ended?(distance, pan.velocity(in: self).x)
+            case .cancelled, .failed: handler.cancelled?()
+            default: break
+            }
         }
     }
 }
@@ -866,19 +923,21 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
                     .modifier(ForecastPageOffset(motion: motion))
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
                     .contentShape(Rectangle())
-                    .modifier(ForecastSwipeTracking(changed: drag, ended: release))
+                    .background {
+                        ForecastHorizontalPan(
+                            pageContainsPlot: { start in motion.plots.contains { $0.contains(start) } },
+                            changed: { distance, _ in drag(distance) },
+                            ended: release,
+                            cancelled: { release(0, 0) }
+                        )
+                    }
             }
         }
     }
 
-    private func drag(_ event: DragGesture.Value) {
-        guard !motion.rejected, width > 0 else { return }
-        let delta = event.translation
+    private func drag(_ translation: CGFloat) {
+        guard width > 0 else { return }
         if motion.origin == nil {
-            guard abs(delta.width) > 1.6 * abs(delta.height),
-                  !motion.plots.contains(where: { $0.contains(event.startLocation) })
-            else { motion.rejected = true; return }
-
             // Interrupt the old completion and continue from the visible position.
             motion.generation += 1
             var origin = motion.presented
@@ -892,7 +951,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
             motion.origin = origin
         }
         guard !reduceMotion else { return }
-        let distance = (motion.origin ?? 0) + delta.width
+        let distance = (motion.origin ?? 0) + translation
         motion.x = ForecastDaySwipe.offset(distance, width: width, hasNeighbor: neighbor(distance) != nil)
     }
 
@@ -901,19 +960,13 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
         return ForecastDaySwipe.target(from: day, dates: dates, translation: CGSize(width: distance, height: 0))
     }
 
-    private func release(_ event: DragGesture.Value?) {
-        motion.rejected = false
+    private func release(_ distance: CGFloat, _ velocity: CGFloat) {
         guard motion.origin != nil else { return }
         motion.origin = nil
-        guard let event, abs(event.translation.width) > 1.6 * abs(event.translation.height) else {
-            finish(to: nil, velocity: 0)
-            return
-        }
-        // Residual travel from an interrupted turn must not count as a new swipe.
-        let distance = event.translation.width
-        let predicted = event.predictedEndTranslation.width
+        // Project only the new gesture, excluding residual travel from a previous turn.
+        let predicted = distance + velocity * 0.2
         let commit = ForecastDaySwipe.shouldCommit(distance: distance, predicted: predicted, width: width)
-        finish(to: commit ? neighbor(distance) : nil, velocity: event.velocity.width)
+        finish(to: commit ? neighbor(distance) : nil, velocity: velocity)
     }
 
     private func select(_ date: Date) {

@@ -378,16 +378,21 @@ extension View {
                         }
                     }
                     plotAdornment(proxy, frame)
-                    Rectangle()
-                        .fill(.clear)
+                    Group {
+                        if timeDomain != nil {
+                            ForecastHorizontalPan(changed: { _, x in selectAtX(x, onSelect) })
+                        } else {
+                            Rectangle().fill(.clear)
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 8).onChanged { event in
+                                        guard abs(event.translation.width) > abs(event.translation.height) else { return }
+                                        selectAtX(event.location.x, onSelect)
+                                    }
+                                )
+                        }
+                    }
                         .contentShape(Rectangle())
                         .gesture(SpatialTapGesture().onEnded { event in selectAtX(event.location.x, onTap ?? onSelect) })
-                        .simultaneousGesture(
-                            DragGesture(minimumDistance: 8).onChanged { event in
-                                guard abs(event.translation.width) > abs(event.translation.height) else { return }
-                                selectAtX(event.location.x, onSelect)
-                            }
-                        )
                         .frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX, y: frame.midY)
                         .preference(key: ForecastPlotFrames.self, value: timeDomain == nil ? [] : [

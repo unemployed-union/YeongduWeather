@@ -1,5 +1,13 @@
 # YeongduWeather 인수인계
 
+## 상세 화면 세로 스크롤과 시트 닫기 복구
+
+2026-12-13 (KST). 기존 날짜·그래프 DragGesture가 인식 후 방향을 검사해 세로 입력까지 선점했다. 수정 전 Mock 시뮬레이터에서 본문과 그래프를 위로 밀어도 차트 Y가 404.67pt에 머물고 최상단 본문 당겨 닫기도 실패했다.
+
+- `ForecastDetailView.swift`의 ForecastHorizontalPan과 `ForecastDetailChart.swift`의 날짜별 플롯에서 시작 위치를 구분한다. 가로 이동이 세로의 1.6배를 초과할 때만 인식을 시작한다. 빠른 입력도 최초 터치점 기준으로 판별한다. 일반 가로 입력은 기존 실시간 페이징과 속도 기반 정착에, 그래프는 시간 선택에 연결했다. 세로 입력은 기존 ScrollView와 네이티브 sheet가 처리한다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test`로 단위 테스트 73건 통과. 별도 임시 Mock 프로젝트에서 같은 명령으로 UI 4건 통과. 본문·그래프 스크롤, 당겨 닫기·취소·재진입, 헤더·핸들, 날짜 목록·양방향 전환, 그래프 선택, 온도 전환과 습도 화면 확인.
+- `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공. 후속 확인 대상은 실기기와 iOS 17에서 정착 도중 재입력, 빠른 방향 반전 및 프레임 성능이다.
+
 ## 날짜 스와이프 정착과 연속 입력
 
 2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager에서 고정 easeOut과 정착 중 입력 차단을 제거했다. 플롯 제스처와 한 개의 세로 ScrollView를 유지하기 위해 기존 DragGesture를 사용한다. 양쪽 각 한 페이지를 기존 자료로 준비하고, 날짜 버튼으로 건너뛸 때는 해당 방향의 미리보기만 교체한다. 이동 중에는 ForecastPageOffset만 연속 이동량을 관찰한다. 재입력 시 화면상의 위치에서 이어가고 세대 번호로 이전 완료 처리를 무효화한다.
