@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 상세 온도 카드 통합
+
+2026-12-12 (KST). `ForecastDetailView.swift`의 `detailContent`가 온도 종류와 무관하게 카드 밖에 도시·날짜를 표시한다. `metricSection`은 배경·Picker를 유지하고 체감 요약(`summaryContent`)과 범위 막대를 한 카드에 배치한다. 중기 일별 범위와 0.3초 전환 유지.
+
+- 아래 단계와 같은 xcodebuild 명령으로 72개 통과(부분 자료·중기 미지원 포함), Release 무서명 빌드 성공. 별도 Mock 시뮬레이터 UI 테스트 2건 통과. 서울 11월 27일 캡처에서 양 모드의 도시·날짜와 카드 상단 위치 일치, 체감 카드 통합 및 반복 전환 후 배치 확인. 날짜 버튼·스와이프·차트 선택 확인. 실기기에서 빠른 전환 중 프레임 변화와 중기 화면 시각 검증은 남아 있다.
+
 ## 날짜별 상세 화면 스와이프와 온도 전환
 
 2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager는 고정 날짜 목록 아래의 세로 ScrollView를 유지한다. 버튼과 스와이프는 같은 finish 경로로 날짜를 확정하고 기존 차트 선택을 해제한다. 드래그 중에는 대상 날짜 하나를 기존 자료로 미리 표시하고 연속 이동량은 offset 전용 뷰에서 읽는다. `ForecastDetailChart.swift`에서 기존 플롯 좌표를 전달해 차트에서 시작한 드래그를 제외한다. `ForecastDetailData.swift`의 ForecastDaySwipe는 방향과 거리·예상 이동량을 판정한다.

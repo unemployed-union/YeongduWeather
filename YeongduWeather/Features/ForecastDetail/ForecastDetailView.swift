@@ -141,14 +141,19 @@ struct ForecastDetailView: View {
 
     private func detailContent(for day: ForecastDetailDay, selection: ForecastDetailChartSelection) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            if category.primaryMetric != nil {
-                if let metric = effectivePrimaryMetric, metric != .apparent,
-                   day.availability(for: metric, preferences: preferences) == .hourly,
-                   !day.samples(for: metric, preferences: preferences).isEmpty {
+            if let primary = category.primaryMetric {
+                if primary.isTemperature || (day.availability(for: primary, preferences: preferences) == .hourly
+                    && !day.samples(for: primary, preferences: preferences).isEmpty) {
                     locationAndDate(for: day)
                         .padding(.horizontal, 14)
                 } else {
-                    summary(for: day)
+                    VStack(alignment: .leading, spacing: 8) {
+                        locationAndDate(for: day)
+                        summaryContent(for: day, metric: primary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
                 }
                 if isLoadingHistory, day.start == request.data.today {
                     ProgressView("오늘의 지난 시간 자료 확인 중")
@@ -241,9 +246,7 @@ struct ForecastDetailView: View {
         }
     }
 
-    private func summary(for day: ForecastDetailDay) -> some View {
-        let baseMetric = category.primaryMetric ?? .temperature
-        let metric = effectivePrimaryMetric ?? .temperature
+    private func summaryContent(for day: ForecastDetailDay, metric: ForecastDetailMetric) -> some View {
         let reading = request.data.representativeReading(
             for: metric, on: day, category: category, preferences: preferences
         )
@@ -255,7 +258,6 @@ struct ForecastDetailView: View {
         let iconTime = reading?.date ?? day.start.addingTimeInterval(43_200)
 
         return VStack(alignment: .leading, spacing: 8) {
-            locationAndDate(for: day)
             if day.hasData {
                 HStack(spacing: 9) {
                     if let value {
@@ -305,13 +307,6 @@ struct ForecastDetailView: View {
                 } else if let condition, category == .conditions {
                     Text(WeatherPresentationFormatter.conditionText(for: condition) + " · 일별 요약")
                         .font(.subheadline)
-                } else if metric == .apparent, day.apparentTemperatureRange == nil {
-                    Text(metric.emptyStateMessage(on: day))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-                if category == .conditions || baseMetric.isTemperature {
-                    extremaSummary(for: day, metric: temperatureMetric)
                 }
             }
             if request.data.isMock || request.data.isSaved {
@@ -320,9 +315,6 @@ struct ForecastDetailView: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
     }
 
     @ViewBuilder
@@ -379,6 +371,9 @@ struct ForecastDetailView: View {
                 if metric == .humidity, let low = samples.map(\.value).min(), let high = samples.map(\.value).max() {
                     Text("제공 시각 기준 \(metric.formattedNumericValue(low, preferences: preferences))~\(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
                 }
+                if metric == .apparent || (metric == .temperature && samples.isEmpty) {
+                    summaryContent(for: day, metric: metric)
+                }
                 if metric == .apparent {
                     if let apparentRange = day.apparentTemperatureRange {
                         apparentTemperatureRange(apparentRange)
@@ -433,7 +428,6 @@ struct ForecastDetailView: View {
                 }
                 .pickerStyle(.segmented)
 
-
                 if day.hourly.isEmpty, let daily = day.daily {
                     halfDaySummary(daily)
                 }
@@ -442,7 +436,9 @@ struct ForecastDetailView: View {
             if [.precipitation, .snow, .wind].contains(metric) {
                 supplementalValues(metric, day: day)
             }
-            if category == .conditions { Text(metric.explanation).font(.caption).foregroundStyle(.secondary).contentTransition(.opacity) }
+            if category == .conditions || sectionMetric.isTemperature {
+                Text(metric.explanation).font(.caption).foregroundStyle(.secondary).contentTransition(.opacity)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -599,7 +595,7 @@ struct ForecastDetailView: View {
             preferences: preferences
         )
         return VStack(alignment: .leading, spacing: 8) {
-            if category.primaryMetric != nil || category == .lightning || category == .outlook {
+            if category != .temperature && category != .apparent && (category.primaryMetric != nil || category == .lightning || category == .outlook) {
                 Text(category.explanation).font(.subheadline)
             }
             if category.primaryMetric == nil {
