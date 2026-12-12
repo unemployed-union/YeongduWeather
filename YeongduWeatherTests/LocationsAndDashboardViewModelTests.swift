@@ -4,6 +4,24 @@ import Testing
 
 @Suite("지역 관리·위치 권한·화면 모델 및 포맷터 테스트")
 struct LocationsAndDashboardViewModelTests {
+    @Test("화면 시간은 KST를 유지하고 동일한 언어에서도 시스템 시간제에 맞춰 바뀐다")
+    func localizedWeatherClock() throws {
+        let start = try #require(KMACalendar.parseKST(dateString: "20261212", timeString: "0000"))
+        let times = [0, 6, 12, 18].map { KMACalendar.addingHoursKST($0, to: start) }
+        let korean12 = WeatherTimeFormat(locale: Locale(identifier: "ko-KR-u-hc-h12"))
+        let korean24 = WeatherTimeFormat(locale: Locale(identifier: "ko-KR-u-hc-h23"))
+        #expect(times.map { korean12.hour.string(from: $0) } == ["오전 12시", "오전 6시", "오후 12시", "오후 6시"])
+        #expect(times.map { korean24.hour.string(from: $0) } == ["00시", "06시", "12시", "18시"])
+        #expect(korean12.hourMinute.string(from: times[3].addingTimeInterval(25 * 60)) == "오후 6:25")
+        #expect(korean24.hourMinute.string(from: start) == "00:00")
+        let english12 = WeatherTimeFormat(locale: Locale(identifier: "en-US-u-hc-h12"))
+        let english24 = WeatherTimeFormat(locale: Locale(identifier: "en-US-u-hc-h23"))
+        let noon = english12.hourMinute.string(from: times[2]).split(whereSeparator: \.isWhitespace)
+        #expect(noon.joined(separator: " ") == "12:00 PM")
+        #expect(english24.hourMinute.string(from: times[3]) == "18:00")
+        #expect(WeatherPresentationFormatter.hourSlotLabelKST(for: start, now: start.addingTimeInterval(60)) == "지금")
+    }
+
     @Test("기온 차트의 축은 실제 표시 범위와 읽기 쉬운 눈금을 사용한다")
     func temperatureChartAxis() {
         let mixed = ForecastDetailAxis(metric: .temperature, values: [-1, 6, .nan, .infinity])
@@ -268,7 +286,8 @@ struct LocationsAndDashboardViewModelTests {
         // KST 날짜·요일·타임스탬프 및 최고/최저 요약 단일 포맷터 검증
         #expect(WeatherPresentationFormatter.koreanWeekdayKST(for: dayDate) == "목")
         #expect(WeatherPresentationFormatter.fullDateKST(for: dayDate) == "2026년 11월 26일 목요일")
-        #expect(WeatherPresentationFormatter.timestampKST(for: dayDate) == "2026-11-26 13:00 KST")
+        #expect(WeatherPresentationFormatter.timestampKST(for: dayDate)
+            == "2026-11-26 \(WeatherPresentationFormatter.clockHMStringKST(for: dayDate)) KST")
         #expect(WeatherPresentationFormatter.highLowSummaryText(highCelsius: 12.4, lowCelsius: -3.2) == "최고:12° 최저:-3°")
 
         // 딥 링크 metric 쿼리 해석 및 상세 주제 매핑 검증

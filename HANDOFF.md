@@ -1,5 +1,15 @@
 # YeongduWeather 인수인계
 
+## iPhone 시스템 시간제 적용
+
+2026-12-12 (KST). `WeatherPresentationFormatter.swift`의 공유 포맷터는 현재 로캘의 Foundation `j`(시) 및 `jm`(시·분) 템플릿과 Asia/Seoul을 사용한다. 한국어 24시간제의 시는 00~23 두 자리로 표시한다. 시간별 예보의 ‘지금’ 조건과 API 요청·응답, 캐시, 날짜 경계는 기존 정책을 따른다.
+
+- `ForecastDetailChart.swift`의 눈금은 시 단위이며, 선택 시각과 `AirQualityView.swift`의 관측 시간은 분까지 표시한다. 설정 및 기존 시간 문자열을 쓰는 위젯도 공유 포맷터를 사용한다. 일출·일몰은 현재 사용 중인 데이터 원본에서 시각을 제공하지 않아 기존 데이터 없음 상태를 사용한다.
+- 포맷터는 로캘 변경 알림과 `YeongduWeatherApp.swift`의 활성화 시점에 갱신한다. 표시 형식이 변경되면 참조하는 뷰를 갱신하며, 시간제 변경이 추가 API 호출이나 타임라인 재예약을 시작하지 않는다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 69개 통과. 한국어·영어의 12/24시간제, 자정·정오의 KST 표기와 ‘지금’을 테스트했다. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build`로 앱·위젯 통합 빌드를 확인했다.
+
+- iPhone 18 Pro 시뮬레이터의 고정 날씨 빌드를 한국어 h12/h23 로캘로 각각 실행했다. 메인 시간별 예보, 차트 눈금, 선택 시각과 두 모드의 레이아웃을 확인했다. 시뮬레이터 일반 설정에서 날짜 및 시간 메뉴를 열지 못해 실제 시스템 스위치 전환 후 열린 앱으로 복귀하는 시나리오와 실기기는 미검증이다.
+
 ## 날짜별 상세 차트의 오른쪽 경계
 
 2026-12-12 (KST). 기존 차트의 오른쪽 빈 구간은 23시 마지막 예보와 다음 날 00시 축 경계 사이의 1시간이었다. `ForecastDetailData.swift`의 `chartTimeDomain`은 기본 범위를 KST 00~23시로 잡고, 같은 날짜의 23시 이후 표본이나 현재 시각이 있으면 실제 시각까지 확장한다. 다음 날 자료는 기존 일별 필터에서 제외한다.

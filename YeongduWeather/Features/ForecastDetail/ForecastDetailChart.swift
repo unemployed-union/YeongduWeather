@@ -27,6 +27,7 @@ struct ForecastDetailChart: View {
     @ScaledMetric(relativeTo: .caption) private var plotHeight = 190.0
 
     var body: some View {
+        let clock = WeatherPresentationFormatter.weatherClock
         let selection = chartSelection.metric == nil || chartSelection.metric == metric ? chartSelection.time : nil
         let domain = axis.domain
         let timeDomain = day.chartTimeDomain(samples: samples, now: now)
@@ -88,7 +89,7 @@ struct ForecastDetailChart: View {
                     if let date = tick.as(Date.self) {
                         let anchor: UnitPoint = date == day.start ? .leading : (date == day.finalForecastHour ? .trailing : .center)
                         AxisValueLabel(anchor: anchor) {
-                            Text(WeatherPresentationFormatter.clockHMStringKST(for: date))
+                            Text(clock.hour.string(from: date))
                                 .font(.caption2.monospacedDigit())
                         }
                     }

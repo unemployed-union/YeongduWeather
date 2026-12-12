@@ -285,6 +285,7 @@ private struct AirQualityObservationChart: View {
     }
 
     var body: some View {
+        let clock = WeatherPresentationFormatter.weatherClock
         Chart {
             ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                 ForEach(group) { point in
@@ -313,7 +314,7 @@ private struct AirQualityObservationChart: View {
                 if let time = tick.as(Date.self) {
                     let anchor: UnitPoint = tick.index == 0 ? .leading : (tick.index == 4 ? .trailing : .center)
                     AxisValueLabel(anchor: anchor) {
-                        Text(WeatherPresentationFormatter.clockHMStringKST(for: time))
+                        Text(clock.hourMinute.string(from: time))
                     }
                 }
             }

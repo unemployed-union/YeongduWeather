@@ -56,6 +56,7 @@ struct YeongduWeatherApp: App {
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
                     case .active:
+                        WeatherPresentationFormatter.refreshSystemTimeFormat()
                         kmaSettings.reloadKeychainState()
                         if kmaSettings.hasKey {
                             WeatherBackgroundRefreshManager.scheduleNextRefresh(preserveExistingRequest: true)

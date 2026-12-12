@@ -336,16 +336,11 @@ public enum WeatherPresentationFormatter {
             return "지금"
         }
 
-        let hour = slotComps.hour ?? 0
-        if hour == 0 {
-            return "오전 12시"
-        } else if hour < 12 {
-            return "오전 \(hour)시"
-        } else if hour == 12 {
-            return "오후 12시"
-        } else {
-            return "오후 \(hour - 12)시"
-        }
+        return clockHourStringKST(for: validAt)
+    }
+
+    public static func clockHourStringKST(for date: Date) -> String {
+        weatherClock.hour.string(from: date)
     }
 
     public static func koreanWeekdayKST(for date: Date) -> String {
@@ -374,9 +369,15 @@ public enum WeatherPresentationFormatter {
         return "\(comps.year ?? 0)년 \(comps.month ?? 0)월 \(comps.day ?? 0)일 \(koreanWeekdayKST(for: date))요일"
     }
 
+    private static let systemTimeFormat = SystemWeatherTimeFormat()
+    static var weatherClock: WeatherTimeFormat { systemTimeFormat.formatters }
+
+    static func refreshSystemTimeFormat() {
+        systemTimeFormat.refresh()
+    }
+
     public static func clockHMStringKST(for date: Date) -> String {
-        let comps = KMACalendar.components(for: date)
-        return String(format: "%02d:%02d", comps.hour ?? 0, comps.minute ?? 0)
+        weatherClock.hourMinute.string(from: date)
     }
 
     public static func timestampKST(for date: Date) -> String {
@@ -396,6 +397,70 @@ public enum WeatherPresentationFormatter {
             return "\(Int(value))"
         }
         return String(format: "%.1f", value)
+    }
+}
+
+/// The locale selects the clock cycle and wording. Weather dates always use KST.
+struct WeatherTimeFormat {
+    let locale: Locale
+    let hour: DateFormatter
+    let hourMinute: DateFormatter
+
+    init(locale: Locale) {
+        self.locale = locale
+        hour = Self.makeFormatter(template: "j", locale: locale)
+        hourMinute = Self.makeFormatter(template: "jm", locale: locale)
+    }
+
+    private static func makeFormatter(template: String, locale: Locale) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.calendar = KMACalendar.gregorianKST
+        formatter.timeZone = KMACalendar.kstTimeZone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        if locale.language.languageCode?.identifier == "ko" {
+            // Korean 24-hour labels use two digits and represent midnight as 00.
+            let pattern = formatter.dateFormat.replacingOccurrences(
+                of: "[Hk]+", with: "HH", options: .regularExpression
+            )
+            if pattern != formatter.dateFormat { formatter.dateFormat = pattern }
+        }
+        return formatter
+    }
+}
+
+@Observable
+private final class SystemWeatherTimeFormat: @unchecked Sendable {
+    private let lock = NSLock()
+    @ObservationIgnored private var cached = WeatherTimeFormat(locale: .current)
+    @ObservationIgnored private var localeObserver: NSObjectProtocol?
+
+    init() {
+        localeObserver = NotificationCenter.default.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    deinit {
+        if let localeObserver { NotificationCenter.default.removeObserver(localeObserver) }
+    }
+
+    var formatters: WeatherTimeFormat {
+        access(keyPath: \.formatters)
+        return lock.withLock { cached }
+    }
+
+    func refresh() {
+        let next = WeatherTimeFormat(locale: .current)
+        let previous = lock.withLock { cached }
+        guard next.locale != previous.locale
+                || next.hour.dateFormat != previous.hour.dateFormat
+                || next.hourMinute.dateFormat != previous.hourMinute.dateFormat else { return }
+        withMutation(keyPath: \.formatters) {
+            lock.withLock { cached = next }
+        }
     }
 }
 
