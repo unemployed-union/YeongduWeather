@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 날짜 드래그 종료 후 정착 복구 (2026-12-13 KST)
+
+- `ForecastDetailView.swift`에서 정착 직전 목적지를 날짜 헤더에 먼저 반영하면 이동 완료 콜백이 3~9ms 만에 실행됐다. 헤더가 확정일만 읽도록 바꾼 대조 실험에서 동일한 양방향 정착이 복구됐다. ForecastPageMotion의 idle·dragging·settling은 관찰에서 제외한다. 이동량만 애니메이션하고 완료 시 세대 번호를 검사한 뒤 날짜 강조와 위치를 한 번에 확정한다.
+- 아래 세로 스크롤 단계의 xcodebuild 명령으로 단위 73건, 무서명 Release 빌드 및 임시 Mock 시뮬레이터 UI 6건 통과. `xcrun simctl io … recordVideo` 녹화와 표시 위치 로그에서 80pt 취소, 180pt 다음·이전, 85pt 빠른 이동의 중간 프레임 확인. 각각 종료부터 완료까지 약 203·250·263·246ms였다.
+- 별도 testReverse에서 −363.56pt 지점에 반대 드래그 130pt를 코드로 주입해 재기준 위치 168.44pt와 원래 날짜 복귀를 확인했다. 오늘 복귀 직후 기존 과거 자료 로딩 표시로 차트가 잠깐 아래로 이동했다. 로딩 UI는 유지했다. 실기기에서 정착 직전 재터치와 ProMotion 체감은 후속 확인 대상이다.
+
 ## 날짜별 상세 페이지 재사용 (2026-12-13 KST)
 
 - `ForecastDetailView.swift`의 ForecastDayPager에서 선택일과 양옆 날짜를 같은 ForEach 안에 유지한다. ForecastPageContent가 날짜별 차트와 축을 재사용한다. 드래그와 정착 후 위치 초기화에는 애니메이션을 차단하고 기존 방향 인식과 속도 기반 정착을 유지했다. `ForecastDetailChart.swift`에서 공유 선택 시각이 다른 날짜의 막대에 붙지 않도록 제한했다.

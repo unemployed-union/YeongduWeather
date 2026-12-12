@@ -763,8 +763,14 @@ private final class ForecastPageMotion {
     var x: CGFloat = 0
     @ObservationIgnored var presented: CGFloat = 0
     @ObservationIgnored var generation = 0
-    var destination: Date?
-    @ObservationIgnored var origin: CGFloat?
+    // Only x should invalidate the page strip during motion. In particular, updating
+    // the date picker before the animated write can discard its transaction.
+    enum Phase {
+        case idle
+        case dragging(origin: CGFloat)
+        case settling(destination: Date?)
+    }
+    @ObservationIgnored var phase: Phase = .idle
     @ObservationIgnored var plots: [CGRect] = []
 }
 
@@ -864,18 +870,6 @@ struct ForecastHorizontalPan: UIViewRepresentable {
     }
 }
 
-// Highlight the committed destination at release without rebuilding the chart pages.
-private struct ForecastDateHeader<Header: View>: View {
-    let day: Date
-    let motion: ForecastPageMotion
-    let header: (Date, @escaping (Date) -> Void) -> Header
-    let select: (Date) -> Void
-
-    var body: some View {
-        header(motion.destination ?? day, select)
-    }
-}
-
 private struct ForecastDayPager<Header: View, Page: View>: View {
     @Binding var day: Date
     let dates: [Date]
@@ -900,8 +894,10 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            ForecastDateHeader(day: day, motion: motion, header: header) { date in
-                guard motion.origin == nil, date != motion.destination, dates.contains(date) else { return }
+            header(day) { date in
+                guard dates.contains(date) else { return }
+                if case .dragging = motion.phase { return }
+                if case .settling(let destination) = motion.phase, date == destination { return }
                 if date == day { selection.clear() }
                 if date != day && !neighbors.contains(date) { jump = date }
                 finish(to: date == day ? nil : date, velocity: 0)
@@ -951,21 +947,25 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
 
     private func drag(_ translation: CGFloat) {
         guard width > 0 else { return }
-        if motion.origin == nil {
+        let origin: CGFloat
+        switch motion.phase {
+        case .dragging(let start):
+            origin = start
+        case .idle, .settling:
             // Interrupt the old completion and continue from the visible position.
             motion.generation += 1
-            var origin = motion.presented
-            if let destination = motion.destination, dates.contains(destination) {
+            var start = motion.presented
+            if case .settling(let destination?) = motion.phase, dates.contains(destination) {
                 // Rebase both directions on the committed page without moving the visible pair.
-                origin += destination > day ? width : -width
+                start += destination > day ? width : -width
                 jump = jump == nil ? nil : day
                 select(destination)
             }
-            motion.destination = nil
-            motion.origin = origin
+            origin = start
+            motion.phase = .dragging(origin: start)
         }
         guard !reduceMotion else { return }
-        let distance = (motion.origin ?? 0) + translation
+        let distance = origin + translation
         motion.x = ForecastDaySwipe.offset(distance, width: width, hasNeighbor: neighbor(distance) != nil)
     }
 
@@ -975,8 +975,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
     }
 
     private func release(_ distance: CGFloat, _ velocity: CGFloat) {
-        guard motion.origin != nil else { return }
-        motion.origin = nil
+        guard case .dragging = motion.phase else { return }
         // Project only the new gesture, excluding residual travel from a previous turn.
         let predicted = distance + velocity * 0.2
         let commit = ForecastDaySwipe.shouldCommit(distance: distance, predicted: predicted, width: width)
@@ -991,7 +990,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
     private func finish(to destination: Date?, velocity: CGFloat) {
         motion.generation += 1
         let generation = motion.generation
-        motion.destination = destination
+        motion.phase = .settling(destination: destination)
         let end: CGFloat = destination.map { $0 > day ? -width : width } ?? 0
         let remaining = end - motion.presented
         let curve = ForecastDaySwipe.settling(remaining: remaining, velocity: velocity, width: width)
@@ -1005,7 +1004,7 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 if let destination, dates.contains(destination) { select(destination) }
-                motion.destination = nil
+                motion.phase = .idle
                 motion.presented = 0
                 motion.x = 0
                 jump = nil
