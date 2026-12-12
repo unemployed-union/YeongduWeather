@@ -21,6 +21,8 @@ final class ForecastDetailChartSelection {
 
     func value(for metric: ForecastDetailMetric, samples: [ForecastDetailSample], isPrimary: Bool) -> ForecastDetailScrubValue? {
         guard self.metric == metric || (self.metric == nil && isPrimary), let time else { return nil }
+        // Adjacent dates share the selection. Never snap a bar to a different day.
+        guard let first = samples.first, KMACalendar.gregorianKST.isDate(first.id, inSameDayAs: time) else { return nil }
         return ForecastDetailScrubValue.resolve(at: time, samples: samples, interpolates: !metric.usesBars)
     }
 }

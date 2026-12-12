@@ -13,13 +13,16 @@ struct ForecastDetailView: View {
     @State private var temperatureMetric: ForecastDetailMetric
     @State private var warnings = KMAWarningsState()
     @State private var hasOpenedWarnings: Bool
-    @State private var chartAxes: [ForecastDetailMetric: ForecastDetailAxis] = [:]
-    @State private var chartAxisInput: ChartAxisInput?
     @State private var history: WeatherDayHistory?
     @State private var historyRevision = 0
     @State private var isLoadingHistory = false
 
-    private struct ChartAxisInput: Equatable {
+    private struct PageInput: Equatable {
+        let requestID: UUID
+        let category: ForecastDetailTopic
+        let temperature: ForecastDetailMetric
+        let loading: Bool
+        let reduceMotion: Bool
         let day: Date
         let preferences: WeatherPreferences
         let historyRevision: Int
@@ -98,14 +101,6 @@ struct ForecastDetailView: View {
         }
         .environment(\.calendar, KMACalendar.gregorianKST)
         .environment(\.timeZone, KMACalendar.kstTimeZone)
-        .onChange(of: axisInput(for: selectedDay), initial: true) { _, input in
-            let day = request.data.day(at: input.day, history: history)
-            chartAxes = Dictionary(uniqueKeysWithValues: ForecastDetailMetric.allCases.map { metric in
-                let values = day.samples(for: metric, preferences: input.preferences).map(\.value)
-                return (metric, ForecastDetailAxis(metric: metric, values: values))
-            })
-            chartAxisInput = input
-        }
     }
 
     private func applyHistory(_ value: WeatherDayHistory) {
@@ -113,10 +108,6 @@ struct ForecastDetailView: View {
         guard value.observations != (history?.observations ?? [:]) || value.forecasts != (history?.forecasts ?? []) else { return }
         history = value
         historyRevision += 1
-    }
-
-    private func axisInput(for day: Date) -> ChartAxisInput {
-        ChartAxisInput(day: day, preferences: preferences, historyRevision: day == request.data.today ? historyRevision : 0)
     }
 
     @ViewBuilder
@@ -128,8 +119,15 @@ struct ForecastDetailView: View {
                 let dates = request.data.dateOptions.filter { request.data.day(at: $0, history: history).hasData }
                 ForecastDayPager(day: $selectedDay, dates: dates, selection: chartSelection) { highlighted, select in
                     datePicker(dates: dates, selectedDay: highlighted, select: select)
-                } page: { date, selection in
-                    detailContent(for: request.data.day(at: date, history: history), selection: selection)
+                } page: { date in
+                    let input = PageInput(requestID: request.id, category: category, temperature: temperatureMetric,
+                                          loading: date == request.data.today && isLoadingHistory,
+                                          reduceMotion: reduceMotion, day: date, preferences: preferences,
+                                          historyRevision: historyRevision)
+                    ForecastPageContent(input: input) {
+                        detailContent(for: request.data.day(at: date, history: history), selection: chartSelection)
+                    }
+                    .equatable()
                 }
             } else {
                 ScrollView {
@@ -394,8 +392,7 @@ struct ForecastDetailView: View {
                         day: day,
                         samples: samples,
                         metric: metric,
-                        axis: (chartAxisInput == axisInput(for: day.start) ? chartAxes[metric] : nil)
-                            ?? ForecastDetailAxis(metric: metric, values: samples.map(\.value)),
+                        axis: ForecastDetailAxis(metric: metric, values: samples.map(\.value)),
                         unit: metric.unit(in: preferences),
                         now: request.data.referenceDate,
                         chartSelection: selection,
@@ -749,6 +746,17 @@ struct ForecastPlotFrames: PreferenceKey {
     }
 }
 
+// Keep the prepared chart values and axes when a neighbor becomes the active page.
+// Selection and clock changes remain observed by their individual leaf views.
+private struct ForecastPageContent<Input: Equatable & Sendable, Content: View>: View, Equatable {
+    let input: Input
+    @ViewBuilder let content: () -> Content
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.input == rhs.input }
+
+    var body: some View { content() }
+}
+
 // Only this modifier observes continuous movement. Page construction depends on dates.
 @Observable
 private final class ForecastPageMotion {
@@ -873,10 +881,9 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
     let dates: [Date]
     let selection: ForecastDetailChartSelection
     @ViewBuilder let header: (Date, @escaping (Date) -> Void) -> Header
-    @ViewBuilder let page: (Date, ForecastDetailChartSelection) -> Page
+    @ViewBuilder let page: (Date) -> Page
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var motion = ForecastPageMotion()
-    @State private var previewSelection = ForecastDetailChartSelection(time: nil)
     @State private var jump: Date?
     @State private var width: CGFloat = 0
 
@@ -902,35 +909,42 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
             .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
 
             ScrollView {
-                page(day, selection)
-                    .coordinateSpace(name: "forecast-page")
-                    .onPreferenceChange(ForecastPlotFrames.self) { motion.plots = $0 }
-                    .overlay(alignment: .top) {
-                        ForEach(neighbors, id: \.self) { target in
-                            page(target, previewSelection)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .visualEffect { view, geometry in
-                                    // A shorter destination must still fill a deeply scrolled viewport.
-                                    let frame = geometry.frame(in: .scrollView(axis: .vertical))
-                                    let height = geometry.bounds(of: .scrollView(axis: .vertical))?.height ?? 0
-                                    return view.offset(y: max(0, min(-frame.minY, height - frame.maxY)))
-                                }
-                                .offset(x: target > day ? width : -width)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                        }
+                // Keep each date in the same subtree across a commit. Only the selected
+                // page contributes height and plot hit regions to the vertical scroll view.
+                ZStack(alignment: .top) {
+                    ForEach(([day] + neighbors).sorted(), id: \.self) { date in
+                        let active = date == day
+                        page(date)
+                            .coordinateSpace(name: "forecast-page")
+                            .transformPreference(ForecastPlotFrames.self) { if !active { $0 = [] } }
+                            .fixedSize(horizontal: false, vertical: true)
+                            .visualEffect { view, geometry in
+                                let frame = geometry.frame(in: .scrollView(axis: .vertical))
+                                let height = geometry.bounds(of: .scrollView(axis: .vertical))?.height ?? 0
+                                return view.offset(y: active ? 0 : max(0, min(-frame.minY, height - frame.maxY)))
+                            }
+                            .frame(height: active ? nil : 0, alignment: .top)
+                            .offset(x: active ? 0 : (date > day ? width : -width))
+                            .allowsHitTesting(active)
+                            .accessibilityHidden(!active)
                     }
-                    .modifier(ForecastPageOffset(motion: motion))
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-                    .contentShape(Rectangle())
-                    .background {
-                        ForecastHorizontalPan(
-                            pageContainsPlot: { start in motion.plots.contains { $0.contains(start) } },
-                            changed: { distance, _ in drag(distance) },
-                            ended: release,
-                            cancelled: { release(0, 0) }
-                        )
-                    }
+                }
+                .onPreferenceChange(ForecastPlotFrames.self) { motion.plots = $0 }
+                .modifier(ForecastPageOffset(motion: motion))
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .contentShape(Rectangle())
+                .background {
+                    ForecastHorizontalPan(
+                        pageContainsPlot: { start in motion.plots.contains { $0.contains(start) } },
+                        changed: { distance, _ in
+                            var transaction = Transaction(animation: nil)
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { drag(distance) }
+                        },
+                        ended: release,
+                        cancelled: { release(0, 0) }
+                    )
+                }
             }
         }
     }
@@ -987,11 +1001,15 @@ private struct ForecastDayPager<Header: View, Page: View>: View {
             motion.x = reduceMotion ? 0 : end
         } completion: {
             guard generation == motion.generation else { return }
-            if let destination, dates.contains(destination) { select(destination) }
-            motion.destination = nil
-            motion.presented = 0
-            motion.x = 0
-            jump = nil
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if let destination, dates.contains(destination) { select(destination) }
+                motion.destination = nil
+                motion.presented = 0
+                motion.x = 0
+                jump = nil
+            }
         }
     }
 }
