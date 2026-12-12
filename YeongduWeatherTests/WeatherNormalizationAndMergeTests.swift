@@ -965,3 +965,22 @@ extension WeatherNormalizationAndMergeTests {
         #expect(span.max == 14.0)
     }
 }
+
+extension WeatherNormalizationAndMergeTests {
+    @Test("날짜 스와이프는 선택 가능한 인접 날짜로만 이동하고 대각선·짧은 이동·반전을 취소한다")
+    func detailDaySwipe() {
+        let today = KMACalendar.startOfDayKST(for: Date())
+        let dates = [-1, 0, 2].map { KMACalendar.addingDaysKST($0, to: today) }
+        let left = CGSize(width: -125, height: 18)
+        let right = CGSize(width: 125, height: 18)
+        #expect(ForecastDaySwipe.target(from: today, dates: dates, translation: left) == dates[2])
+        #expect(ForecastDaySwipe.target(from: today, dates: dates, translation: right) == dates[0])
+        #expect(ForecastDaySwipe.target(from: dates[2], dates: dates, translation: left) == nil)
+        #expect(ForecastDaySwipe.target(from: dates[0], dates: dates, translation: right) == nil)
+        #expect(ForecastDaySwipe.target(from: today, dates: dates, translation: CGSize(width: 80, height: 70)) == nil)
+        #expect(!ForecastDaySwipe.shouldCommit(distance: 24, predicted: 250, width: 400))
+        #expect(!ForecastDaySwipe.shouldCommit(distance: 120, predicted: -30, width: 400))
+        #expect(ForecastDaySwipe.shouldCommit(distance: -120, predicted: -125, width: 400))
+        #expect(ForecastDaySwipe.shouldCommit(distance: 52, predicted: 240, width: 400))
+    }
+}

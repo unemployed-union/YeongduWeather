@@ -124,60 +124,68 @@ struct ForecastDetailView: View {
         if category == .warnings && !request.data.isMock {
             KMAWarningsContent(state: warnings)
         } else {
-            let day = request.data.day(at: selectedDay, history: history)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if category.hasDates { datePicker }
-                    VStack(alignment: .leading, spacing: 16) {
-                        if category.primaryMetric != nil {
-                            if let metric = effectivePrimaryMetric, metric != .apparent,
-                               day.availability(for: metric, preferences: preferences) == .hourly,
-                               !day.samples(for: metric, preferences: preferences).isEmpty {
-                                locationAndDate(for: day)
-                                    .padding(.horizontal, 14)
-                            } else {
-                                summary(for: day)
-                            }
-                            if isLoadingHistory, day.start == request.data.today {
-                                ProgressView("오늘의 지난 시간 자료 확인 중")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            if day.hasData {
-                                ForEach(category.metrics.filter {
-                                    category != .conditions || ![.snow, .wave].contains($0)
-                                        || day.availability(for: $0, preferences: preferences) != .unavailable
-                                }) { metric in
-                                    metricSection(metric, on: day)
-                                }
-                            } else {
-                                ContentUnavailableView("날씨 데이터 없음", systemImage: "calendar.badge.exclamationmark",
-                                                       description: Text("이 날짜에 저장된 관측이나 예보가 없습니다."))
-                            }
-                        } else {
-                            nonChartContent(for: day)
-                        }
-                        information(for: day)
-                    }
-                    .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+            if category.hasDates {
+                let dates = request.data.dateOptions.filter { request.data.day(at: $0, history: history).hasData }
+                ForecastDayPager(day: $selectedDay, dates: dates, selection: chartSelection) { select in
+                    datePicker(dates: dates, select: select)
+                } page: { date, selection in
+                    detailContent(for: request.data.day(at: date, history: history), selection: selection)
                 }
-                .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 28)
+            } else {
+                ScrollView {
+                    detailContent(for: request.data.day(at: selectedDay, history: history), selection: chartSelection)
+                }
             }
         }
     }
 
-    private var datePicker: some View {
+    private func detailContent(for day: ForecastDetailDay, selection: ForecastDetailChartSelection) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if category.primaryMetric != nil {
+                if let metric = effectivePrimaryMetric, metric != .apparent,
+                   day.availability(for: metric, preferences: preferences) == .hourly,
+                   !day.samples(for: metric, preferences: preferences).isEmpty {
+                    locationAndDate(for: day)
+                        .padding(.horizontal, 14)
+                } else {
+                    summary(for: day)
+                }
+                if isLoadingHistory, day.start == request.data.today {
+                    ProgressView("오늘의 지난 시간 자료 확인 중")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if day.hasData {
+                    ForEach(category.metrics.filter {
+                        category != .conditions || ![.snow, .wave].contains($0)
+                            || day.availability(for: $0, preferences: preferences) != .unavailable
+                    }) { metric in
+                        metricSection(metric, on: day, selection: selection)
+                    }
+                } else {
+                    ContentUnavailableView("날씨 데이터 없음", systemImage: "calendar.badge.exclamationmark",
+                                           description: Text("이 날짜에 저장된 관측이나 예보가 없습니다."))
+                }
+            } else {
+                nonChartContent(for: day)
+            }
+            information(for: day)
+        }
+        .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
+        .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 28)
+    }
+
+    private func datePicker(dates: [Date], select: @escaping (Date) -> Void) -> some View {
         ScrollViewReader { reader in
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(request.data.dateOptions, id: \.self) { date in
                         let selected = selectedDay == date
                         let today = request.data.today == date
-                        let available = request.data.day(at: date, history: history).hasData
+                        let available = dates.contains(date)
                         Button {
-                            selectedDay = date
-                            chartSelection.clear()
+                            select(date)
                         } label: {
                             VStack(spacing: 4) {
                                 Text(WeatherPresentationFormatter.koreanWeekdayKST(for: date)).font(.caption.weight(.medium))
@@ -192,7 +200,7 @@ struct ForecastDetailView: View {
                                     }
                             }
                             .frame(minWidth: 46, minHeight: 58)
-                            .foregroundStyle(today ? Color.accentColor : Color.secondary)
+                            .foregroundStyle(selected || today ? Color.accentColor : Color.secondary)
                         }
                         .buttonStyle(.plain)
                         .disabled(!available)
@@ -340,79 +348,91 @@ struct ForecastDetailView: View {
         }
     }
 
-    private func metricSection(_ sectionMetric: ForecastDetailMetric, on day: ForecastDetailDay) -> some View {
+    private func metricSection(_ sectionMetric: ForecastDetailMetric, on day: ForecastDetailDay, selection: ForecastDetailChartSelection) -> some View {
         let metric = sectionMetric.isTemperature ? temperatureMetric : sectionMetric
         let samples = day.samples(for: metric, preferences: preferences)
         return VStack(alignment: .leading, spacing: 12) {
-            Text(metric.title).font(.headline).accessibilityAddTraits(.isHeader)
-            if metric == .probability, let daily = day.daily {
-                if let maximum = daily.maxPrecipitationProbabilityPercent {
-                    LabeledContent("일별 최대 강수확률", value: "\(maximum)%").font(.subheadline)
-                }
-                if samples.isEmpty {
-                    let halves = [("오전", daily.morning), ("오후", daily.afternoon)].compactMap { label, forecast in
-                        forecast?.precipitationProbabilityPercent.map { (label, $0) }
+            VStack(alignment: .leading, spacing: 12) {
+                Text(metric.title).font(.headline).accessibilityAddTraits(.isHeader)
+                if metric == .probability, let daily = day.daily {
+                    if let maximum = daily.maxPrecipitationProbabilityPercent {
+                        LabeledContent("일별 최대 강수확률", value: "\(maximum)%").font(.subheadline)
                     }
-                    ForEach(halves, id: \.0) { label, probability in
-                        LabeledContent(label) {
-                            ProgressView(value: Double(probability), total: 100) {
-                                Text("\(probability)%").monospacedDigit()
-                            }
-                            .tint(.cyan)
+                    if samples.isEmpty {
+                        let halves = [("오전", daily.morning), ("오후", daily.afternoon)].compactMap { label, forecast in
+                            forecast?.precipitationProbabilityPercent.map { (label, $0) }
                         }
-                        .font(.subheadline)
+                        ForEach(halves, id: \.0) { label, probability in
+                            LabeledContent(label) {
+                                ProgressView(value: Double(probability), total: 100) {
+                                    Text("\(probability)%").monospacedDigit()
+                                }
+                                .tint(.cyan)
+                            }
+                            .font(.subheadline)
+                        }
                     }
                 }
-            }
-            if let high = samples.map(\.value).max(), metric == .wind || metric == .wave {
-                Text("제공 시각 기준 최대 \(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
-            }
-            if metric == .humidity, let low = samples.map(\.value).min(), let high = samples.map(\.value).max() {
-                Text("제공 시각 기준 \(metric.formattedNumericValue(low, preferences: preferences))~\(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
-            }
-            if metric == .apparent {
-                if let apparentRange = day.apparentTemperatureRange {
-                    apparentTemperatureRange(apparentRange)
+                if let high = samples.map(\.value).max(), metric == .wind || metric == .wave {
+                    Text("제공 시각 기준 최대 \(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
+                }
+                if metric == .humidity, let low = samples.map(\.value).min(), let high = samples.map(\.value).max() {
+                    Text("제공 시각 기준 \(metric.formattedNumericValue(low, preferences: preferences))~\(metric.formattedNumericValue(high, preferences: preferences))").font(.subheadline)
+                }
+                if metric == .apparent {
+                    if let apparentRange = day.apparentTemperatureRange {
+                        apparentTemperatureRange(apparentRange)
+                    } else {
+                        Text(metric.emptyStateMessage(on: day))
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } else if !samples.isEmpty {
+                    let isPrimary = metric == effectivePrimaryMetric
+                    ForecastDetailChartSummary(
+                        day: day, samples: samples, metric: metric, selection: selection,
+                        isPrimary: isPrimary, now: request.data.referenceDate, preferences: preferences,
+                        representative: request.data.representativeReading(
+                            for: metric, on: day, category: category, preferences: preferences
+                        )
+                    )
+                    ForecastDetailChart(
+                        day: day,
+                        samples: samples,
+                        metric: metric,
+                        axis: (chartAxisInput == axisInput(for: day.start) ? chartAxes[metric] : nil)
+                            ?? ForecastDetailAxis(metric: metric, values: samples.map(\.value)),
+                        unit: metric.unit(in: preferences),
+                        now: request.data.referenceDate,
+                        chartSelection: selection,
+                        isPrimary: isPrimary
+                    )
+                    if isPrimary, metric.isTemperature { extremaSummary(for: day, metric: metric) }
+                } else if metric == .temperature, let daily = day.daily,
+                          daily.minTemperature != nil || daily.maxTemperature != nil {
+                    dailyTemperatureRange(daily)
                 } else {
                     Text(metric.emptyStateMessage(on: day))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
-            } else if !samples.isEmpty {
-                let isPrimary = metric == effectivePrimaryMetric
-                ForecastDetailChartSummary(
-                    day: day, samples: samples, metric: metric, selection: chartSelection,
-                    isPrimary: isPrimary, now: request.data.referenceDate, preferences: preferences,
-                    representative: request.data.representativeReading(
-                        for: metric, on: day, category: category, preferences: preferences
-                    )
-                )
-                ForecastDetailChart(
-                    day: day,
-                    samples: samples,
-                    metric: metric,
-                    axis: (chartAxisInput == axisInput(for: day.start) ? chartAxes[metric] : nil)
-                        ?? ForecastDetailAxis(metric: metric, values: samples.map(\.value)),
-                    unit: metric.unit(in: preferences),
-                    now: request.data.referenceDate,
-                    chartSelection: chartSelection,
-                    isPrimary: isPrimary
-                )
-                if isPrimary, metric.isTemperature { extremaSummary(for: day, metric: metric) }
-            } else if metric == .temperature, let daily = day.daily,
-                      daily.minTemperature != nil || daily.maxTemperature != nil {
-                dailyTemperatureRange(daily)
-            } else {
-                Text(metric.emptyStateMessage(on: day))
-                    .font(.subheadline).foregroundStyle(.secondary)
             }
+            .id(metric)
+            .transition(.opacity)
 
             if sectionMetric.isTemperature {
-                Picker("온도 종류", selection: $temperatureMetric) {
+                Picker("온도 종류", selection: Binding(
+                    get: { temperatureMetric },
+                    set: { value in
+                        selection.clear()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) {
+                            temperatureMetric = value
+                        }
+                    }
+                )) {
                     Text("실제 온도").tag(ForecastDetailMetric.temperature)
                     Text("체감 온도").tag(ForecastDetailMetric.apparent)
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: temperatureMetric) { _, _ in chartSelection.clear() }
+
 
                 if day.hourly.isEmpty, let daily = day.daily {
                     halfDaySummary(daily)
@@ -422,7 +442,7 @@ struct ForecastDetailView: View {
             if [.precipitation, .snow, .wind].contains(metric) {
                 supplementalValues(metric, day: day)
             }
-            if category == .conditions { Text(metric.explanation).font(.caption).foregroundStyle(.secondary) }
+            if category == .conditions { Text(metric.explanation).font(.caption).foregroundStyle(.secondary).contentTransition(.opacity) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -723,5 +743,125 @@ private struct ForecastDetailChartSummary: View {
     private func formatted(_ selected: ForecastDetailScrubValue) -> String {
         let value = selected.point.value.formatted(.number.precision(.fractionLength(0...1)))
         return value + (metric.isTemperature ? "°" : metric.unit(in: preferences))
+    }
+}
+
+struct ForecastPlotFrames: PreferenceKey {
+    static var defaultValue: [CGRect] { [] }
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+// Only this modifier observes continuous movement. Page construction depends on dates.
+@Observable
+private final class ForecastPageMotion {
+    var x: CGFloat = 0
+}
+
+private struct ForecastPageOffset: ViewModifier {
+    let motion: ForecastPageMotion
+    func body(content: Content) -> some View { content.offset(x: motion.x) }
+}
+
+private struct ForecastDayPager<Header: View, Page: View>: View {
+    @Binding var day: Date
+    let dates: [Date]
+    let selection: ForecastDetailChartSelection
+    @ViewBuilder let header: (@escaping (Date) -> Void) -> Header
+    @ViewBuilder let page: (Date, ForecastDetailChartSelection) -> Page
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion = ForecastPageMotion()
+    @State private var previewSelection = ForecastDetailChartSelection(time: nil)
+    @State private var target: Date?
+    @State private var settling = false
+    @State private var width: CGFloat = 0
+    @State private var plots: [CGRect] = []
+    @GestureState private var tracking = false
+    @State private var rejected = false
+
+    var body: some View {
+        VStack(spacing: 16) {
+            header { date in
+                guard !settling, !tracking, dates.contains(date) else { return }
+                guard date != day else { selection.clear(); return }
+                target = date
+                finish(commit: true)
+            }
+            .frame(maxWidth: WeatherLayoutTokens.maxReadableColumnWidth)
+
+            ScrollView {
+                page(day, selection)
+                    .coordinateSpace(name: "forecast-page")
+                    .onPreferenceChange(ForecastPlotFrames.self) { plots = $0 }
+                    .overlay(alignment: .top) {
+                        if let target, !reduceMotion {
+                            page(target, previewSelection)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .visualEffect { view, geometry in
+                                    // A shorter destination must still fill a deeply scrolled viewport.
+                                    let frame = geometry.frame(in: .scrollView(axis: .vertical))
+                                    let height = geometry.bounds(of: .scrollView(axis: .vertical))?.height ?? 0
+                                    return view.offset(y: max(0, min(-frame.minY, height - frame.maxY)))
+                                }
+                                .offset(x: target > day ? width : -width)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .modifier(ForecastPageOffset(motion: motion))
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(swipe)
+                    .onChange(of: tracking) { _, active in
+                        if !active {
+                            rejected = false
+                            if !settling && target != nil { finish(commit: false) }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .updating($tracking) { _, state, _ in state = true }
+            .onChanged { event in
+                guard !settling, !rejected, width > 0 else { return }
+                if target == nil {
+                    guard !plots.contains(where: { $0.contains(event.startLocation) }),
+                          let next = ForecastDaySwipe.target(from: day, dates: dates, translation: event.translation)
+                    else { rejected = true; return }
+                    target = next
+                }
+                if let target, !reduceMotion {
+                    let sign: CGFloat = target > day ? -1 : 1
+                    motion.x = sign * min(width, max(0, sign * event.translation.width))
+                }
+            }
+            .onEnded { event in
+                guard !settling, let target else { return }
+                let destination = ForecastDaySwipe.target(from: day, dates: dates, translation: event.translation)
+                finish(commit: destination == target && ForecastDaySwipe.shouldCommit(
+                    distance: event.translation.width, predicted: event.predictedEndTranslation.width, width: width
+                ))
+            }
+    }
+
+    private func finish(commit: Bool) {
+        guard let target else { return }
+        settling = true
+        let animation: Animation? = reduceMotion ? nil : .easeOut(duration: commit ? 0.24 : 0.18)
+        withAnimation(animation, completionCriteria: .removed) {
+            motion.x = commit && !reduceMotion ? (target > day ? -width : width) : 0
+        } completion: {
+            if commit && dates.contains(target) {
+                selection.clear()
+                day = target
+            }
+            motion.x = 0
+            self.target = nil
+            settling = false
+        }
     }
 }

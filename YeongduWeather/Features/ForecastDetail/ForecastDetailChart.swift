@@ -390,6 +390,10 @@ extension View {
                         )
                         .frame(width: frame.width, height: frame.height)
                         .position(x: frame.midX, y: frame.midY)
+                        .preference(key: ForecastPlotFrames.self, value: timeDomain == nil ? [] : [
+                            frame.offsetBy(dx: geometry.frame(in: .named("forecast-page")).minX,
+                                           dy: geometry.frame(in: .named("forecast-page")).minY)
+                        ])
                 }
             }
         }

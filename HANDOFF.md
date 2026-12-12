@@ -1,5 +1,13 @@
 # YeongduWeather 인수인계
 
+## 날짜별 상세 화면 스와이프와 온도 전환
+
+2026-12-12 (KST). `ForecastDetailView.swift`의 ForecastDayPager는 고정 날짜 목록 아래의 세로 ScrollView를 유지한다. 버튼과 스와이프는 같은 finish 경로로 날짜를 확정하고 기존 차트 선택을 해제한다. 드래그 중에는 대상 날짜 하나를 기존 자료로 미리 표시하고 연속 이동량은 offset 전용 뷰에서 읽는다. `ForecastDetailChart.swift`에서 기존 플롯 좌표를 전달해 차트에서 시작한 드래그를 제외한다. `ForecastDetailData.swift`의 ForecastDaySwipe는 방향과 거리·예상 이동량을 판정한다.
+
+- 온도 선택은 날짜와 독립적이다. 카드 배경과 Picker를 유지하고 내부 제목·그래프·범위를 0.3초 동안 교차 페이드하며 높이를 조정한다. 동작 줄이기에서는 수평 이동과 높이 애니메이션을 생략한다.
+- `WeatherNormalizationAndMergeTests.swift`에 이동 경계·비활성 날짜 건너뛰기·방향 반전·임계값 검증 추가. `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 72개 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공.
+- 별도 Mock 번들에서 시뮬레이터 XCTest 2건 통과. 페이지 이동 중 선택 표시를 검사하던 테스트는 전환 완료 후 검사하도록 조정했다. 좌우 이동·날짜 버튼·플롯 드래그·체감 선택 유지·실제 온도 복귀·세로 스크롤·닫기·12/24시간제 확인. 실기기 개발자 모드 비활성으로 녹화와 성능 계측은 미검증. 후속 검증은 동작 줄이기·VoiceOver, 빠른 연속 입력, 중기예보 경계와 깊이 스크롤한 상태에서의 높이 변화다.
+
 ## 상세 기상 차트 선택과 관측·예보 연결
 
 2026-12-12 (KST). `ForecastDetailSeries`가 관측과 예보를 별도 시리즈로 나눠 인접한 표본 사이의 선과 영역이 끊겼다. 이제 최대 1시간 간격의 표본을 연결하고, 현재 시각이 그 사이에 있으면 렌더링 좌표 하나를 공유해 점선 영역을 실선 영역으로 넘긴다. `LineMark`와 `AreaMark`는 동일한 선형 경로를 사용하고, 선의 끝과 연결부는 둥글게 처리한다. 결측 구간은 연결하지 않는다.

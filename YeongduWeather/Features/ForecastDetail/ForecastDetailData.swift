@@ -872,3 +872,15 @@ struct ForecastDetailSeries: Identifiable {
         return gaps
     }
 }
+
+enum ForecastDaySwipe {
+    static func target(from day: Date, dates: [Date], translation: CGSize) -> Date? {
+        guard abs(translation.width) > 1.6 * abs(translation.height) else { return nil }
+        return translation.width < 0 ? dates.first { $0 > day } : dates.last { $0 < day }
+    }
+
+    static func shouldCommit(distance: CGFloat, predicted: CGFloat, width: CGFloat) -> Bool {
+        guard width > 0, distance * predicted > 0 else { return false }
+        return abs(distance) >= width * 0.24 || (abs(distance) >= 36 && abs(predicted) >= width * 0.48)
+    }
+}
