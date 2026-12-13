@@ -1019,3 +1019,189 @@ extension WeatherNormalizationAndMergeTests {
         #expect(ForecastDaySwipe.settling(remaining: 50, velocity: 0, width: 400).seconds < slow.seconds)
     }
 }
+
+extension WeatherNormalizationAndMergeTests {
+    private static func currentMemoryFootprintMB() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size) / 4
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return 0 }
+        return Double(info.phys_footprint) / (1024.0 * 1024.0)
+    }
+
+    private static func makeFull10DayForecastDetailData() throws -> (ForecastDetailData, Date) {
+        let grid = try GridCoordinate.validated(nx: 60, ny: 127)
+        let now = try #require(KMACalendar.makeDateKST(year: 2026, month: 12, day: 13, hour: 14, minute: 20))
+        let today = KMACalendar.startOfDayKST(for: now)
+        let shortProv = DataProvenance(product: .shortTermForecast, issuedAt: KMACalendar.addingHoursKST(11, to: today), validAt: today, fetchedAt: now)
+        let midProv = DataProvenance(product: .midTermLandForecast, issuedAt: KMACalendar.addingHoursKST(6, to: today), validAt: today, fetchedAt: now)
+        let obsProv = DataProvenance(product: .ultraShortNowcast, issuedAt: KMACalendar.addingHoursKST(14, to: today), validAt: KMACalendar.addingHoursKST(14, to: today), fetchedAt: now)
+
+        // 4 days of dense hourly data (오늘~3일후: 96 slots with temp, pop, rain, wind, humidity, snow)
+        var hourly: [HourlyForecast] = []
+        for dayOffset in 0..<4 {
+            let dayStart = KMACalendar.addingDaysKST(dayOffset, to: today)
+            for hour in 0..<24 {
+                let validAt = KMACalendar.addingHoursKST(hour, to: dayStart)
+                let temp = Double(dayOffset) * 1.5 + sin(Double(hour - 6) / 24.0 * .pi * 2) * 5.0 + 3.0
+                let windMps = 1.0 + Double((hour + dayOffset) % 5) * 0.9
+                let apparent = ApparentTemperatureCalculator.calculate(
+                    temperatureCelsius: temp, humidityPercent: 55 + (hour % 25),
+                    windSpeed: .metersPerSecond(windMps), at: validAt
+                )
+                hourly.append(HourlyForecast(
+                    validAt: validAt,
+                    temperatureCelsius: temp,
+                    apparentTemperature: apparent,
+                    condition: WeatherCondition(sky: hour % 3 == 0 ? .clear : .partlyCloudy, precipitation: hour == 15 ? .rain : .none),
+                    precipitationProbabilityPercent: (hour * 10) % 90,
+                    hourlyPrecipitation: hour == 15 ? .millimeters(1.5) : .none,
+                    hourlySnowfall: .none,
+                    humidityPercent: 50 + (hour % 30),
+                    wind: WindVector(directionDegrees: Double((hour * 15) % 360), speed: .metersPerSecond(windMps)),
+                    primaryProvenance: shortProv
+                ))
+            }
+        }
+
+        // 10 daily entries (4 short-term + 6 mid-term)
+        let daily: [DailyForecast] = (0..<10).map { offset in
+            let dayStart = KMACalendar.addingDaysKST(offset, to: today)
+            let isMid = offset >= 4
+            let prov = isMid ? midProv : shortProv
+            return DailyForecast(
+                dateKST: KMACalendar.isoDateStringKST(for: dayStart),
+                startOfDayKST: dayStart,
+                resolution: isMid ? .regionalMidTerm(landRegId: "11B00000", temperatureRegId: "11B10101") : .grid5km(grid),
+                minTemperature: TemperatureExtrema(valueCelsius: -2.0 + Double(offset % 4), source: isMid ? .midTermRegional(temperatureRegId: "11B10101") : .shortTermDailyExtrema, provenance: prov),
+                maxTemperature: TemperatureExtrema(valueCelsius: 8.0 + Double(offset % 5), source: isMid ? .midTermRegional(temperatureRegId: "11B10101") : .shortTermDailyExtrema, provenance: prov),
+                morning: HalfDayForecast(condition: WeatherCondition(sky: .clear), precipitationProbabilityPercent: 10),
+                afternoon: HalfDayForecast(condition: WeatherCondition(sky: .partlyCloudy), precipitationProbabilityPercent: 30),
+                allDayCondition: WeatherCondition(sky: .partlyCloudy),
+                maxPrecipitationProbabilityPercent: 30,
+                provenances: [prov]
+            )
+        }
+
+        let current = CurrentConditions(
+            observedAt: KMACalendar.addingHoursKST(14, to: today),
+            temperatureCelsius: 6.2,
+            apparentTemperature: ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: 6.2, humidityPercent: 58, windSpeed: .metersPerSecond(2.8), at: KMACalendar.addingHoursKST(14, to: today)
+            ),
+            humidityPercent: 58,
+            precipitationType: PrecipitationType.none,
+            hourlyPrecipitation: .none,
+            wind: WindVector(directionDegrees: 270, speed: .metersPerSecond(2.8)),
+            condition: WeatherCondition(sky: .partlyCloudy),
+            provenance: obsProv
+        )
+
+        let snapshot = WeatherSnapshot(
+            grid: grid,
+            midTermRegion: MidTermRegionCatalog.regionCode(for: "kr.seoul"),
+            generatedAt: now,
+            current: current,
+            hourly: hourly,
+            daily: daily,
+            midTermOutlook: nil,
+            sectionStatuses: WeatherSectionStatuses(
+                current: .available, hourly: .available, daily: .available, midTermOutlook: .unavailable(reason: .noData)
+            )
+        )
+        let result = WeatherLoadResult(
+            snapshot: snapshot,
+            freshness: WeatherFreshnessPolicy.evaluate(snapshot: snapshot, at: now, lastRefreshSucceeded: true),
+            source: .network,
+            nextSuggestedRefreshAt: now.addingTimeInterval(1800)
+        )
+        return (ForecastDetailData(result: result, referenceDate: now), today)
+    }
+
+    @Test("상세 화면 캐시(ForecastDetailCache) 재사용·선택적 무효화·차트 모델 정합성 검증")
+    @MainActor
+    func forecastDetailCacheReuseAndSelectiveInvalidation() throws {
+        let (data, today) = try Self.makeFull10DayForecastDetailData()
+        let tomorrow = KMACalendar.addingDaysKST(1, to: today)
+        let midDay = KMACalendar.addingDaysKST(5, to: today)
+
+        let cache = ForecastDetailCache(data: data, preferences: .default)
+        #expect(cache.availableDates.count == 10)
+        #expect(cache.supportedTopics.contains(.conditions))
+        #expect(cache.supportedTopics.contains(.temperature))
+        #expect(cache.supportedTopics.contains(.wind))
+
+        let todayModel = cache.pageModel(for: today, category: .conditions, temperatureMetric: .temperature)
+        let todayModelAgain = cache.pageModel(for: today, category: .conditions, temperatureMetric: .temperature)
+        let tomorrowModel = cache.pageModel(for: tomorrow, category: .conditions, temperatureMetric: .temperature)
+        let midModel = cache.pageModel(for: midDay, category: .conditions, temperatureMetric: .temperature)
+
+        #expect(todayModel.sections == todayModelAgain.sections)
+        #expect(todayModel.provenanceSummary == todayModelAgain.provenanceSummary)
+        let tempChart = try #require(todayModel.sections.first(where: { $0.effectiveMetric == .temperature })?.chartModel)
+        #expect(tempChart.samples.count == 24)
+        #expect(tempChart.xTicks.count == 5)
+        #expect(!tempChart.drawableGroups.isEmpty)
+        #expect(tempChart.conditions.count == 8)
+        #expect(tempChart.isNowInDay == true)
+
+        // 중기예보 날짜는 시간별 차트 모델 없이 일별 요약만 유지한다.
+        let midTempSection = try #require(midModel.sections.first(where: { $0.effectiveMetric == .temperature }))
+        #expect(midTempSection.chartModel == nil)
+        #expect(midTempSection.samples.isEmpty)
+
+        // 체감온도 모드에서는 공통 스팬과 날짜별 체감온도 범위가 계산되고 차트 모델은 생성하지 않는다.
+        let todayApparent = cache.pageModel(for: today, category: .conditions, temperatureMetric: .apparent)
+        let apparentSection = try #require(todayApparent.sections.first(where: { $0.effectiveMetric == .apparent }))
+        #expect(apparentSection.chartModel == nil)
+        #expect(apparentSection.apparentRange != nil)
+        #expect(todayApparent.apparentSpan != nil)
+
+        // 오늘 과거 자료 갱신 시 오늘 캐시만 무효화되고 내일 실제 온도 모델은 그대로 유지된다.
+        let obsProv = DataProvenance(
+            product: .ultraShortNowcast,
+            issuedAt: KMACalendar.addingHoursKST(3, to: today),
+            validAt: KMACalendar.addingHoursKST(3, to: today),
+            fetchedAt: data.referenceDate
+        )
+        let earlyObs = CurrentConditions(
+            observedAt: KMACalendar.addingHoursKST(3, to: today),
+            temperatureCelsius: -4.5,
+            apparentTemperature: ApparentTemperatureCalculator.calculate(
+                temperatureCelsius: -4.5, humidityPercent: 60, windSpeed: .metersPerSecond(4.0),
+                at: KMACalendar.addingHoursKST(3, to: today)
+            ),
+            humidityPercent: 60,
+            precipitationType: PrecipitationType.none,
+            hourlyPrecipitation: .none,
+            wind: WindVector(directionDegrees: 300, speed: .metersPerSecond(4.0)),
+            condition: WeatherCondition(sky: .clear),
+            provenance: obsProv
+        )
+        let updatedHistory = WeatherDayHistory(
+            day: today,
+            observations: [earlyObs.observedAt: earlyObs],
+            forecasts: []
+        )
+        cache.updateHistory(updatedHistory, revision: 1)
+
+        let todayAfterHistory = cache.pageModel(for: today, category: .conditions, temperatureMetric: .temperature)
+        let tomorrowAfterHistory = cache.pageModel(for: tomorrow, category: .conditions, temperatureMetric: .temperature)
+        #expect(todayAfterHistory.historyRevision == 1)
+        #expect(todayAfterHistory.sections != todayModel.sections)
+        #expect(tomorrowAfterHistory.historyRevision == 0)
+        #expect(tomorrowAfterHistory.sections == tomorrowModel.sections)
+
+        // 온도 단위 변경 시 캐시가 무효화되어 화씨 단위로 갱신된다.
+        let fahrenheitPrefs = WeatherPreferences(temperatureUnit: .fahrenheit, windSpeedUnit: .metersPerSecond)
+        cache.updatePreferences(fahrenheitPrefs)
+        let todayFahrenheit = cache.pageModel(for: today, category: .conditions, temperatureMetric: .temperature)
+        let fChart = try #require(todayFahrenheit.sections.first(where: { $0.effectiveMetric == .temperature })?.chartModel)
+        #expect(fChart.unit == "°F")
+        #expect(fChart != tempChart)
+    }
+}

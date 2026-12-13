@@ -330,7 +330,7 @@ struct ApparentTemperatureRangeSummary: Equatable {
     }
 }
 
-enum ForecastDetailReading {
+enum ForecastDetailReading: Equatable {
     case observed(CurrentConditions)
     case forecast(HourlyForecast)
 
@@ -731,7 +731,7 @@ extension WeatherProduct {
     }
 }
 
-struct ForecastDetailAxis {
+struct ForecastDetailAxis: Equatable {
     let domain: ClosedRange<Double>
     let ticks: [Double]?
 
@@ -761,7 +761,7 @@ struct ForecastDetailAxis {
     }
 }
 
-struct ForecastDetailSample: Identifiable {
+struct ForecastDetailSample: Identifiable, Equatable {
     var id: Date { reading.date }
     let reading: ForecastDetailReading
     let value: Double
@@ -773,7 +773,7 @@ struct ForecastDetailSample: Identifiable {
 }
 
 /// Rendered line coordinates and scrubbing share the same linear interpolation.
-struct ForecastDetailPlotPoint: Identifiable {
+struct ForecastDetailPlotPoint: Identifiable, Equatable {
     let id: Date
     let value: Double
 
@@ -828,7 +828,7 @@ struct ForecastDetailScrubValue {
 }
 
 /// Segments split only at genuine gaps and at the display style boundary for the current time.
-struct ForecastDetailSeries: Identifiable {
+struct ForecastDetailSeries: Identifiable, Equatable {
     var id: Date { points[0].id }
     var points: [ForecastDetailPlotPoint]
     let isPast: Bool
@@ -916,5 +916,402 @@ enum ForecastDaySwipe {
         let seconds = max(0.10, duration)
         // With linear Bezier time, the initial slope is 3 * controlY. Bound it to avoid overshoot.
         return (seconds, min(1, speed * seconds / (3 * span)))
+    }
+}
+
+struct TimedWeatherCondition: Equatable {
+    let time: Date
+    let condition: WeatherCondition
+}
+
+/// 날짜·지표별 불변 차트 표시 모델. 스와이프나 시각 선택 시 차트 계산을 반복하지 않도록 한 번만 생성한다.
+struct ForecastDetailChartModel: Equatable {
+    let dayStart: Date
+    let dayEnd: Date
+    let finalForecastHour: Date
+    let now: Date
+    let metric: ForecastDetailMetric
+    let unit: String
+    let samples: [ForecastDetailSample]
+    let positiveBarSamples: [ForecastDetailSample]
+    let axis: ForecastDetailAxis
+    let timeDomain: ClosedRange<Date>
+    let groups: [ForecastDetailSeries]
+    let drawableGroups: [ForecastDetailSeries]
+    let gaps: [Range<Date>]
+    let isolated: [ForecastDetailSample]
+    let high: ForecastDetailSample?
+    let low: ForecastDetailSample?
+    let conditions: [TimedWeatherCondition]
+    let xTicks: [Date]
+    let hasPastSamples: Bool
+    let hasFutureSamples: Bool
+    let isNowInDay: Bool
+
+    init(day: ForecastDetailDay, samples: [ForecastDetailSample], metric: ForecastDetailMetric, unit: String, now: Date) {
+        dayStart = day.start
+        dayEnd = day.end
+        finalForecastHour = day.finalForecastHour
+        self.now = now
+        self.metric = metric
+        self.unit = unit
+        self.samples = samples
+        positiveBarSamples = metric.usesBars ? samples.filter { $0.value > 0 } : []
+        axis = ForecastDetailAxis(metric: metric, values: samples.map(\.value))
+        let domain = day.chartTimeDomain(samples: samples, now: now)
+        timeDomain = domain
+        let builtGroups = metric.usesBars ? [] : ForecastDetailSeries.make(from: samples, now: now)
+        groups = builtGroups
+        drawableGroups = builtGroups.filter { $0.points.count > 1 }
+        gaps = ForecastDetailSeries.gaps(in: day.start..<day.end, samples: samples).compactMap { gap in
+            let end = min(gap.upperBound, domain.upperBound)
+            return gap.lowerBound < end ? gap.lowerBound..<end : nil
+        }
+        isolated = metric.usesBars ? [] : samples.indices.compactMap { index in
+            let sample = samples[index]
+            let hasPrevious = index > 0 && ForecastDetailSeries.areAdjacent(samples[index - 1], sample)
+            let hasNext = index + 1 < samples.count && ForecastDetailSeries.areAdjacent(sample, samples[index + 1])
+            return hasPrevious || hasNext ? nil : sample
+        }
+        high = samples.max { $0.value < $1.value }
+        low = samples.min { $0.value < $1.value }
+        let timedConditions = metric.isTemperature ? day.timedConditions : []
+        let sectors = Dictionary(grouping: timedConditions) { Int($0.time.timeIntervalSince(day.start) / 10_800) }
+        conditions = (0..<8).compactMap { sector in
+            let center = day.start.addingTimeInterval(Double(sector) * 10_800 + 5_400)
+            return sectors[sector]?.min(by: { abs($0.time.timeIntervalSince(center)) < abs($1.time.timeIntervalSince(center)) })
+                .map { TimedWeatherCondition(time: $0.time, condition: $0.condition) }
+        }
+        xTicks = [0, 6, 12, 18, 23].map { KMACalendar.addingHoursKST($0, to: day.start) }
+        hasPastSamples = samples.contains { $0.id < now }
+        hasFutureSamples = samples.contains { $0.id >= now }
+        isNowInDay = day.start <= now && now < day.end
+    }
+}
+
+struct ForecastDetailMetricSectionModel: Equatable {
+    let sectionMetric: ForecastDetailMetric
+    let effectiveMetric: ForecastDetailMetric
+    let samples: [ForecastDetailSample]
+    let chartModel: ForecastDetailChartModel?
+    let representative: ForecastDetailReading?
+    let apparentRange: ApparentTemperatureRangeSummary?
+    let minValue: Double?
+    let maxValue: Double?
+    let hasSupplementalValues: Bool
+}
+
+struct ForecastDetailProvenanceSummary: Equatable {
+    let sourceNames: String?
+    let latestFetchedAt: Date?
+}
+
+struct ForecastDetailPageModel {
+    let day: ForecastDetailDay
+    let category: ForecastDetailTopic
+    let temperatureMetric: ForecastDetailMetric
+    let preferences: WeatherPreferences
+    let historyRevision: Int
+    let showsLocationOutsideCard: Bool
+    let sections: [ForecastDetailMetricSectionModel]
+    let provenanceSummary: ForecastDetailProvenanceSummary
+    let apparentSpan: (min: Double, max: Double)?
+}
+
+/// 상세 시트 내 날짜·지표별 표시 모델 캐시.
+/// 스와이프 중에는 읽기만 수행하며, `preferences` 또는 `historyRevision`이 바뀔 때만 영향받는 항목을 갱신한다.
+@MainActor
+final class ForecastDetailCache {
+    let data: ForecastDetailData
+    private(set) var preferences: WeatherPreferences
+    private(set) var history: WeatherDayHistory?
+    private(set) var historyRevision: Int = 0
+
+    private var cachedDays: [Date: ForecastDetailDay] = [:]
+    private var cachedAvailableDates: [Date]?
+    private var cachedSupportedTopics: [ForecastDetailTopic]?
+    private var cachedApparentSpan: ((min: Double, max: Double)?)?
+    private var cachedPageModels: [PageCacheKey: ForecastDetailPageModel] = [:]
+
+    private struct PageCacheKey: Hashable {
+        let date: Date
+        let category: ForecastDetailTopic
+        let temperatureMetric: ForecastDetailMetric
+    }
+
+    init(data: ForecastDetailData, preferences: WeatherPreferences) {
+        self.data = data
+        self.preferences = preferences
+    }
+
+    func updatePreferences(_ newPreferences: WeatherPreferences) {
+        guard preferences != newPreferences else { return }
+        preferences = newPreferences
+        cachedSupportedTopics = nil
+        cachedPageModels.removeAll(keepingCapacity: true)
+    }
+
+    func updateHistory(_ newHistory: WeatherDayHistory, revision: Int) {
+        history = newHistory
+        historyRevision = revision
+        let today = data.today
+        cachedDays.removeValue(forKey: today)
+        cachedAvailableDates = nil
+        cachedSupportedTopics = nil
+        cachedApparentSpan = nil
+        // 오늘 날짜와 체감온도 공통 범위에 의존하는 캐시만 무효화하고 나머지 날짜 모델은 보존한다.
+        cachedPageModels = cachedPageModels.filter { key, _ in
+            key.date != today && key.temperatureMetric != .apparent && key.category != .apparent
+        }
+    }
+
+    func day(at date: Date) -> ForecastDetailDay {
+        if let existing = cachedDays[date] { return existing }
+        let built = data.day(at: date, history: history)
+        cachedDays[date] = built
+        return built
+    }
+
+    var availableDates: [Date] {
+        if let cachedAvailableDates { return cachedAvailableDates }
+        let built = data.dateOptions.filter { day(at: $0).hasData }
+        cachedAvailableDates = built
+        return built
+    }
+
+    var supportedTopics: [ForecastDetailTopic] {
+        if let cachedSupportedTopics { return cachedSupportedTopics }
+        let built = ForecastDetailTopic.allCases.filter { topic in
+            switch topic {
+            case .conditions, .temperature, .warnings:
+                return true
+            case .outlook:
+                return data.outlook != nil
+            case .sunrise:
+                return false
+            case .lightning:
+                return data.supports(.lightning, preferences: preferences, history: history)
+            default:
+                guard let metric = topic.primaryMetric else { return false }
+                return data.dateOptions.contains { day(at: $0).availability(for: metric, preferences: preferences) != .unavailable }
+            }
+        }
+        cachedSupportedTopics = built
+        return built
+    }
+
+    var apparentTemperatureSpan: (min: Double, max: Double)? {
+        if let cachedApparentSpan { return cachedApparentSpan }
+        let ranges = data.dateOptions.compactMap { day(at: $0).apparentTemperatureRange }
+        let span: (min: Double, max: Double)?
+        if let low = ranges.map(\.minCelsius).min(),
+           let high = ranges.map(\.maxCelsius).max(),
+           low <= high {
+            span = (low == high ? low - 1 : low, low == high ? high + 1 : high)
+        } else {
+            span = nil
+        }
+        cachedApparentSpan = span
+        return span
+    }
+
+    func pageModel(
+        for date: Date,
+        category: ForecastDetailTopic,
+        temperatureMetric: ForecastDetailMetric
+    ) -> ForecastDetailPageModel {
+        let key = PageCacheKey(date: date, category: category, temperatureMetric: temperatureMetric)
+        if let cached = cachedPageModels[key] { return cached }
+
+        let day = self.day(at: date)
+        let metrics = category.metrics.filter { metric in
+            category != .conditions
+                || ![.snow, .wave].contains(metric)
+                || day.availability(for: metric, preferences: preferences) != .unavailable
+        }
+
+        var builtSections: [ForecastDetailMetricSectionModel] = []
+        builtSections.reserveCapacity(metrics.count)
+        var samplesByMetric: [ForecastDetailMetric: [ForecastDetailSample]] = [:]
+
+        for sectionMetric in metrics {
+            let effective = sectionMetric.isTemperature ? temperatureMetric : sectionMetric
+            let samples = day.samples(for: effective, preferences: preferences)
+            samplesByMetric[effective] = samples
+            let values = samples.map(\.value)
+            let chartModel: ForecastDetailChartModel? = (effective != .apparent && !samples.isEmpty)
+                ? ForecastDetailChartModel(
+                    day: day,
+                    samples: samples,
+                    metric: effective,
+                    unit: effective.unit(in: preferences),
+                    now: data.referenceDate
+                )
+                : nil
+            let representative = data.representativeReading(
+                for: effective, on: day, category: category, preferences: preferences
+            )
+            let apparentRange = effective == .apparent ? day.apparentTemperatureRange : nil
+            let hasSupplemental = Self.hasSupplementalValues(metric: effective, day: day, preferences: preferences)
+
+            builtSections.append(ForecastDetailMetricSectionModel(
+                sectionMetric: sectionMetric,
+                effectiveMetric: effective,
+                samples: samples,
+                chartModel: chartModel,
+                representative: representative,
+                apparentRange: apparentRange,
+                minValue: values.min(),
+                maxValue: values.max(),
+                hasSupplementalValues: hasSupplemental
+            ))
+        }
+
+        let showsOutside: Bool
+        if let primary = category.primaryMetric {
+            if primary.isTemperature {
+                showsOutside = true
+            } else if let primarySection = builtSections.first(where: { $0.sectionMetric == primary }) {
+                showsOutside = !primarySection.samples.isEmpty
+            } else {
+                showsOutside = day.availability(for: primary, preferences: preferences) == .hourly
+                    && !day.samples(for: primary, preferences: preferences).isEmpty
+            }
+        } else {
+            showsOutside = false
+        }
+
+        let provenanceSummary = Self.buildProvenanceSummary(
+            data: data,
+            day: day,
+            category: category,
+            temperatureMetric: temperatureMetric,
+            preferences: preferences,
+            samplesByMetric: samplesByMetric
+        )
+
+        let span = builtSections.contains(where: { $0.effectiveMetric == .apparent && $0.apparentRange != nil })
+            ? apparentTemperatureSpan
+            : nil
+
+        let model = ForecastDetailPageModel(
+            day: day,
+            category: category,
+            temperatureMetric: temperatureMetric,
+            preferences: preferences,
+            historyRevision: date == data.today || temperatureMetric == .apparent ? historyRevision : 0,
+            showsLocationOutsideCard: showsOutside,
+            sections: builtSections,
+            provenanceSummary: provenanceSummary,
+            apparentSpan: span
+        )
+        cachedPageModels[key] = model
+        return model
+    }
+
+    private static func hasSupplementalValues(
+        metric: ForecastDetailMetric,
+        day: ForecastDetailDay,
+        preferences: WeatherPreferences
+    ) -> Bool {
+        switch metric {
+        case .precipitation:
+            return day.times.contains { time in
+                let observed = day.observations[time].map(ForecastDetailReading.observed)
+                let forecast = day.forecastReading(at: time, for: metric) {
+                    metric.formattedValueText(in: $0, preferences: preferences) != nil
+                }
+                guard let reading = (observed?.precipitation.isAvailable == true ? observed : forecast) else { return false }
+                return metric.numericValue(in: reading, preferences: preferences) == nil
+            }
+        case .snow:
+            return day.times.contains { time in
+                guard let forecast = day.forecastReading(at: time, for: metric, matching: {
+                    metric.formattedValueText(in: $0, preferences: preferences) != nil
+                }) else { return false }
+                return metric.numericValue(in: forecast, preferences: preferences) == nil
+            }
+        case .wind:
+            return day.times.contains { time in
+                if let obs = day.observations[time], obs.wind.speed != .unavailable || obs.wind.directionDegrees != nil {
+                    return true
+                }
+                if day.windDirection(at: time) != nil { return true }
+                return day.forecastReading(at: time, for: .wind) { $0.wind.speed != .unavailable } != nil
+            }
+        default:
+            return false
+        }
+    }
+
+    private static func buildProvenanceSummary(
+        data: ForecastDetailData,
+        day: ForecastDetailDay,
+        category: ForecastDetailTopic,
+        temperatureMetric: ForecastDetailMetric,
+        preferences: WeatherPreferences,
+        samplesByMetric: [ForecastDetailMetric: [ForecastDetailSample]]
+    ) -> ForecastDetailProvenanceSummary {
+        var productTitles = Set<String>()
+        var latestFetchedAt: Date?
+
+        func record(_ provenance: DataProvenance) {
+            productTitles.insert(provenance.product.detailTitle)
+            if let existing = latestFetchedAt {
+                if provenance.fetchedAt > existing { latestFetchedAt = provenance.fetchedAt }
+            } else {
+                latestFetchedAt = provenance.fetchedAt
+            }
+        }
+
+        switch category {
+        case .outlook:
+            if let outlook = data.outlook { record(outlook.provenance) }
+        case .lightning:
+            for slot in day.hourly where slot.condition.lightning?.forecastText != nil {
+                record(slot.primaryProvenance)
+            }
+        default:
+            let metrics = category.metrics.map { $0.isTemperature ? temperatureMetric : $0 }
+            if let daily = day.daily {
+                if metrics.contains(.temperature) {
+                    if let p = daily.minTemperature?.provenance { record(p) }
+                    if let p = daily.maxTemperature?.provenance { record(p) }
+                }
+                if metrics.contains(.probability) || category == .conditions {
+                    for p in daily.provenances where p.product == .midTermLandForecast || p.product == .shortTermForecast {
+                        record(p)
+                    }
+                }
+            }
+            if category == .conditions {
+                for slot in day.hourly {
+                    if let p = day.condition(at: slot.validAt).skyProvenance { record(p) }
+                }
+            }
+            for metric in metrics {
+                let samples = samplesByMetric[metric] ?? day.samples(for: metric, preferences: preferences)
+                for sample in samples {
+                    for p in sample.reading.sources(for: metric) { record(p) }
+                }
+                if samples.isEmpty {
+                    for slot in day.hourly {
+                        let reading = ForecastDetailReading.forecast(slot)
+                        if metric.formattedValueText(in: reading, preferences: preferences) != nil {
+                            for p in reading.sources(for: metric) { record(p) }
+                        }
+                    }
+                    for obs in day.observations.values {
+                        let reading = ForecastDetailReading.observed(obs)
+                        if metric.formattedValueText(in: reading, preferences: preferences) != nil {
+                            for p in reading.sources(for: metric) { record(p) }
+                        }
+                    }
+                }
+            }
+        }
+
+        let names = productTitles.isEmpty ? nil : productTitles.sorted().joined(separator: " · ")
+        return ForecastDetailProvenanceSummary(sourceNames: names, latestFetchedAt: latestFetchedAt)
     }
 }

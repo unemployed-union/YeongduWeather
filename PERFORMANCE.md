@@ -1,7 +1,40 @@
 # YeongduWeather 성능 분석 및 개선 보고서
 
 > 작성일: 2026-12-02 (KST)
-> 대상: 메인 화면(`WeatherDashboardView`) 좌우 지역 전환(Horizontal Paging) 및 스크롤 성능
+> 대상: 메인 화면(`WeatherDashboardView`) 및 날짜별 상세 화면(`ForecastDetailView`) 좌우 전환·스크롤 성능
+
+## 날짜별 상세 화면 좌우 스와이프 프레임 병목 최적화 (2026-12-13)
+
+- **기준 및 측정 환경**: 기준 `1eee03c`. macOS 호스트, Xcode 27.2, `iPhone 18 Pro Simulator (iOS 27.0)`의 **Release 빌드**(`XCTAutomationSupport` 제외)에서 동일 10일(단기 4일 밀집 시간별 5종 차트 + 중기 6일) 픽스처로 드래그 단계(`CACurrentMediaTime`), 정착 프레임 간격(`CADisplayLink`), 메모리(`task_vm_info.phys_footprint`), `xcrun xctrace --template 'Time Profiler'`(스와이프 구간 3.5~12.0s)를 전후 동일 조건으로 실측했다.
+- **실측으로 특정한 실제 병목 원인**
+  1. **SwiftUI `Animatable` + `.offset(x:)` 및 `CGDrawingLayer` 픽셀별 CPU 재래스터화**: 기존 `ForecastPresentedOffset: Animatable`이 정착 매 프레임 메인 스레드에서 `body`와 `.onChange(of: x)`를 실행했고, 드래그·정착 중 `ZStack.offset(x:)`가 `_UIHostingView.layoutSubviews()`(33.3%), `AG::Graph::UpdateStack::update()`(42.5%), `weatherChartScrubbing` `GeometryReader` 및 `CGDrawingLayer.draw(in:)` / `CABackingStoreUpdate_`(24.3%)를 매 프레임 유발했다. (중간 검증에서 바깥 `UIScrollView`를 써도 `_UIScrollViewScrollObserver`를 통해 `_UIHostingView`가 매 픽셀 `CGDrawingLayer`를 잘라 재래스터화함이 `Time Profiler`로 확인되었다.)
+  2. **화면 밖 차트 일괄 동기 생성 & 3페이지 고정 윈도우**: 비지연 `VStack` + `.fixedSize`로 3페이지 × 5~7개 `Chart`를 모두 즉시 생성해 초기 마운트 `2,633.82ms`, `내일→모레` 등 신규 이웃 진입 시 `143~153ms` 스파이크가 발생했고, 3페이지 초과 시 `오늘`이 파기되어 왕복 시 재구성되었다.
+  3. **중복 데이터 계산 및 `selectedDay` 광역 무효화**: `selectedDay` 변경 시 `ForecastDetailView.body` 전체가 재평가되며 `supports()`(13개 주제 × 11일), `dateOptions.filter`, `apparentTemperatureSpan`, `collectedProvenances`, 접힌 `DisclosureGroup` 행 계산이 반복되었다.
+- **적용한 최적화**
+  - **페이징 엔진 교체 (`ForecastPagingViewController`)**: 바깥 `UIScrollView`와 SwiftUI `Animatable` 오프셋을 제거하고 일반 `UIView` 스테이지(`stageView`)의 `CALayer.transform`(`CATransaction` 비활성화) + `UIPanGestureRecognizer`(1.6배 수평 판정·차트 플롯 양보) + `UIViewPropertyAnimator`(기존 `ForecastDaySwipe.settling` 곡선·중단 가능·방향 반전·가장자리 저항 유지)로 교체했다.
+  - **최대 5페이지 LRU `UIHostingController` 풀 & 유휴 이웃 프리워밍**: `active ± 1`을 보호하면서 최근 방문 최대 5페이지를 재사용하고, 미방문 이웃은 정착 완료 후 다음 런루프 턴에 1개씩 순차 프리워밍(드래그로 즉시 진입 시 즉각 마운트)한다.
+  - **정적 `Chart` Metal 텍스처 캐싱 (`ForecastDetailChart`)**: 순수 정적 벡터 `Chart` 계층에만 원본 Retina 해상도 `.drawingGroup()`을 적용하고 `conditionIcons`, `ForecastDetailSelectionGuide`, `ForecastHorizontalPan`, `SpatialTapGesture`를 바깥 `.overlay`로 분리하여 스와이프 및 차트 스크러빙 중 `CGDrawingLayer` CPU 재래스터화를 제거했다. `ForecastPlotFrames` `PreferenceKey`도 제거했다.
+  - **`LazyVStack` 지연 카드 생성 & 사전 계산 캐시 (`ForecastDetailCache` / `ForecastDetailChartModel`)**: 각 페이지 `ScrollView` 본문을 `LazyVStack`으로 전환하고 `ForecastSupplementalDisclosure`는 펼칠 때만 24시간 행을 계산한다. `ForecastPagerState`로 `selectedDay` 관찰을 상단 `ForecastDateHeader`로 격리하고 `OSSignposter(category: "ForecastDetailPerformance")`를 추가했다.
+- **수정 전후 실측 비교 (Release, iPhone 18 Pro Simulator)**
+
+| 측정 항목 | 수정 전 (`1eee03c`) | 수정 후 | 변화 |
+|---|---:|---:|---:|
+| `tomorrow_to_today` 드래그 평균 / 최대 | `28.17 ms` / `40.36 ms` | **`0.20 ms` / `0.24 ms`** | **141× 단축 (`-99.3%`)** |
+| `cancel_return` 드래그 평균 / 정착 히치(>18.5ms) | `26.92 ms` / `4회` | **`0.17 ms` / `0회`** | **158× 단축 · 히치 0** |
+| `tomorrow_to_day2` 드래그 평균 / 최대 | `29.45 ms` / `42.57 ms` | **`0.16 ms` / `0.20 ms`** | **184× 단축 (`-99.5%`)** |
+| `day2_to_day3` 드래그 평균 / 최대 | `27.42 ms` / `34.30 ms` | **`0.14 ms` / `0.18 ms`** | **196× 단축 (`-99.5%`)** |
+| `short_to_mid` 드래그 평균 / 최대 | `22.90 ms` / `31.41 ms` | **`0.28 ms` / `1.97 ms`** | **82× 단축 (`-98.8%`)** |
+| `roundtrip_20swipes` 드래그 평균 / 최대 | `25.44 ms` / `54.77 ms` | **`0.31 ms` / `1.28 ms`** | **82× 단축 (`-98.8%`)** |
+| `roundtrip_20swipes` 정착 최대 / 총 히치(>18.5ms) | `153.39 ms` / **`94회`** | **`16.67 ms` / `0회`** | **히치 100% 제거** |
+| `apparent_6swipes` 드래그 평균 / 최대 | `6.49 ms` / `21.72 ms` | **`0.31 ms` / `2.29 ms`** | **21× 단축 (`-95.2%`)** |
+| 초기 마운트 (`mount_ms`) | `2,633.82 ms` | **`1,484.75 ms`** | **-43.6%** |
+| 메모리 (`phys_footprint`) 마운트 후 / 스와이프 후 | `64.77 MB` / `72.72 MB` | **`33.78 MB` / `45.39 MB`** | **-47.8% / -37.6%** |
+| `Time Profiler` 활성 CPU 표본 (3.5~12.0s) | `3,657` | **`709`** | **-80.6%** |
+| `Time Profiler` `CGDrawingLayer.draw` / `CABackingStoreUpdate_` | `613` / `889` | **`9` / `14`** | **-98.5% / -98.4%** |
+| `Time Profiler` `_UIHostingView.layoutSubviews` | `1,218` | **`85`** | **-93.0%** |
+| `Time Profiler` `weatherChartScrubbing` / `ForecastDetailView.body` | `42` / `13` | **`0` / `0`** | **완전 제거** |
+
+- **남은 제약 및 실기기 미검증 항목**: 연결된 실기기(`송영우의 iPhone`)가 Offline 상태여서 실기기 60/120Hz ProMotion Animation Hitches, 실제 손가락 터치 연속성, 시트 당겨 닫기 체감 및 실시간 API 응답 중 전환은 미검증 상태다. 최초 방문 이웃 페이지가 화면에 처음 1pt 진입하는 첫 프레임(`today_to_tomorrow` max `65.81ms`, 이후 왕복 `0.20ms`)에는 Metal 텍스처 최초 래스터화 비용이 1회 발생한다.
 
 ## 날짜별 상세 화면의 오늘 복귀 (2026-12-13)
 

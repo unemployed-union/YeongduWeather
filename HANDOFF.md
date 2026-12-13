@@ -1,5 +1,18 @@
 # YeongduWeather 인수인계
 
+## 날짜별 상세 화면 좌우 스와이프 성능 병목 최적화 (2026-12-13 KST)
+
+- **원인 분석**: Release 시뮬레이터 계측과 `Time Profiler` 결과, 드래그·정착 시 프레임 저하의 주원인은 (1) `ForecastPresentedOffset: Animatable` + `.offset(x:)` 및 `CGDrawingLayer`의 가시 영역 크롭 재래스터화(`CABackingStoreUpdate_` 889샘플, `CGDrawingLayer.draw` 613샘플, `_UIHostingView.layoutSubviews` 1,218샘플), (2) 비지연 `VStack` 기반 3페이지 × 5~7개 차트 동기 일괄 생성, (3) `selectedDay` 변경 시 `ForecastDetailView.body` 전체 및 `supports()`·`apparentTemperatureSpan`·`collectedProvenances` 중복 계산, (4) 3페이지 고정 윈도우로 인한 왕복 재구성이었다.
+- **주요 변경**:
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailView.swift`: SwiftUI `Animatable` 오프셋 페이저를 UIKit `ForecastPagingViewController`(`stageView` `CALayer.transform` 직접 이동 + `UIPanGestureRecognizer` + `UIViewPropertyAnimator`, 최대 5페이지 LRU `UIHostingController` 풀, 정착 후 유휴 이웃 프리워밍)로 교체했다. `ForecastPagerState`로 `selectedDay` 관찰을 `ForecastDateHeader`로 격리하고, 페이지 본문을 `LazyVStack`과 지연 확장 `ForecastSupplementalDisclosure`로 전환했다. `OSSignposter(category: "ForecastDetailPerformance")`를 추가했다.
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailChart.swift`: 정적 벡터 `Chart` 계층에만 원본 Retina 해상도 `.drawingGroup()`을 적용하고 `conditionIcons`·`ForecastDetailSelectionGuide`·`ForecastHorizontalPan`·`SpatialTapGesture`를 바깥 `.overlay`로 분리했으며 `ForecastPlotFrames` `PreferenceKey`를 제거했다.
+  - `YeongduWeather/Features/ForecastDetail/ForecastDetailData.swift`: `ForecastDetailChartModel`, `ForecastDetailPageModel`, `ForecastDetailCache`(날짜·지표별 불변 모델 캐시 및 오늘 과거 자료 선택적 무효화)를 추가했다.
+  - `YeongduWeatherTests/WeatherNormalizationAndMergeTests.swift`: `forecastDetailCacheReuseAndSelectiveInvalidation` 단위 테스트 추가.
+- **검증 결과**:
+  - Release 시뮬레이터 계측(`PERFORMANCE.md` 상세): 20회 연속 왕복 드래그 평균 `25.44ms → 0.31ms`(최대 `54.77ms → 1.28ms`), 정착 18.5ms 초과 히치 `94회 → 0회`(최대 `153.39ms → 16.67ms`), 메모리 `72.72MB → 45.39MB`, `Time Profiler` 활성 CPU 표본 `3,657 → 709`(-80.6%), `CGDrawingLayer.draw` `613 → 9`(-98.5%).
+  - 전체 단위 테스트 75건(8개 스위트) 통과, 기기용 무서명 Release 통합 빌드 성공.
+- **미검증 항목**: 연결된 실기기(`송영우의 iPhone`) 오프라인 상태로 실기기 60/120Hz ProMotion Animation Hitches, 실제 손가락 드래그·세로 스크롤·모달 당겨 닫기 체감 및 실시간 API 갱신 중 전환은 실기기 확인이 필요하다.
+
 ## 오늘 복귀 시 차트 이동 및 중복 생성 수정 (2026-12-13 KST)
 
 - `ForecastDetailView.swift`에서 오늘 과거 자료 작업의 수명을 최초 오늘 진입부터 시트 종료까지로 변경했다. 진행 표시는 출처 아래에 두고 페이지 입력에서 분리했다. 오늘 자료 변경 시 오늘과 공통 체감온도 범위에 필요한 페이지만 갱신한다. 기존 날짜 ID, 제스처와 정착 처리를 유지한다.
