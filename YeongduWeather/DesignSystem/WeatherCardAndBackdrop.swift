@@ -1,19 +1,9 @@
 import SwiftUI
 
-private struct WeatherCardTintKey: EnvironmentKey {
-    static let defaultValue: Color? = nil
-}
-
 extension EnvironmentValues {
-    @Entry var usesTranslucentWeatherCards = false
     @Entry var weatherCardPinLine: CGFloat? = nil
     @Entry var weatherCardHasSuccessor = true
     @Entry fileprivate var weatherCardFoldMotion: WeatherCardFoldMotion? = nil
-
-    var weatherCardTint: Color? {
-        get { self[WeatherCardTintKey.self] }
-        set { self[WeatherCardTintKey.self] = newValue }
-    }
 }
 
 /// 날씨 배경 위에서 대비를 유지하는 반투명 카드.
@@ -27,8 +17,6 @@ public struct WeatherCardContainer<Content: View>: View {
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.weatherCardTint) private var tint
-    @Environment(\.usesTranslucentWeatherCards) private var usesTranslucentWeatherCards
     @Environment(\.weatherCardPinLine) private var pinLine
     @Environment(\.weatherCardHasSuccessor) private var hasSuccessor
     @Environment(\.weatherCardFoldMotion) private var rowMotion
@@ -79,8 +67,7 @@ public struct WeatherCardContainer<Content: View>: View {
         }
         .padding(padding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(WeatherCardSurface(motion: motion, reduceTransparency: reduceTransparency, contrast: contrast,
-                                     tint: tint, usesTranslucentMaterial: usesTranslucentWeatherCards))
+        .modifier(WeatherCardSurface(motion: motion, reduceTransparency: reduceTransparency, contrast: contrast))
         .preference(key: WeatherCardTitleBandKey.self, value: motion == nil ? 0 : titleHeight + 2 * padding)
         .modifier(WeatherCardFoldTracking(pinLine: rowMotion == nil ? pinLine : nil, motion: cardMotion,
                                          successorGap: hasSuccessor ? WeatherLayoutTokens.cardSpacing : nil))
@@ -215,25 +202,17 @@ struct WeatherCardFoldFooter: ViewModifier {
     }
 }
 
-private struct WeatherCardFoldShape: InsettableShape {
+private struct WeatherCardFoldShape: Shape {
     let topInset: CGFloat
     var cornerRadius = WeatherLayoutTokens.cardCornerRadius
-    var borderInset: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         let visibleHeight = rect.height - topInset
-        guard visibleHeight > 2 * borderInset else { return Path() }
+        guard visibleHeight > 0 else { return Path() }
         let slice = CGRect(x: rect.minX, y: rect.minY + topInset, width: rect.width, height: visibleHeight)
         let radius = min(cornerRadius, visibleHeight / 2)
         return RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .inset(by: borderInset)
             .path(in: slice)
-    }
-
-    func inset(by amount: CGFloat) -> Self {
-        var shape = self
-        shape.borderInset += amount
-        return shape
     }
 }
 
@@ -241,8 +220,6 @@ private struct WeatherCardSurface: ViewModifier {
     let motion: WeatherCardFoldMotion?
     let reduceTransparency: Bool
     let contrast: ColorSchemeContrast
-    let tint: Color?
-    let usesTranslucentMaterial: Bool
 
     func body(content: Content) -> some View {
         let fold = motion?.fold ?? WeatherCardFold()
@@ -252,29 +229,12 @@ private struct WeatherCardSurface: ViewModifier {
             .contentShape(shape)
             .background {
                 if reduceTransparency {
-                    shape.fill(Color(red: 0.13, green: 0.20, blue: 0.32))
-                } else if usesTranslucentMaterial {
-                    shape.fill(.thinMaterial)
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            shape.fill((tint ?? Color(red: 0.09, green: 0.17, blue: 0.30))
-                                .opacity(contrast == .increased ? 0.50 : 0.23))
-                        }
+                    shape.fill(Color(uiColor: .secondarySystemBackground))
                 } else {
-                    shape.fill(.ultraThinMaterial)
-                        .environment(\.colorScheme, .dark)
-                        .overlay {
-                            shape.fill(tint?.opacity(contrast == .increased ? 0.84 : 0.72)
-                                ?? Color(red: 0.09, green: 0.17, blue: 0.30).opacity(contrast == .increased ? 0.54 : 0.34))
-                        }
+                    // One backdrop for the title and body, clipped to the visible fold.
+                    shape.fill(contrast == .increased ? Material.regular : Material.ultraThin)
+                        .overlay { shape.fill(.white.opacity(contrast == .increased ? 0 : 0.055)) }
                 }
-            }
-            .overlay {
-                shape.strokeBorder(
-                    Color.white.opacity(contrast == .increased ? 0.42 : 0.12),
-                    lineWidth: contrast == .increased ? 1 : 0.5
-                )
-                .allowsHitTesting(false)
             }
             .opacity(fold.opacity)
             .offset(y: fold.surfaceOffset)

@@ -170,7 +170,6 @@ public struct LocationWeatherPageView: View {
                 .frame(maxWidth: .infinity)
             }
             .coordinateSpace(name: WeatherPageScrollSpace.viewport)
-            .environment(\.usesTranslucentWeatherCards, true)
             .overlay(alignment: .top) {
                 if let result = currentResult {
                     ScrollingWeatherHeader(
@@ -443,7 +442,6 @@ public struct WeatherPageContentStack: View {
             }
         }
         .environment(\.weatherCardPinLine, cardPinLine)
-        .environment(\.weatherCardTint, cardTint)
         .sheet(item: $detailRequest) { request in
             ForecastDetailView(request: request, repository: detailRepository)
                 .environment(\.weatherPreferences, preferences)
@@ -463,19 +461,6 @@ public struct WeatherPageContentStack: View {
             presentDetail(request)
         } else {
             detailRequest = request
-        }
-    }
-
-    private var cardTint: Color {
-        let condition = result.freshness.visibleCurrentConditions?.condition
-            ?? result.freshness.upcomingHourlyForecasts.first?.condition
-        switch condition?.representativeSummary {
-        case .clear, .partlyCloudy:
-            return Color(red: 0.16, green: 0.30, blue: 0.50)
-        case .overcast, .snow, .snowFlurry:
-            return Color(red: 0.27, green: 0.32, blue: 0.39)
-        default:
-            return Color(red: 0.17, green: 0.24, blue: 0.36)
         }
     }
 

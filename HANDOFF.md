@@ -1,5 +1,10 @@
 # YeongduWeather 인수인계
 
+## 메인 날씨 카드 재질 (2026-12-14 KST)
+
+- `WeatherDashboardView.swift`의 날씨별 고정 틴트와 재질 분기를 제거했다. `WeatherCardAndBackdrop.swift`의 `WeatherCardSurface`는 외곽선 없이 기존 접힘 도형 안에 ultraThinMaterial과 흰색 5.5%를 적용한다. 대비 증가 시 regularMaterial, 투명도 줄이기 시 시스템 보조 배경을 사용한다. 제목과 본문은 같은 표면에서 함께 사라진다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 75건 통과. `xcodebuild -scheme YeongduWeather -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build` 성공. 화면 비교와 실기기 후속 측정 범위는 PERFORMANCE.md 참조.
+
 ## 날짜별 상세 화면 좌우 스와이프 성능 병목 최적화 (2026-12-13 KST)
 
 - **원인 분석**: Release 시뮬레이터 계측과 `Time Profiler` 결과, 드래그·정착 시 프레임 저하의 주원인은 (1) `ForecastPresentedOffset: Animatable` + `.offset(x:)` 및 `CGDrawingLayer`의 가시 영역 크롭 재래스터화(`CABackingStoreUpdate_` 889샘플, `CGDrawingLayer.draw` 613샘플, `_UIHostingView.layoutSubviews` 1,218샘플), (2) 비지연 `VStack` 기반 3페이지 × 5~7개 차트 동기 일괄 생성, (3) `selectedDay` 변경 시 `ForecastDetailView.body` 전체 및 `supports()`·`apparentTemperatureSpan`·`collectedProvenances` 중복 계산, (4) 3페이지 고정 윈도우로 인한 왕복 재구성이었다.
