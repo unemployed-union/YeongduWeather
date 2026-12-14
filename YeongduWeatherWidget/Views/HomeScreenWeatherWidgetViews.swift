@@ -366,6 +366,9 @@ private struct WidgetHourlyStripRow: View {
 private struct WidgetDailyForecastRows: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
+    private static let rowSpacing: CGFloat = 8
+    private static let temperatureWidth: CGFloat = 34
+
     let days: [DailyForecast]
     let referenceDate: Date
     let temperatureUnit: TemperatureUnit
@@ -382,7 +385,7 @@ private struct WidgetDailyForecastRows: View {
             ForEach(days) { day in
                 let primaryCond = day.afternoon?.condition ?? day.allDayCondition ?? day.morning?.condition
 
-                HStack(spacing: 8) {
+                HStack(spacing: Self.rowSpacing) {
                     Text(WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate))
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.white)
@@ -400,7 +403,7 @@ private struct WidgetDailyForecastRows: View {
                         .font(.system(size: 13, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: 34, alignment: .trailing)
+                        .frame(width: Self.temperatureWidth, alignment: .trailing)
 
                     WidgetCompactTemperatureBar(
                         dayMin: day.minTemperature?.valueCelsius,
@@ -413,7 +416,7 @@ private struct WidgetDailyForecastRows: View {
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(width: 34, alignment: .trailing)
+                        .frame(width: Self.temperatureWidth, alignment: .leading)
                 }
                 .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)

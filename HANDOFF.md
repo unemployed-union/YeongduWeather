@@ -1,4 +1,8 @@
 # YeongduWeather 인수인계
+## 홈 위젯 일별 기온 정렬 (2026-12-14 KST)
+
+- `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 `WidgetDailyForecastRows`에서 34pt 열 두 개를 막대 방향으로 정렬하고 행 간격은 가로 8pt로 통일했다. 기존 최고기온 오른쪽 정렬로 발생한 추가 여백을 없앴다. 트랙과 색상 구간 계산은 유지했다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 통합 빌드 및 75개 테스트 통과. 임시 SwiftUI 샘플에서 행 너비 260·310pt 모두 음수·0·양수 정렬과 잘림 없음 확인. WidgetKit Preview와 실기기 홈 화면 확인은 남아 있다.
 
 ## 메인 날씨 카드 재질 (2026-12-14 KST)
 
