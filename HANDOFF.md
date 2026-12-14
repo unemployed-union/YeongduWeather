@@ -1,5 +1,13 @@
 # YeongduWeather 인수인계
 
+## 10일 예보 카드 가로 정렬 (2026-12-15 KST)
+
+- `YeongduWeather/Features/Dashboard/DailyForecastCardView.swift`의 `DailyHighTemperatureColumn`이 일반 행에서 가장 넓은 최고 기온 표기만큼 공통 열을 잡아 오른쪽에 정렬한다. 열의 상한은 기본 34pt이며 Dynamic Type에 맞춰 확장한다. 카드의 공통 16pt 패딩과 열 사이 9pt 간격을 사용하고, 남은 폭을 기존 Canvas에 넘긴다. 아래의 34pt 고정·왼쪽 정렬 기록을 대체한다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- ARCHS=arm64 test`로 Debug 앱·위젯 통합 빌드 및 테스트 75건 통과.
+- 예시 데이터의 수정 전후를 렌더링해 362pt 카드의 10개 행에서 트랙과 최고 기온이 47px씩 오른쪽으로 확장·이동하고, 왼쪽 영역 픽셀은 동일함을 확인했다. 현재 기온 점은 계산한 좌표와 1px 이내로 일치했다. 288pt 카드에서 음수·두 자릿수·결측과 큰 글자를 비교했다. 접근성 크기 3의 좁은 폭에서 기존 날짜 생략은 변경 전후 동일하다.
+- 임시 예시 데이터 앱의 `DailyCardUITest.testScrollAndOpenDailyForecast`에서 대시보드 스크롤, 다음 날 상세 화면 열기와 닫기 통과.
+- 실기기 및 실시간 기상청 응답 검증은 이번 범위에 포함하지 않았다.
+
 ## README 스크린샷 (2026-12-15 KST)
 
 - `README.md`에 앱 소개, 실행 방법, 대시보드·기온 상세 및 홈·잠금 화면 위젯을 추가했다. 이미지 네 장은 `docs/screenshots/`에 있다. 문서와 이미지 변경만 포함한다.

@@ -8,6 +8,7 @@ public struct DailyForecastCardView: View {
     public let onSelectDate: ((Date) -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.weatherPreferences) private var preferences
 
     public init(
         forecasts: [DailyForecast],
@@ -52,6 +53,9 @@ public struct DailyForecastCardView: View {
     public var body: some View {
         let span = overallTemperatureSpan
         let today = KMACalendar.startOfDayKST(for: referenceDate)
+        let highTemperatureLabels = dynamicTypeSize.isAccessibilitySize ? [] : Set(displayedDays.map {
+            WeatherPresentationFormatter.degreeText($0.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit)
+        }).sorted()
         WeatherCardContainer(
             systemImage: "calendar",
             title: displayedDays.isEmpty ? "일별 예보" : "\(displayedDays.count)일 예보",
@@ -77,7 +81,8 @@ public struct DailyForecastCardView: View {
                             currentTemperatureCelsius: currentTemperatureCelsius,
                             overallSpan: span,
                             referenceDate: referenceDate,
-                            usesStackedAccessibilityLayout: dynamicTypeSize.isAccessibilitySize
+                            usesStackedAccessibilityLayout: dynamicTypeSize.isAccessibilitySize,
+                            highTemperatureLabels: highTemperatureLabels
                         )
                         if let onSelectDate {
                             Button {
@@ -115,8 +120,10 @@ private struct DailyForecastRowView: View {
     let overallSpan: (min: Double, max: Double)?
     let referenceDate: Date
     let usesStackedAccessibilityLayout: Bool
+    let highTemperatureLabels: [String]
 
     @Environment(\.weatherPreferences) private var preferences
+    @ScaledMetric(relativeTo: .body) private var highTemperatureColumnLimit: CGFloat = 34
 
     private var dayTitle: String {
         WeatherPresentationFormatter.dayRowTitleKST(for: day.startOfDayKST, now: referenceDate)
@@ -175,16 +182,29 @@ private struct DailyForecastRowView: View {
                 overallSpan: overallSpan,
                 currentTemperature: isToday ? currentTemperatureCelsius : nil
             )
+            .frame(maxWidth: .infinity)
             .frame(height: 6)
 
-            Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))
-                .font(.body.weight(.medium))
-                .monospacedDigit()
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(width: 34, alignment: .leading)
+            compactHighTemperature
         }
+    }
+
+    private var compactHighTemperature: some View {
+        DailyHighTemperatureColumn(maximumWidth: highTemperatureColumnLimit) {
+            Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: preferences.temperatureUnit))
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+
+            ForEach(highTemperatureLabels, id: \.self) { label in
+                Text(label)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.body.weight(.medium))
+        .monospacedDigit()
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
     }
 
     private var stackedBody: some View {
@@ -257,6 +277,26 @@ private struct DailyForecastRowView: View {
             parts.append("현재 \(WeatherPresentationFormatter.accessibilityDegreeText(currentTemperatureCelsius, unit: preferences.temperatureUnit))")
         }
         return parts.joined(separator: ", ")
+    }
+}
+
+private struct DailyHighTemperatureColumn: Layout {
+    let maximumWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        // Only the first subview is displayed. The others supply the same column width to every row.
+        let widestLabel = subviews.dropFirst().map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let width = min(widestLabel, maximumWidth)
+        let height = subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: CGPoint(x: bounds.midX, y: bounds.midY),
+            anchor: .center,
+            proposal: ProposedViewSize(bounds.size)
+        )
     }
 }
 
