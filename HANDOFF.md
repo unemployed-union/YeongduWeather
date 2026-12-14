@@ -7,8 +7,10 @@
 
 ## 홈 위젯 일별 기온 정렬 (2026-12-14 KST)
 
-- `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 `WidgetDailyForecastRows`에서 34pt 열 두 개를 막대 방향으로 정렬하고 행 간격은 가로 8pt로 통일했다. 기존 최고기온 오른쪽 정렬로 발생한 추가 여백을 없앴다. 트랙과 색상 구간 계산은 유지했다.
-- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 통합 빌드 및 75개 테스트 통과. 임시 SwiftUI 샘플에서 행 너비 260·310pt 모두 음수·0·양수 정렬과 잘림 없음 확인. WidgetKit Preview와 실기기 홈 화면 확인은 남아 있다.
+- `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 `WidgetDailyForecastRows`에서 최저·최고 열 각각의 너비를 해당 열의 표시 문자열 중 가장 넓은 값으로 정한다. 두 열을 trailing에 맞추고 나머지 너비를 공통 트랙에 할당한다. 기존 8pt 간격과 `WidgetCompactTemperatureBar`의 구간 계산 및 스타일을 유지했다. Large 레이아웃을 쓰는 홈 화면 경로에 적용된다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- -only-testing:YeongduWeatherTests/WeatherWidgetTests test`로 앱·위젯 통합 빌드와 관련 테스트 13건 통과.
+- 실제 Large SwiftUI 뷰를 별도 시뮬레이터 앱에서 같은 Mock 값으로 비교했다. 5개 행의 트랙이 모두 456→485px로 늘었고, 최고 기온 끝이 첨부 Apple 날씨 예시처럼 구분선과 같은 정렬 기준에 놓였다. `2°`, `12°`, `-2°`, `-12°`, `0°`에서 잘림·겹침이 없었으며 색 구간의 시작과 길이가 기존 계산과 1px 이내로 일치했다.
+- 후속 확인 범위는 Xcode Widget Preview와 실기기 홈 화면이다. 명령줄에서 WidgetKit 확장을 직접 표시할 수 없었으며 연결된 iPhone의 개발자 모드는 꺼져 있었다.
 
 ## 메인 날씨 카드 재질 (2026-12-14 KST)
 

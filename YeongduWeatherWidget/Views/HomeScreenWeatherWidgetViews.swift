@@ -367,7 +367,6 @@ private struct WidgetDailyForecastRows: View {
     @Environment(\.layoutDirection) private var layoutDirection
 
     private static let rowSpacing: CGFloat = 8
-    private static let temperatureWidth: CGFloat = 34
 
     let days: [DailyForecast]
     let referenceDate: Date
@@ -381,6 +380,9 @@ private struct WidgetDailyForecastRows: View {
     }
 
     var body: some View {
+        let lowLabels = days.map { degreeLabel($0.minTemperature?.valueCelsius) }
+        let highLabels = days.map { degreeLabel($0.maxTemperature?.valueCelsius) }
+
         VStack(spacing: 4) {
             ForEach(days) { day in
                 let primaryCond = day.afternoon?.condition ?? day.allDayCondition ?? day.morning?.condition
@@ -399,29 +401,45 @@ private struct WidgetDailyForecastRows: View {
                     .frame(width: 40)
                     .offset(x: 14 * (layoutDirection == .rightToLeft ? -1 : 1))
 
-                    Text(WeatherPresentationFormatter.degreeText(day.minTemperature?.valueCelsius, unit: temperatureUnit))
-                        .font(.system(size: 13, weight: .medium))
-                        .monospacedDigit()
+                    temperatureColumn(degreeLabel(day.minTemperature?.valueCelsius), labels: lowLabels, weight: .medium)
                         .foregroundStyle(.white.opacity(0.72))
-                        .frame(width: Self.temperatureWidth, alignment: .trailing)
 
                     WidgetCompactTemperatureBar(
                         dayMin: day.minTemperature?.valueCelsius,
                         dayMax: day.maxTemperature?.valueCelsius,
                         overallSpan: overallSpan
                     )
+                    .frame(maxWidth: .infinity)
                     .frame(height: 4)
 
-                    Text(WeatherPresentationFormatter.degreeText(day.maxTemperature?.valueCelsius, unit: temperatureUnit))
-                        .font(.system(size: 13, weight: .semibold))
-                        .monospacedDigit()
+                    temperatureColumn(degreeLabel(day.maxTemperature?.valueCelsius), labels: highLabels, weight: .semibold)
                         .foregroundStyle(.white)
-                        .frame(width: Self.temperatureWidth, alignment: .leading)
                 }
                 .frame(maxHeight: .infinity)
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    private func degreeLabel(_ celsius: Double?) -> String {
+        WeatherPresentationFormatter.degreeText(celsius, unit: temperatureUnit)
+    }
+
+    private func temperatureColumn(_ label: String, labels: [String], weight: Font.Weight) -> some View {
+        // Measure the widest formatted value in this column using the display font.
+        ZStack(alignment: .trailing) {
+            ForEach(labels.indices, id: \.self) { index in
+                Text(labels[index])
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay(alignment: .trailing) {
+            Text(label)
+        }
+        .font(.system(size: 13, weight: weight))
+        .monospacedDigit()
+        .fixedSize(horizontal: true, vertical: false)
     }
 }
 
