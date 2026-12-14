@@ -100,7 +100,7 @@ public struct WeatherCardContainer<Content: View>: View {
                     .background(Capsule().fill(Color.white.opacity(0.16)))
             }
         }
-        .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.86))
+        .foregroundStyle(.white.opacity(contrast == .increased ? 1 : 0.72))
     }
 }
 
@@ -230,16 +230,63 @@ private struct WeatherCardSurface: ViewModifier {
             .background {
                 if reduceTransparency {
                     shape.fill(Color(uiColor: .secondarySystemBackground))
+                } else if contrast == .increased {
+                    shape.fill(Material.regular)
                 } else {
-                    // One backdrop for the title and body, clipped to the visible fold.
-                    shape.fill(contrast == .increased ? Material.regular : Material.ultraThin)
-                        .overlay { shape.fill(.white.opacity(contrast == .increased ? 0 : 0.055)) }
+                    Color.clear.anchorPreference(key: WeatherCardWindows.self, value: .bounds) { bounds in
+                        fold.opacity > 0 ? [WeatherCardWindow(bounds: bounds, inset: fold.topInset, opacity: fold.opacity)] : []
+                    }
                 }
             }
             .opacity(fold.opacity)
             .offset(y: fold.surfaceOffset)
             .allowsHitTesting(fold.visibleHeight != 0 && !fold.isBeingCovered)
             .accessibilityHidden(fold.visibleHeight == 0 || fold.isBeingCovered)
+    }
+}
+
+private struct WeatherCardWindow {
+    let bounds: Anchor<CGRect>
+    let inset: CGFloat
+    let opacity: Double
+}
+
+private struct WeatherCardWindows: PreferenceKey {
+    static let defaultValue: [WeatherCardWindow] = []
+    static func reduce(value: inout [WeatherCardWindow], nextValue: () -> [WeatherCardWindow]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+
+extension View {
+    // Blur the sky before masking. Overlapping cards share one surface and one tint.
+    func weatherCardBackdrop(_ sky: WeatherBackdrop) -> some View {
+        backgroundPreferenceValue(WeatherCardWindows.self) { windows in
+            sky.overlay {
+                if !windows.isEmpty {
+                    sky.blur(radius: 14)
+                        .overlay(Color.white.opacity(0.05))
+                        .mask {
+                            GeometryReader { proxy in
+                                let viewport = CGRect(origin: .zero, size: proxy.size)
+                                let visible = windows.compactMap { window -> (Path, Double)? in
+                                    let rect = proxy[window.bounds]
+                                    guard rect.intersects(viewport) else { return nil }
+                                    return (WeatherCardFoldShape(topInset: window.inset).path(in: rect), window.opacity)
+                                }
+                                Canvas { context, _ in
+                                    for (path, opacity) in visible {
+                                        context.fill(path, with: .color(.white.opacity(opacity)))
+                                    }
+                                }
+                            }
+                        }
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
     }
 }
 

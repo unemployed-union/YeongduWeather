@@ -42,13 +42,13 @@ public struct WeatherDashboardView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea(.container, edges: .bottom)
         }
-        .background {
+        .weatherCardBackdrop(
             WeatherBackdrop(
                 condition: activeCondition,
                 clock: viewModel.clock,
                 isVisible: !viewModel.isLocationsSheetPresented && viewModel.dashboardDetailRequest == nil
             )
-        }
+        )
         .overlay(alignment: .bottom) {
             DashboardBottomNavigationBar(
                 pages: pages,

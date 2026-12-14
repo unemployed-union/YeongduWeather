@@ -1,4 +1,10 @@
 # YeongduWeather 인수인계
+
+## 메인 카드 배경 합성 (2026-12-14 KST)
+
+- 아래 기존 재질 기록을 대체한다. `WeatherDashboardView.swift`에서 `WeatherCardAndBackdrop.swift`의 weatherCardBackdrop을 적용한다. 일반 모드에서는 동일한 날씨 하늘을 한 겹 더 그려 14pt 블러와 흰색 5%를 한 번 적용하고 접힘 도형·불투명도로 마스킹한다. 제목 72%. 대비 증가와 투명도 줄이기는 기존 분기 유지. 불투명 블러 실험은 시뮬레이터에서 어두운 띠가 생겨 제외했다.
+- 아래 위젯 단계의 Debug test 75건 통과, 기존 재질 단계의 Release build 성공. 별도 Mock 시뮬레이터 GlassTests.testCards에서 낮·밤, 구름, 비, 2열 겹침과 지역 전환 확인. 동일 위치 카드 안쪽 HSV 채도는 낮 44→62%, 밤 33→58%. 다음 확인 대상은 실기기에서 추가 하늘 렌더링과 스크롤 마스크의 GPU 비용 및 빠른 드래그 동기화다.
+
 ## 홈 위젯 일별 기온 정렬 (2026-12-14 KST)
 
 - `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 `WidgetDailyForecastRows`에서 34pt 열 두 개를 막대 방향으로 정렬하고 행 간격은 가로 8pt로 통일했다. 기존 최고기온 오른쪽 정렬로 발생한 추가 여백을 없앴다. 트랙과 색상 구간 계산은 유지했다.
