@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## README 스크린샷 (2026-12-15 KST)
+
+- `README.md`에 앱 소개, 실행 방법, 대시보드·기온 상세 및 홈·잠금 화면 위젯을 추가했다. 이미지 네 장은 `docs/screenshots/`에 있다. 문서와 이미지 변경만 포함한다.
+- `xcodebuild -project YeongduWeather.xcodeproj -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' CODE_SIGN_IDENTITY=- build`로 원본 앱·위젯 통합 빌드 성공. iPhone 18 Pro (iOS 27.0)의 임시 캡처 빌드에서 기존 앱·위젯 SwiftUI 뷰를 예시 데이터로 렌더링하고 `xcrun simctl io booted screenshot`으로 캡처했다.
+- 후속 확인 범위는 실기기 홈·잠금 화면에서 WidgetKit 배치와 갱신 확인이다. 실시간 API와 실기기는 이번 문서 작업에서 검증 범위에 포함하지 않았다.
+
 ## 메인 카드 배경 합성 (2026-12-14 KST)
 
 - 아래 기존 재질 기록을 대체한다. `WeatherDashboardView.swift`에서 `WeatherCardAndBackdrop.swift`의 weatherCardBackdrop을 적용한다. 일반 모드에서는 동일한 날씨 하늘을 한 겹 더 그려 14pt 블러와 흰색 5%를 한 번 적용하고 접힘 도형·불투명도로 마스킹한다. 제목 72%. 대비 증가와 투명도 줄이기는 기존 분기 유지. 불투명 블러 실험은 시뮬레이터에서 어두운 띠가 생겨 제외했다.
