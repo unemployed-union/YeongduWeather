@@ -1,7 +1,8 @@
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
-	classes = {};
+	classes = {
+	};
 	objectVersion = 56;
 	objects = {
 
@@ -13,15 +14,9 @@
 		F79100000000000000000002 /* AirQualityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79000000000000000000002 /* AirQualityView.swift */; };
 		F79100000000000000000003 /* AirKoreaSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79000000000000000000003 /* AirKoreaSettingsView.swift */; };
 		F79200000000000000000004 /* AirKoreaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F79000000000000000000004 /* AirKoreaTests.swift */; };
-		F73000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
-		F72000000000000000000003 /* ForecastDetailChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000003 /* ForecastDetailChart.swift */; };
-		F72000000000000000000002 /* ForecastDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000002 /* ForecastDetailView.swift */; };
-		F72000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
 		A10000000000000000000004 /* YeongduWeatherApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* YeongduWeatherApp.swift */; };
 		A10000000000000000000005 /* YeongduWeatherWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* YeongduWeatherWidget.swift */; };
 		A10000000000000000000006 /* YeongduWeatherWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* YeongduWeatherWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-
-		/* App Sources */
 		B30000000000000000000001 /* GridCoordinate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* GridCoordinate.swift */; };
 		B30000000000000000000002 /* MidTermRegionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* MidTermRegionCatalog.swift */; };
 		B30000000000000000000003 /* KMACalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* KMACalendar.swift */; };
@@ -37,29 +32,6 @@
 		B3000000000000000000000D /* WeatherCachePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000D /* WeatherCachePolicy.swift */; };
 		B3000000000000000000000E /* WeatherGatewayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000E /* WeatherGatewayClient.swift */; };
 		B3000000000000000000000F /* WeatherRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000F /* WeatherRepository.swift */; };
-		C30000000000000000000001 /* CoreLocationWeatherProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000001 /* CoreLocationWeatherProvider.swift */; };
-		C30000000000000000000002 /* DomesticLocationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* DomesticLocationCatalog.swift */; };
-		C30000000000000000000003 /* SavedLocationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* SavedLocationsStore.swift */; };
-		C30000000000000000000004 /* WeatherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* WeatherTheme.swift */; };
-		C30000000000000000000005 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
-		C30000000000000000000006 /* WeatherCardAndBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* WeatherCardAndBackdrop.swift */; };
-		C30000000000000000000101 /* WeatherBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000101 /* WeatherBackdrop.swift */; };
-		C30000000000000000000007 /* WeatherAppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000007 /* WeatherAppViewModel.swift */; };
-		C30000000000000000000008 /* WeatherHeroHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000008 /* WeatherHeroHeaderView.swift */; };
-		C30000000000000000000009 /* HourlyForecastStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000009 /* HourlyForecastStripView.swift */; };
-		C3000000000000000000000A /* DailyForecastCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000A /* DailyForecastCardView.swift */; };
-		C3000000000000000000000B /* WeatherMetricsGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000B /* WeatherMetricsGridView.swift */; };
-		C3000000000000000000000C /* WeatherDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000C /* WeatherDashboardView.swift */; };
-		C3000000000000000000000D /* LocationsManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000D /* LocationsManagementView.swift */; };
-		C3000000000000000000000E /* WeatherPreviewFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000E /* WeatherPreviewFixtures.swift */; };
-		D30000000000000000000001 /* WeatherDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* WeatherDeepLink.swift */; };
-		D30000000000000000000002 /* WeatherWidgetConfigurationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */; };
-		D30000000000000000000003 /* WidgetReloadNotifying.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000008 /* WidgetReloadNotifying.swift */; };
-		E30000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
-		E30000000000000000000002 /* WeatherSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* WeatherSettingsView.swift */; };
-		E30000000000000000000003 /* WeatherBackgroundRefreshManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */; };
-
-		/* Widget Sources */
 		B40000000000000000000001 /* GridCoordinate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* GridCoordinate.swift */; };
 		B40000000000000000000002 /* MidTermRegionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* MidTermRegionCatalog.swift */; };
 		B40000000000000000000003 /* KMACalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* KMACalendar.swift */; };
@@ -75,20 +47,6 @@
 		B4000000000000000000000D /* WeatherCachePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000D /* WeatherCachePolicy.swift */; };
 		B4000000000000000000000E /* WeatherGatewayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000E /* WeatherGatewayClient.swift */; };
 		B4000000000000000000000F /* WeatherRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1000000000000000000000F /* WeatherRepository.swift */; };
-		D40000000000000000000001 /* DomesticLocationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* DomesticLocationCatalog.swift */; };
-		D40000000000000000000002 /* SavedLocationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* SavedLocationsStore.swift */; };
-		D40000000000000000000003 /* WeatherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* WeatherTheme.swift */; };
-		D40000000000000000000004 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
-		D40000000000000000000005 /* WeatherDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* WeatherDeepLink.swift */; };
-		D40000000000000000000006 /* WeatherWidgetConfigurationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */; };
-		D40000000000000000000007 /* WeatherWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000006 /* WeatherWidgetEntry.swift */; };
-		D40000000000000000000008 /* WeatherWidgetTimelineAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000007 /* WeatherWidgetTimelineAssembler.swift */; };
-		D40000000000000000000009 /* WeatherWidgetTimelineProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000009 /* WeatherWidgetTimelineProvider.swift */; };
-		D4000000000000000000000A /* HomeScreenWeatherWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000A /* HomeScreenWeatherWidgetViews.swift */; };
-		D4000000000000000000000B /* LockScreenWeatherWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000B /* LockScreenWeatherWidgetViews.swift */; };
-		E40000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
-
-		/* Unit Test Sources */
 		B50000000000000000000001 /* GridCoordinate.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001 /* GridCoordinate.swift */; };
 		B50000000000000000000002 /* MidTermRegionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002 /* MidTermRegionCatalog.swift */; };
 		B50000000000000000000003 /* KMACalendar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003 /* KMACalendar.swift */; };
@@ -109,6 +67,21 @@
 		B50000000000000000000012 /* KMABaseTimeAndBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* KMABaseTimeAndBoundaryTests.swift */; };
 		B50000000000000000000013 /* WeatherNormalizationAndMergeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000013 /* WeatherNormalizationAndMergeTests.swift */; };
 		B50000000000000000000014 /* WeatherRepositoryAndCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000014 /* WeatherRepositoryAndCacheTests.swift */; };
+		C30000000000000000000001 /* CoreLocationWeatherProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000001 /* CoreLocationWeatherProvider.swift */; };
+		C30000000000000000000002 /* DomesticLocationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* DomesticLocationCatalog.swift */; };
+		C30000000000000000000003 /* SavedLocationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* SavedLocationsStore.swift */; };
+		C30000000000000000000004 /* WeatherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* WeatherTheme.swift */; };
+		C30000000000000000000005 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
+		C30000000000000000000006 /* WeatherCardAndBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000006 /* WeatherCardAndBackdrop.swift */; };
+		C30000000000000000000007 /* WeatherAppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000007 /* WeatherAppViewModel.swift */; };
+		C30000000000000000000008 /* WeatherHeroHeaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000008 /* WeatherHeroHeaderView.swift */; };
+		C30000000000000000000009 /* HourlyForecastStripView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000009 /* HourlyForecastStripView.swift */; };
+		C3000000000000000000000A /* DailyForecastCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000A /* DailyForecastCardView.swift */; };
+		C3000000000000000000000B /* WeatherMetricsGridView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000B /* WeatherMetricsGridView.swift */; };
+		C3000000000000000000000C /* WeatherDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000C /* WeatherDashboardView.swift */; };
+		C3000000000000000000000D /* LocationsManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000D /* LocationsManagementView.swift */; };
+		C3000000000000000000000E /* WeatherPreviewFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000E /* WeatherPreviewFixtures.swift */; };
+		C30000000000000000000101 /* WeatherBackdrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000101 /* WeatherBackdrop.swift */; };
 		C50000000000000000000001 /* CoreLocationWeatherProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000001 /* CoreLocationWeatherProvider.swift */; };
 		C50000000000000000000002 /* DomesticLocationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* DomesticLocationCatalog.swift */; };
 		C50000000000000000000003 /* SavedLocationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* SavedLocationsStore.swift */; };
@@ -116,14 +89,36 @@
 		C50000000000000000000005 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
 		C50000000000000000000007 /* WeatherAppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000007 /* WeatherAppViewModel.swift */; };
 		C5000000000000000000000F /* LocationsAndDashboardViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000000000000000000000F /* LocationsAndDashboardViewModelTests.swift */; };
+		D30000000000000000000001 /* WeatherDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* WeatherDeepLink.swift */; };
+		D30000000000000000000002 /* WeatherWidgetConfigurationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */; };
+		D30000000000000000000003 /* WidgetReloadNotifying.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000008 /* WidgetReloadNotifying.swift */; };
+		D40000000000000000000001 /* DomesticLocationCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000002 /* DomesticLocationCatalog.swift */; };
+		D40000000000000000000002 /* SavedLocationsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* SavedLocationsStore.swift */; };
+		D40000000000000000000003 /* WeatherTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* WeatherTheme.swift */; };
+		D40000000000000000000004 /* WeatherPresentationFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000005 /* WeatherPresentationFormatter.swift */; };
+		D40000000000000000000005 /* WeatherDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* WeatherDeepLink.swift */; };
+		D40000000000000000000006 /* WeatherWidgetConfigurationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */; };
+		D40000000000000000000007 /* WeatherWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000006 /* WeatherWidgetEntry.swift */; };
+		D40000000000000000000008 /* WeatherWidgetTimelineAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000007 /* WeatherWidgetTimelineAssembler.swift */; };
+		D40000000000000000000009 /* WeatherWidgetTimelineProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000009 /* WeatherWidgetTimelineProvider.swift */; };
+		D4000000000000000000000A /* HomeScreenWeatherWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000A /* HomeScreenWeatherWidgetViews.swift */; };
+		D4000000000000000000000B /* LockScreenWeatherWidgetViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000B /* LockScreenWeatherWidgetViews.swift */; };
 		D50000000000000000000001 /* WeatherDeepLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000004 /* WeatherDeepLink.swift */; };
 		D50000000000000000000002 /* WeatherWidgetConfigurationIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */; };
 		D50000000000000000000003 /* WeatherWidgetEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000006 /* WeatherWidgetEntry.swift */; };
 		D50000000000000000000004 /* WeatherWidgetTimelineAssembler.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000007 /* WeatherWidgetTimelineAssembler.swift */; };
 		D50000000000000000000005 /* WidgetReloadNotifying.swift in Sources */ = {isa = PBXBuildFile; fileRef = D10000000000000000000008 /* WidgetReloadNotifying.swift */; };
 		D50000000000000000000006 /* WeatherWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1000000000000000000000C /* WeatherWidgetTests.swift */; };
+		E30000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
+		E30000000000000000000002 /* WeatherSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002 /* WeatherSettingsView.swift */; };
+		E30000000000000000000003 /* WeatherBackgroundRefreshManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */; };
+		E40000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
 		E50000000000000000000001 /* WeatherPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* WeatherPreferences.swift */; };
 		E50000000000000000000003 /* WeatherBackgroundRefreshManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */; };
+		F72000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
+		F72000000000000000000002 /* ForecastDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000002 /* ForecastDetailView.swift */; };
+		F72000000000000000000003 /* ForecastDetailChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000003 /* ForecastDetailChart.swift */; };
+		F73000000000000000000001 /* ForecastDetailData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71000000000000000000001 /* ForecastDetailData.swift */; };
 		FA1000000000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = FA1000000000000000000002 /* Assets.xcassets */; };
 		FA2000000000000000000002 /* KMAForecastLocations.tsv in Resources */ = {isa = PBXBuildFile; fileRef = FA2000000000000000000001 /* KMAForecastLocations.tsv */; };
 		FA2000000000000000000003 /* KMAForecastLocations.tsv in Resources */ = {isa = PBXBuildFile; fileRef = FA2000000000000000000001 /* KMAForecastLocations.tsv */; };
@@ -146,7 +141,9 @@
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
-			files = (A10000000000000000000006 /* YeongduWeatherWidget.appex in Embed App Extensions */, );
+			files = (
+				A10000000000000000000006 /* YeongduWeatherWidget.appex in Embed App Extensions */,
+			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -158,16 +155,11 @@
 		F79000000000000000000002 /* AirQualityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirQualityView.swift; sourceTree = "<group>"; };
 		F79000000000000000000003 /* AirKoreaSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirKoreaSettingsView.swift; sourceTree = "<group>"; };
 		F79000000000000000000004 /* AirKoreaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AirKoreaTests.swift; sourceTree = "<group>"; };
-		F71000000000000000000003 /* ForecastDetailChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailChart.swift; sourceTree = "<group>"; };
-		F71000000000000000000002 /* ForecastDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailView.swift; sourceTree = "<group>"; };
-		F71000000000000000000001 /* ForecastDetailData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailData.swift; sourceTree = "<group>"; };
 		A10000000000000000000001 /* YeongduWeatherApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YeongduWeatherApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* YeongduWeatherWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YeongduWeatherWidget.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000007 /* YeongduWeather.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = YeongduWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000008 /* YeongduWeatherWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = YeongduWeatherWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		B60000000000000000000001 /* YeongduWeatherTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = YeongduWeatherTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-
 		B10000000000000000000001 /* GridCoordinate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GridCoordinate.swift; sourceTree = "<group>"; };
 		B10000000000000000000002 /* MidTermRegionCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MidTermRegionCatalog.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 /* KMACalendar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KMACalendar.swift; sourceTree = "<group>"; };
@@ -188,14 +180,13 @@
 		B10000000000000000000012 /* KMABaseTimeAndBoundaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KMABaseTimeAndBoundaryTests.swift; sourceTree = "<group>"; };
 		B10000000000000000000013 /* WeatherNormalizationAndMergeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherNormalizationAndMergeTests.swift; sourceTree = "<group>"; };
 		B10000000000000000000014 /* WeatherRepositoryAndCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherRepositoryAndCacheTests.swift; sourceTree = "<group>"; };
-
+		B60000000000000000000001 /* YeongduWeatherTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = YeongduWeatherTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000000000000000000001 /* CoreLocationWeatherProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreLocationWeatherProvider.swift; sourceTree = "<group>"; };
 		C10000000000000000000002 /* DomesticLocationCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DomesticLocationCatalog.swift; sourceTree = "<group>"; };
 		C10000000000000000000003 /* SavedLocationsStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedLocationsStore.swift; sourceTree = "<group>"; };
 		C10000000000000000000004 /* WeatherTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherTheme.swift; sourceTree = "<group>"; };
 		C10000000000000000000005 /* WeatherPresentationFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherPresentationFormatter.swift; sourceTree = "<group>"; };
 		C10000000000000000000006 /* WeatherCardAndBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherCardAndBackdrop.swift; sourceTree = "<group>"; };
-		C10000000000000000000101 /* WeatherBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherBackdrop.swift; sourceTree = "<group>"; };
 		C10000000000000000000007 /* WeatherAppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherAppViewModel.swift; sourceTree = "<group>"; };
 		C10000000000000000000008 /* WeatherHeroHeaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherHeroHeaderView.swift; sourceTree = "<group>"; };
 		C10000000000000000000009 /* HourlyForecastStripView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HourlyForecastStripView.swift; sourceTree = "<group>"; };
@@ -205,7 +196,7 @@
 		C1000000000000000000000D /* LocationsManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationsManagementView.swift; sourceTree = "<group>"; };
 		C1000000000000000000000E /* WeatherPreviewFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherPreviewFixtures.swift; sourceTree = "<group>"; };
 		C1000000000000000000000F /* LocationsAndDashboardViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationsAndDashboardViewModelTests.swift; sourceTree = "<group>"; };
-
+		C10000000000000000000101 /* WeatherBackdrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherBackdrop.swift; sourceTree = "<group>"; };
 		D10000000000000000000001 /* YeongduWeather.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YeongduWeather.entitlements; sourceTree = "<group>"; };
 		D10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		D10000000000000000000003 /* YeongduWeatherWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = YeongduWeatherWidget.entitlements; sourceTree = "<group>"; };
@@ -221,6 +212,9 @@
 		E10000000000000000000001 /* WeatherPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherPreferences.swift; sourceTree = "<group>"; };
 		E10000000000000000000002 /* WeatherSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherSettingsView.swift; sourceTree = "<group>"; };
 		E10000000000000000000003 /* WeatherBackgroundRefreshManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WeatherBackgroundRefreshManager.swift; sourceTree = "<group>"; };
+		F71000000000000000000001 /* ForecastDetailData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailData.swift; sourceTree = "<group>"; };
+		F71000000000000000000002 /* ForecastDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailView.swift; sourceTree = "<group>"; };
+		F71000000000000000000003 /* ForecastDetailChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastDetailChart.swift; sourceTree = "<group>"; };
 		FA1000000000000000000002 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		FA2000000000000000000001 /* KMAForecastLocations.tsv */ = {isa = PBXFileReference; lastKnownFileType = text; path = KMAForecastLocations.tsv; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -233,16 +227,6 @@
 				F79000000000000000000003 /* AirKoreaSettingsView.swift */,
 			);
 			path = AirQuality;
-			sourceTree = "<group>";
-		};
-		F74000000000000000000001 /* ForecastDetail */ = {
-			isa = PBXGroup;
-			children = (
-				F71000000000000000000001 /* ForecastDetailData.swift */,
-				F71000000000000000000002 /* ForecastDetailView.swift */,
-				F71000000000000000000003 /* ForecastDetailChart.swift */,
-			);
-			path = ForecastDetail;
 			sourceTree = "<group>";
 		};
 		A10000000000000000000009 = {
@@ -296,7 +280,9 @@
 		};
 		A1000000000000000000000D /* App */ = {
 			isa = PBXGroup;
-			children = (A10000000000000000000001 /* YeongduWeatherApp.swift */, );
+			children = (
+				A10000000000000000000001 /* YeongduWeatherApp.swift */,
+			);
 			path = App;
 			sourceTree = "<group>";
 		};
@@ -325,7 +311,9 @@
 		};
 		B20000000000000000000003 /* Time */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000003 /* KMACalendar.swift */, );
+			children = (
+				B10000000000000000000003 /* KMACalendar.swift */,
+			);
 			path = Time;
 			sourceTree = "<group>";
 		};
@@ -341,7 +329,9 @@
 		};
 		B20000000000000000000005 /* Storage */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000006 /* WeatherSnapshotStore.swift */, );
+			children = (
+				B10000000000000000000006 /* WeatherSnapshotStore.swift */,
+			);
 			path = Storage;
 			sourceTree = "<group>";
 		};
@@ -360,37 +350,49 @@
 		};
 		B20000000000000000000007 /* Schedule */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000007 /* KMABaseTimeCalculator.swift */, );
+			children = (
+				B10000000000000000000007 /* KMABaseTimeCalculator.swift */,
+			);
 			path = Schedule;
 			sourceTree = "<group>";
 		};
 		B20000000000000000000008 /* Security */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000008 /* KMAAuthAndRedaction.swift */, );
+			children = (
+				B10000000000000000000008 /* KMAAuthAndRedaction.swift */,
+			);
 			path = Security;
 			sourceTree = "<group>";
 		};
 		B20000000000000000000009 /* Parsing */ = {
 			isa = PBXGroup;
-			children = (B10000000000000000000009 /* KMAResponseParser.swift */, );
+			children = (
+				B10000000000000000000009 /* KMAResponseParser.swift */,
+			);
 			path = Parsing;
 			sourceTree = "<group>";
 		};
 		B2000000000000000000000A /* Normalization */ = {
 			isa = PBXGroup;
-			children = (B1000000000000000000000A /* KMAWeatherNormalizer.swift */, );
+			children = (
+				B1000000000000000000000A /* KMAWeatherNormalizer.swift */,
+			);
 			path = Normalization;
 			sourceTree = "<group>";
 		};
 		B2000000000000000000000B /* Client */ = {
 			isa = PBXGroup;
-			children = (B1000000000000000000000B /* KMAWeatherGatewayEngine.swift */, );
+			children = (
+				B1000000000000000000000B /* KMAWeatherGatewayEngine.swift */,
+			);
 			path = Client;
 			sourceTree = "<group>";
 		};
 		B2000000000000000000000C /* Mock */ = {
 			isa = PBXGroup;
-			children = (B1000000000000000000000C /* KMAMockDataProvider.swift */, );
+			children = (
+				B1000000000000000000000C /* KMAMockDataProvider.swift */,
+			);
 			path = Mock;
 			sourceTree = "<group>";
 		};
@@ -457,12 +459,6 @@
 			path = Features;
 			sourceTree = "<group>";
 		};
-		E20000000000000000000001 /* Settings */ = {
-			isa = PBXGroup;
-			children = (E10000000000000000000002 /* WeatherSettingsView.swift */, );
-			path = Settings;
-			sourceTree = "<group>";
-		};
 		C20000000000000000000004 /* Dashboard */ = {
 			isa = PBXGroup;
 			children = (
@@ -478,25 +474,33 @@
 		};
 		C20000000000000000000005 /* Locations */ = {
 			isa = PBXGroup;
-			children = (C1000000000000000000000D /* LocationsManagementView.swift */, );
+			children = (
+				C1000000000000000000000D /* LocationsManagementView.swift */,
+			);
 			path = Locations;
 			sourceTree = "<group>";
 		};
 		C20000000000000000000006 /* PreviewSupport */ = {
 			isa = PBXGroup;
-			children = (C1000000000000000000000E /* WeatherPreviewFixtures.swift */, );
+			children = (
+				C1000000000000000000000E /* WeatherPreviewFixtures.swift */,
+			);
 			path = PreviewSupport;
 			sourceTree = "<group>";
 		};
 		D20000000000000000000001 /* DeepLink */ = {
 			isa = PBXGroup;
-			children = (D10000000000000000000004 /* WeatherDeepLink.swift */, );
+			children = (
+				D10000000000000000000004 /* WeatherDeepLink.swift */,
+			);
 			path = DeepLink;
 			sourceTree = "<group>";
 		};
 		D20000000000000000000002 /* Intents */ = {
 			isa = PBXGroup;
-			children = (D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */, );
+			children = (
+				D10000000000000000000005 /* WeatherWidgetConfigurationIntent.swift */,
+			);
 			path = Intents;
 			sourceTree = "<group>";
 		};
@@ -519,19 +523,40 @@
 			path = Views;
 			sourceTree = "<group>";
 		};
+		E20000000000000000000001 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				E10000000000000000000002 /* WeatherSettingsView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		F74000000000000000000001 /* ForecastDetail */ = {
+			isa = PBXGroup;
+			children = (
+				F71000000000000000000001 /* ForecastDetailData.swift */,
+				F71000000000000000000002 /* ForecastDetailView.swift */,
+				F71000000000000000000003 /* ForecastDetailChart.swift */,
+			);
+			path = ForecastDetail;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
 		A10000000000000000000010 /* YeongduWeather */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000000021 /* App configurations */;
+			buildConfigurationList = A10000000000000000000021 /* Build configuration list for PBXNativeTarget "YeongduWeather" */;
 			buildPhases = (
 				A10000000000000000000013 /* Sources */,
 				FA1000000000000000000003 /* Resources */,
 				A10000000000000000000015 /* Embed App Extensions */,
 			);
-			buildRules = ();
-			dependencies = (A10000000000000000000017 /* PBXTargetDependency */, );
+			buildRules = (
+			);
+			dependencies = (
+				A10000000000000000000017 /* PBXTargetDependency */,
+			);
 			name = YeongduWeather;
 			productName = YeongduWeather;
 			productReference = A10000000000000000000007 /* YeongduWeather.app */;
@@ -539,13 +564,15 @@
 		};
 		A10000000000000000000011 /* YeongduWeatherWidget */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = A10000000000000000000022 /* Widget configurations */;
+			buildConfigurationList = A10000000000000000000022 /* Build configuration list for PBXNativeTarget "YeongduWeatherWidget" */;
 			buildPhases = (
-				A10000000000000000000014 /* Sources */,
 				FA2000000000000000000005 /* Resources */,
+				A10000000000000000000014 /* Sources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			name = YeongduWeatherWidget;
 			productName = YeongduWeatherWidget;
 			productReference = A10000000000000000000008 /* YeongduWeatherWidget.appex */;
@@ -553,13 +580,15 @@
 		};
 		B60000000000000000000002 /* YeongduWeatherTests */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = B60000000000000000000004 /* Tests configurations */;
+			buildConfigurationList = B60000000000000000000004 /* Build configuration list for PBXNativeTarget "YeongduWeatherTests" */;
 			buildPhases = (
-				B60000000000000000000003 /* Sources */,
 				FA2000000000000000000006 /* Resources */,
+				B60000000000000000000003 /* Sources */,
 			);
-			buildRules = ();
-			dependencies = ();
+			buildRules = (
+			);
+			dependencies = (
+			);
 			name = YeongduWeatherTests;
 			productName = YeongduWeatherTests;
 			productReference = B60000000000000000000001 /* YeongduWeatherTests.xctest */;
@@ -574,11 +603,15 @@
 				BuildIndependentTargetsInParallel = 1;
 				LastUpgradeCheck = 2720;
 			};
-			buildConfigurationList = A10000000000000000000020 /* Project configurations */;
+			buildConfigurationList = A10000000000000000000020 /* Build configuration list for PBXProject "YeongduWeather" */;
 			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = ko;
 			hasScannedForEncodings = 0;
-			knownRegions = (ko, en, Base);
+			knownRegions = (
+				ko,
+				en,
+				Base,
+			);
 			mainGroup = A10000000000000000000009;
 			productRefGroup = A1000000000000000000000C /* Products */;
 			projectDirPath = "";
@@ -801,8 +834,10 @@
 				CODE_SIGN_ENTITLEMENTS = YeongduWeather/YeongduWeather.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = YeongduWeather/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "영두날씨";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "현재 위치한 지역의 기상청 실황 및 예보를 조회하기 위해 위치 접근 권한이 필요합니다.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -819,8 +854,10 @@
 				CODE_SIGN_ENTITLEMENTS = YeongduWeather/YeongduWeather.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = YeongduWeather/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "영두날씨";
 				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "현재 위치한 지역의 기상청 실황 및 예보를 조회하기 위해 위치 접근 권한이 필요합니다.";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -837,6 +874,7 @@
 				CODE_SIGN_ENTITLEMENTS = YeongduWeatherWidget/YeongduWeatherWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = YeongduWeatherWidget/Info.plist;
 				MARKETING_VERSION = 0.1.0;
@@ -853,6 +891,7 @@
 				CODE_SIGN_ENTITLEMENTS = YeongduWeatherWidget/YeongduWeatherWidget.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = YeongduWeatherWidget/Info.plist;
 				MARKETING_VERSION = 0.1.0;
@@ -867,6 +906,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 0.1.0;
@@ -882,6 +922,7 @@
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 26UYTX8ZTY;
 				GENERATE_INFOPLIST_FILE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
 				MARKETING_VERSION = 0.1.0;
@@ -895,27 +936,39 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		A10000000000000000000020 /* Project configurations */ = {
+		A10000000000000000000020 /* Build configuration list for PBXProject "YeongduWeather" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A10000000000000000000030 /* Debug */, A10000000000000000000031 /* Release */, );
+			buildConfigurations = (
+				A10000000000000000000030 /* Debug */,
+				A10000000000000000000031 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000000021 /* App configurations */ = {
+		A10000000000000000000021 /* Build configuration list for PBXNativeTarget "YeongduWeather" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A10000000000000000000032 /* Debug */, A10000000000000000000033 /* Release */, );
+			buildConfigurations = (
+				A10000000000000000000032 /* Debug */,
+				A10000000000000000000033 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		A10000000000000000000022 /* Widget configurations */ = {
+		A10000000000000000000022 /* Build configuration list for PBXNativeTarget "YeongduWeatherWidget" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (A10000000000000000000034 /* Debug */, A10000000000000000000035 /* Release */, );
+			buildConfigurations = (
+				A10000000000000000000034 /* Debug */,
+				A10000000000000000000035 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		B60000000000000000000004 /* Tests configurations */ = {
+		B60000000000000000000004 /* Build configuration list for PBXNativeTarget "YeongduWeatherTests" */ = {
 			isa = XCConfigurationList;
-			buildConfigurations = (B60000000000000000000005 /* Debug */, B60000000000000000000006 /* Release */, );
+			buildConfigurations = (
+				B60000000000000000000005 /* Debug */,
+				B60000000000000000000006 /* Release */,
+			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
