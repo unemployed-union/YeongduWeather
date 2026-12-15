@@ -1,5 +1,10 @@
 # YeongduWeather 인수인계
 
+## 날씨 메뉴 툴바 버튼 분리 (2026-12-15 KST)
+
+- `LocationsManagementView.swift`의 설정과 완료를 독립 툴바 항목으로 배치했다. iOS 26 이상에서는 고정 `ToolbarSpacer`로 두 버튼의 Liquid Glass 배경을 분리한다.
+- `xcodebuild -scheme YeongduWeather -destination 'generic/platform=iOS Simulator' -derivedDataPath /tmp/yd-widget-columns-build CODE_SIGN_IDENTITY=- build` 통합 빌드 성공. 실제 화면 렌더링과 버튼 터치는 미검증이다.
+
 ## 도시 추가 미리보기 로딩 배경 (2026-12-15 KST)
 
 - `LocationsManagementView.swift`의 `LocationSearchPreviewSheet`에서 ScrollView가 로딩 표시 너비로 줄어도 배경은 시트를 채우도록 `weatherCardBackdrop` 앞에 가용 너비·높이 전체 프레임을 적용했다. 전경은 0.2초 전환하며 동작 줄이기를 따른다. 취소된 작업의 결과는 반영하지 않는다.

@@ -52,14 +52,20 @@ public struct LocationsManagementView: View {
                         EditButton()
                     }
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         isSettingsPresented = true
                     } label: {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("단위 및 앱 설정")
+                }
 
+                if #available(iOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("완료") {
                         dismiss()
                     }
