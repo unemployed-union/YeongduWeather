@@ -1,5 +1,10 @@
 # YeongduWeather 인수인계
 
+## 날씨 메뉴 현재 기온 굵기 (2026-12-15 KST)
+
+- `LocationsManagementView.swift`의 `SavedLocationCardRow`에서 현재 기온의 시스템 폰트 굵기를 Thin에서 Light로 한 단계 올렸다. 시뮬레이터용 통합 빌드가 통과했으며 실제 화면은 미검증이다.
+- 빌드 명령은 아래 툴바 버튼 분리 단계와 같다.
+
 ## 날씨 메뉴 툴바 버튼 분리 (2026-12-15 KST)
 
 - `LocationsManagementView.swift`의 설정과 완료를 독립 툴바 항목으로 배치했다. iOS 26 이상에서는 고정 `ToolbarSpacer`로 두 버튼의 Liquid Glass 배경을 분리한다.

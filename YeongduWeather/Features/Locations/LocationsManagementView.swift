@@ -363,7 +363,7 @@ private struct SavedLocationCardRow: View {
 
             VStack(alignment: .trailing, spacing: 6) {
                 Text(WeatherPresentationFormatter.degreeText(visibleCurrent?.temperatureCelsius, unit: preferences.temperatureUnit))
-                    .font(.system(size: temperatureSize, weight: .thin))
+                    .font(.system(size: temperatureSize, weight: .light))
                     .tracking(-1.4)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
