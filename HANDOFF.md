@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 도시 목록 카드 너비 (2026-12-15 KST)
+
+- `YeongduWeather/Features/Locations/LocationsManagementView.swift`의 나의 위치·즐겨찾기 카드에 `cardRowInsets`를 공통 적용했다. 검색창과 정렬하도록 insetGrouped 기본 여백에 더해지던 행 좌우 16pt를 0으로 줄이고 상하 6pt와 카드 내부 16pt는 유지했다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,id=2A4F1EB4-3BF0-48C7-BA52-6528DAA73422' -derivedDataPath /tmp/yd-widget-columns-build -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 통합 빌드 및 75개 테스트 통과. 즐겨찾기 추가·삭제·재정렬 로직 포함.
+- 다음 확인 대상은 화면 크기별 실제 정렬, 긴 지명, 편집·스와이프 제스처 및 스크롤 성능이다. 화면 검증은 미실시.
+
 ## 메인 미세먼지 카드 순서 (2026-12-15 KST)
 
 - `WeatherDashboardView.swift`의 WeatherPageContentStack에서 일별 예보(2) → 미세먼지(3) → 세부 정보(4) 순으로 zIndex를 맞추고 미세먼지의 마지막 카드 예외를 제거했다. 지역 ID와 표시 조건은 유지했다. `WeatherMetricsGridView.swift`는 이전 위치를 설명하던 주석만 삭제했다.

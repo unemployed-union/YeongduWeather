@@ -87,6 +87,8 @@ public struct LocationsManagementView: View {
 
     // MARK: - 저장된 지역 및 나의 위치 목록
 
+    private static let cardRowInsets = EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0)
+
     private var savedLocationsList: some View {
         List {
             Section {
@@ -109,7 +111,7 @@ public struct LocationsManagementView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                    .listRowInsets(Self.cardRowInsets)
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 }
@@ -199,7 +201,7 @@ public struct LocationsManagementView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                .listRowInsets(Self.cardRowInsets)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             } else {
