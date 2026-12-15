@@ -397,6 +397,7 @@ private struct LocationSearchPreviewSheet: View {
     let onAddAndOpen: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var loadedResult: WeatherLoadResult?
     @State private var failedError: WeatherServiceError?
@@ -427,6 +428,8 @@ private struct LocationSearchPreviewSheet: View {
                         .padding(.top, 120)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: loadedResult != nil || failedError != nil)
             .weatherCardBackdrop(WeatherBackdrop(condition: condition, clock: viewModel.clock))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -447,10 +450,14 @@ private struct LocationSearchPreviewSheet: View {
         }
         .task {
             do {
-                loadedResult = try await viewModel.fetchPreviewWeather(for: location)
+                let result = try await viewModel.fetchPreviewWeather(for: location)
+                guard !Task.isCancelled else { return }
+                loadedResult = result
             } catch let error as WeatherServiceError {
+                guard !Task.isCancelled else { return }
                 failedError = error
             } catch {
+                guard !Task.isCancelled else { return }
                 failedError = .temporaryServerFailure(statusCode: nil)
             }
         }

@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 도시 추가 미리보기 로딩 배경 (2026-12-15 KST)
+
+- `LocationsManagementView.swift`의 `LocationSearchPreviewSheet`에서 ScrollView가 로딩 표시 너비로 줄어도 배경은 시트를 채우도록 `weatherCardBackdrop` 앞에 가용 너비·높이 전체 프레임을 적용했다. 전경은 0.2초 전환하며 동작 줄이기를 따른다. 취소된 작업의 결과는 반영하지 않는다.
+- 아래 도시 목록 단계의 xcodebuild test 명령으로 통합 빌드 및 75건 통과. 별도 iPhone 18 Pro 시뮬레이터용 Mock 앱에서 12초 지연 로딩, 성공, 강제 오류 스크린샷으로 전체 배경과 성공 시 예보 카드 재질을 확인했다. 지연은 테스트 앱에만 적용했다.
+- 수정 전 캡처 두 번은 시트가 나타나기 전이라 사용자 이미지와 코드로 원인을 대조했다. 실기기, 실제 캐시 유무별 조회, 연속 전환·취소, 스크롤·닫기 및 전환 중 깜빡임은 추가 확인 대상이다.
+
 ## 도시 추가 미리보기 카드 배경 (2026-12-15 KST)
 
 - `LocationsManagementView.swift`의 `LocationSearchPreviewSheet`에서 단독 하늘 배경을 ScrollView의 `weatherCardBackdrop`으로 교체했다. 시트의 날씨와 카드 앵커로 메인과 동일한 공유 블러·틴트·둥근 마스크를 그린다.
