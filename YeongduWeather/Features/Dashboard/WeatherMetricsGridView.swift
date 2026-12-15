@@ -63,7 +63,6 @@ public struct WeatherMetricsGridView: View {
                             .foregroundStyle(.white.opacity(0.92))
                     }
                 }
-                // The attribution footer separates the last metric from the optional air quality card.
                 .environment(\.weatherCardHasSuccessor, false)
                 .zIndex(3)
             }

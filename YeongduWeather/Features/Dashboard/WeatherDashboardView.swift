@@ -429,17 +429,16 @@ public struct WeatherPageContentStack: View {
             )
             .zIndex(2)
 
-            WeatherMetricsGridView(result: result) { topic, time in
-                openDetail(topic, date: time ?? detailClock?.now ?? result.freshness.evaluatedAt, time: time)
-            }
-            .zIndex(3)
-
             if let airQualityLocation {
                 AirQualityCard(target: airQualityLocation, title: locationName, isSelected: isSelectedForAirQuality)
                     .id(airQualityLocation.location.id)
-                    .environment(\.weatherCardHasSuccessor, false)
-                    .zIndex(4)
+                    .zIndex(3)
             }
+
+            WeatherMetricsGridView(result: result) { topic, time in
+                openDetail(topic, date: time ?? detailClock?.now ?? result.freshness.evaluatedAt, time: time)
+            }
+            .zIndex(4)
         }
         .environment(\.weatherCardPinLine, cardPinLine)
         .sheet(item: $detailRequest) { request in

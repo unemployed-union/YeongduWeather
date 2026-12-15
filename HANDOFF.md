@@ -1,5 +1,10 @@
 # YeongduWeather 인수인계
 
+## 메인 미세먼지 카드 순서 (2026-12-15 KST)
+
+- `WeatherDashboardView.swift`의 WeatherPageContentStack에서 일별 예보(2) → 미세먼지(3) → 세부 정보(4) 순으로 zIndex를 맞추고 미세먼지의 마지막 카드 예외를 제거했다. 지역 ID와 표시 조건은 유지했다. `WeatherMetricsGridView.swift`는 이전 위치를 설명하던 주석만 삭제했다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- test` 통합 빌드와 75건 통과. 순서·중복은 코드로 확인했다. 실제 스와이프, 접힘·복원, 비활성 시 간격 및 상세 열기는 기기에서 추가 확인이 필요하다.
+
 ## 홈 위젯 일별 아이콘 여백 (2026-12-15 KST)
 
 - `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 WidgetDailyForecastRows에서 최저기온 열을 55pt 우측 정렬로 고정했다. 314pt 행에서 트랙 시작은 141pt(45%). 최고기온 공통 열과 양쪽 8pt 간격, 비율 계산은 유지한다.
