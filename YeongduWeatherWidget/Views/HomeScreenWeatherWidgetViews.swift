@@ -380,7 +380,6 @@ private struct WidgetDailyForecastRows: View {
     }
 
     var body: some View {
-        let lowLabels = days.map { degreeLabel($0.minTemperature?.valueCelsius) }
         let highLabels = days.map { degreeLabel($0.maxTemperature?.valueCelsius) }
 
         VStack(spacing: 4) {
@@ -401,7 +400,10 @@ private struct WidgetDailyForecastRows: View {
                     .frame(width: 40)
                     .offset(x: 14 * (layoutDirection == .rightToLeft ? -1 : 1))
 
-                    temperatureColumn(degreeLabel(day.minTemperature?.valueCelsius), labels: lowLabels, weight: .medium)
+                    Text(degreeLabel(day.minTemperature?.valueCelsius))
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                        .frame(width: 55, alignment: .trailing)
                         .foregroundStyle(.white.opacity(0.72))
 
                     WidgetCompactTemperatureBar(

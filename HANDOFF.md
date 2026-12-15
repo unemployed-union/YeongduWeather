@@ -1,5 +1,10 @@
 # YeongduWeather 인수인계
 
+## 홈 위젯 일별 아이콘 여백 (2026-12-15 KST)
+
+- `YeongduWeatherWidget/Views/HomeScreenWeatherWidgetViews.swift`의 WidgetDailyForecastRows에서 최저기온 열을 55pt 우측 정렬로 고정했다. 314pt 행에서 트랙 시작은 141pt(45%). 최고기온 공통 열과 양쪽 8pt 간격, 비율 계산은 유지한다.
+- `xcodebuild -scheme YeongduWeather -destination 'platform=iOS Simulator,name=iPhone 18 Pro,OS=27.0' -parallel-testing-enabled NO CODE_SIGN_IDENTITY=- -only-testing:YeongduWeatherTests/WeatherWidgetTests test` 통합 빌드 및 13건 통과. macOS SwiftUI ImageRenderer에서 예시 행(대체 아이콘) 314pt 전후 및 260pt 음수·두 자릿수 정렬을 확인했다. 시뮬레이터 별도 실행 시 XPC 연결 오류와 Simulator.app 경로 문제로 WidgetKit Preview 및 실기기 배치는 미확인.
+
 ## 10일 예보 카드 가로 정렬 (2026-12-15 KST)
 
 - `YeongduWeather/Features/Dashboard/DailyForecastCardView.swift`의 `DailyHighTemperatureColumn`이 일반 행에서 가장 넓은 최고 기온 표기만큼 공통 열을 잡아 오른쪽에 정렬한다. 열의 상한은 기본 34pt이며 Dynamic Type에 맞춰 확장한다. 카드의 공통 16pt 패딩과 열 사이 9pt 간격을 사용하고, 남은 폭을 기존 Canvas에 넘긴다. 아래의 34pt 고정·왼쪽 정렬 기록을 대체한다.
