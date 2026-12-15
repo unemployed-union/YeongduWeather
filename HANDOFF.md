@@ -1,5 +1,11 @@
 # YeongduWeather 인수인계
 
+## 도시 추가 미리보기 카드 배경 (2026-12-15 KST)
+
+- `LocationsManagementView.swift`의 `LocationSearchPreviewSheet`에서 단독 하늘 배경을 ScrollView의 `weatherCardBackdrop`으로 교체했다. 시트의 날씨와 카드 앵커로 메인과 동일한 공유 블러·틴트·둥근 마스크를 그린다.
+- 아래 도시 목록 단계와 동일한 xcodebuild test 명령으로 통합 빌드 및 75건 통과. 별도 시뮬레이터 앱에서 서울 Mock 낮·밤 스크린샷으로 시간별·10일 예보 배경과 둥근 모서리를 확인했다.
+- 추가 확인 대상은 실기기, 메인과 동일 조건 화면 비교, 스크롤 중 2열 카드와 깜빡임, 반복 열기·닫기 및 성능이다.
+
 ## 도시 목록 카드 너비 (2026-12-15 KST)
 
 - `YeongduWeather/Features/Locations/LocationsManagementView.swift`의 나의 위치·즐겨찾기 카드에 `cardRowInsets`를 공통 적용했다. 검색창과 정렬하도록 insetGrouped 기본 여백에 더해지던 행 좌우 16pt를 0으로 줄이고 상하 6pt와 카드 내부 16pt는 유지했다.

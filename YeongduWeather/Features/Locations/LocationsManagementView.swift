@@ -408,29 +408,26 @@ private struct LocationSearchPreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                WeatherBackdrop(condition: condition, clock: viewModel.clock)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    if let loadedResult {
-                        previewContent(loadedResult)
+            ScrollView(.vertical, showsIndicators: false) {
+                if let loadedResult {
+                    previewContent(loadedResult)
                         .padding(.horizontal, WeatherLayoutTokens.horizontalMargin)
                         .padding(.bottom, 24)
-                    } else if failedError != nil {
-                        ContentUnavailableView(
-                            "날씨 정보를 불러오지 못했습니다",
-                            systemImage: "wifi.exclamationmark",
-                            description: Text("잠시 후 다시 시도해 주세요.")
-                        )
-                        .foregroundStyle(.white)
-                        .padding(.top, 80)
-                    } else {
-                        ProgressView()
-                            .tint(.white)
-                            .padding(.top, 120)
-                    }
+                } else if failedError != nil {
+                    ContentUnavailableView(
+                        "날씨 정보를 불러오지 못했습니다",
+                        systemImage: "wifi.exclamationmark",
+                        description: Text("잠시 후 다시 시도해 주세요.")
+                    )
+                    .foregroundStyle(.white)
+                    .padding(.top, 80)
+                } else {
+                    ProgressView()
+                        .tint(.white)
+                        .padding(.top, 120)
                 }
             }
+            .weatherCardBackdrop(WeatherBackdrop(condition: condition, clock: viewModel.clock))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("취소") {
